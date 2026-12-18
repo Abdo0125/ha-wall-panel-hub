@@ -16,7 +16,11 @@ MANIFEST = Path(__file__).parent / "panel_app.json"
 # with its .dm beside it as $WALLPANEL_APP_DM.
 BUNDLED = Path("/app/panel_app/WallPanel.apk")
 BUNDLED_DM = Path("/app/panel_app/WallPanel.dm")
-RELEASES = "https://github.com/Abdo0125/ha-wall-panel-hub/releases/download"
+# The repository this add-on is published in: its releases hold the app. Both channels are add-ons
+# of it; channel.json says which one this is (tools/publish_addon.py writes it in the published
+# copy only, so none here in the main repository: the stable channel).
+CHANNEL = Path(__file__).parent / "channel.json"
+REPO = "Abdo0125/ha-wall-panel-hub"
 MIME = "application/vnd.android.package-archive"
 
 
@@ -26,6 +30,24 @@ def expected() -> dict | None:
         return json.loads(MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def channel() -> dict:
+    """"stable" or "beta" (docs/distribution-plan.md, 2a)."""
+    try:
+        got = json.loads(CHANNEL.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        got = {}
+    return "beta" if got.get("name") == "beta" else "stable"
+
+
+def tag(addon_version: str, name: str | None = None) -> str:
+    """The release of [addon_version] in [name]'s channel (this add-on's by default)."""
+    return f"{'beta-' if (name or channel()) == 'beta' else ''}v{addon_version}"
+
+
+def releases() -> str:
+    return f"https://github.com/{REPO}/releases/download"
 
 
 def asset_name(version_name: str) -> str:
@@ -38,11 +60,11 @@ def dm_asset_name(version_name: str) -> str:
 
 def release_url(addon_version: str, version_name: str) -> str:
     """The app's file in the add-on's own release (made by tools/publish_addon.py)."""
-    return f"{RELEASES}/v{addon_version}/{asset_name(version_name)}"
+    return f"{releases()}/{tag(addon_version)}/{asset_name(version_name)}"
 
 
 def dm_release_url(addon_version: str, version_name: str) -> str:
-    return f"{RELEASES}/v{addon_version}/{dm_asset_name(version_name)}"
+    return f"{releases()}/{tag(addon_version)}/{dm_asset_name(version_name)}"
 
 
 def _here(env: str, bundled: Path) -> Path | None:

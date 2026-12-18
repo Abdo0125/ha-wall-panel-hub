@@ -69,28 +69,28 @@ class InstallLink:
 
 TEXT = {
     "en": {
-        "from": "Version {0} · from Wall Panel Hub on this network",
+        "from": "Version {0} · from Dar Hub on this network",
         "download": "Download the app",
         "step1": "Open the downloaded file and tap Install. If Android asks, allow this browser to install apps, then go back.",
-        "step2": "Open Wall Panel: it finds the hub and shows a code to approve in the add-on.",
+        "step2": "Open Dar Panel: it finds the hub and shows a code to approve in the add-on.",
     },
     "ar": {
-        "from": "النسخة {0} · من Wall Panel Hub في هذه الشبكة",
+        "from": "النسخة {0} · من Dar Hub في هذه الشبكة",
         "download": "تنزيل التطبيق",
         "step1": "افتح الملف الذي نزل واضغط تثبيت. إن طلب أندرويد ذلك، اسمح لهذا المتصفح بتثبيت التطبيقات ثم ارجع.",
-        "step2": "افتح Wall Panel: يجد الـ Hub ويعرض رمزاً توافق عليه في الـ add-on.",
+        "step2": "افتح Dar Panel: يجد الـ Hub ويعرض رمزاً توافق عليه في الـ add-on.",
     },
     "fr": {
-        "from": "Version {0} · depuis Wall Panel Hub sur ce réseau",
+        "from": "Version {0} · depuis Dar Hub sur ce réseau",
         "download": "Télécharger l'application",
         "step1": "Ouvrez le fichier téléchargé et touchez Installer. Si Android le demande, autorisez ce navigateur à installer des applications, puis revenez.",
-        "step2": "Ouvrez Wall Panel : il trouve le hub et affiche un code à approuver dans l'add-on.",
+        "step2": "Ouvrez Dar Panel : il trouve le hub et affiche un code à approuver dans l'add-on.",
     },
     "es": {
-        "from": "Versión {0} · desde Wall Panel Hub en esta red",
+        "from": "Versión {0} · desde Dar Hub en esta red",
         "download": "Descargar la aplicación",
         "step1": "Abre el archivo descargado y toca Instalar. Si Android lo pide, permite que este navegador instale aplicaciones y vuelve.",
-        "step2": "Abre Wall Panel: encuentra el hub y muestra un código para aprobar en el add-on.",
+        "step2": "Abre Dar Panel: encuentra el hub y muestra un código para aprobar en el add-on.",
     },
 }
 
@@ -114,7 +114,7 @@ def page(code: str, accept: str | None) -> str:
     return f"""<!doctype html>
 <html lang="{lang}" dir="{direction}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wall Panel</title>
+<title>Dar Panel</title>
 <style>
 body {{ margin: 0; background: #0B0B0B; color: #F2F2F2; font-family: sans-serif; display: flex; justify-content: center; }}
 main {{ max-width: 460px; padding: 48px 24px; text-align: center; }}
@@ -124,7 +124,7 @@ a.get {{ display: inline-block; margin-top: 28px; background: #F2F2F2; color: #0
 ol {{ text-align: start; color: #A6A6A6; font-size: 15px; line-height: 1.8; margin: 28px 0 0; padding-inline-start: 20px; }}
 </style></head>
 <body><main>
-<h1>Wall Panel</h1>
+<h1>Dar Panel</h1>
 <p class="from">{html.escape(t["from"]).format(version)}</p>
 <a class="get" href="{html.escape(code)}/{file_name}" download="{file_name}">{html.escape(t["download"])}</a>
 <ol><li>{html.escape(t["step1"])}</li><li>{html.escape(t["step2"])}</li></ol>

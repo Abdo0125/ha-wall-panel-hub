@@ -61,9 +61,9 @@ async def announce(session: aiohttp.ClientSession, token: str, port: int, restar
                 headers=headers,
                 json={
                     "notification_id": "wall_panel_hub_restart",
-                    "title": "Wall Panel Hub",
-                    "message": "The Wall Panel Hub integration was installed or updated. "
-                               "Restart Home Assistant, then accept **Wall Panel Hub** under "
+                    "title": "Dar Hub",
+                    "message": "The Dar Hub integration was installed or updated. "
+                               "Restart Home Assistant, then accept **Dar Hub** under "
                                "Settings → Devices & services → Discovered, so that panels on "
                                "other networks can pair through this Home Assistant's address.",
                 },

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.74.0
+
+The Dar names and icons.
+
+- The add-on is named Dar Hub, with its own icon and logo in the add-on store, and the store
+  repository is named Dar Hub. The beta add-on is Dar Hub Beta, with its own icon and logo.
+- The companion integration is shown as Dar Hub (integration 0.8.1): its setup, its messages, and
+  the doors' maker. Panels show Dar Panel as their maker. Its domain, wall_panel_hub, is unchanged,
+  so nothing needs to be set up again; an entry set up before keeps the title it was given then.
+- The panel app is named Dar Panel, with a new launcher icon (an adaptive icon, with a themed
+  monochrome layer), and its texts name Dar Hub.
+- The sidebar entry stays Wall Panels.
+- Carries the panel app 0.86.0.
+
 ## 0.73.0
 
 The management page reworked, and managed apps on panels that are not the Android device owner.
