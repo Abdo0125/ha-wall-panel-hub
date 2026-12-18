@@ -35,6 +35,10 @@ STATIC = Path(__file__).parent / "static"
 # Home Assistant's service worker (before 2026.10) kept any ".../static/..." file forever,
 # whatever its "?v=", so an updated add-on showed its old page until the browser was cleared.
 ASSETS = f"ui/{VERSION}/"
+# The add-on's own icon, the one the add-on store shows: beside wallpanel_hub/ here and in the
+# image (Dockerfile). The Beta add-on's folder holds the Beta one (tools/publish_addon.py), so each
+# channel's page shows its own; one source, no copy in static/.
+ICON = Path(__file__).parent.parent / "icon.png"
 # The header the HA integration adds to a pairing request it forwards (docs/audit-9-security.md, item 3).
 VIA_HEADER = "X-Wallpanel-Via"
 log = logging.getLogger(__name__)
@@ -375,6 +379,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         ]
         return web.json_response({
             "version": VERSION,
+            # Which add-on this is (panel_app.channel): the Beta one says so in its page's name.
+            "channel": panel_app.channel(),
             "installer_pin_set": bool(store.get_site().get("installer_pin")),
             # Paired panels with no installer PIN, the project's or their own: anyone at them has every
             # permission, the full lock's release too (docs/audit-9-security.md, item 4).
@@ -714,7 +720,14 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         return web.json_response({"ok": True})
 
     # Paths are relative in the page, so they work behind the ingress prefix.
+    async def brand_icon(_request: web.Request) -> web.StreamResponse:
+        if not ICON.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(ICON)
+
     app.router.add_get("/", index)
+    # Before the static route, which would take the path.
+    app.router.add_get("/" + ASSETS + "brand/icon.png", brand_icon)
     app.router.add_static("/" + ASSETS, STATIC)
     app.router.add_get("/api/editor/catalog", editor_catalog)
     app.router.add_get("/api/editor/state", editor_state)

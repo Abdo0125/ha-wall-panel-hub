@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wall Panels</title>
+<title>Dar Hub</title>
+<link rel="icon" type="image/png" href="static/brand/icon.png">
 <style>
   @font-face { font-family: "mdi"; src: url("static/vendor/mdi/materialdesignicons.ttf") format("truetype"); font-display: block; }
   /* Fonts in the add-on, no outside requests (OFL, vendor/fonts): Red Hat Display for titles,
@@ -60,9 +61,8 @@
   [dir=rtl] header { border-image: linear-gradient(-90deg, #ffc94a 0 25%, #bdbcb8 25% 50%, #111214 50% 75%, var(--brand-red) 75%) 1; }
   .brand { display: flex; align-items: center; gap: 10px; margin: 0; font: 800 17px var(--font-head); white-space: nowrap; }
   .brand .ver { font: 500 13px var(--font); color: var(--muted); }
-  .logo { width: 30px; height: 30px; border-radius: 9px; background: linear-gradient(145deg, #ffd76a, #f2b51f); display: grid; place-items: center; color: #111214;
-          font-size: 18px; box-shadow: inset 0 1px 0 rgba(255,255,255,.4); flex: none; }
-  .logo .mdi { color: #111214; }
+  /* The add-on's own icon (web.py ICON): the Beta add-on shows its Beta one. */
+  .logo { width: 30px; height: 30px; border-radius: 8px; flex: none; display: block; }
   .projchip { display: flex; align-items: center; gap: 6px; border: 1px solid #2b2c31; border-radius: 10px; padding: 6px 10px; font-weight: 600; font-size: 15px;
               background: #1f2024; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
   .projchip .mdi { font-size: 18px; color: var(--muted); }
@@ -321,6 +321,12 @@
   /* A room card on a page: as in the rooms menu, its name at the bottom. */
   .card.rtile, .card.rtile.wide { flex-direction: column; align-items: flex-start; justify-content: flex-end; text-align: start; padding: 10px; }
   .card.rtile .ricon { top: 22px; font-size: 28px; }
+  /* A small tile hides its kind label: its icon moves up, smaller, clear of the name under it. */
+  .card.small.rtile .ricon, .card.tiny.rtile .ricon { top: 8px; font-size: 22px; }
+  .card.tiny.rtile .ricon { display: none; }
+  /* A tile too short for both (a 2-row tile on a phone): the name only. */
+  .card.rtile { container-type: size; }
+  @container (max-height: 76px) { .card.rtile .ricon { display: none; } }
   .card.rtile.pic .kind { color: rgba(255,255,255,.8); }
   .card.big .ring { width: 62%; aspect-ratio: 1; border-radius: 50%; border: 8px solid color-mix(in srgb, var(--icon) 25%, transparent);
                     border-bottom-color: transparent; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px; }
@@ -522,8 +528,8 @@
 <body>
 <header>
   <button id="menuBtn" class="menubtn" type="button" aria-label="Menu">☰</button>
-  <span class="logo" id="logo"></span>
-  <h1 class="brand">Dar Hub <span class="ver" id="version"></span></h1>
+  <img class="logo" id="logo" src="static/brand/icon.png" alt="">
+  <h1 class="brand"><span id="brandName">Dar Hub</span> <span class="ver" id="version"></span></h1>
   <span class="projchip" id="projChip" hidden></span>
   <span class="spacer"></span>
   <button id="bell" class="iconbtn bell" type="button"><span id="bellCount" class="count" hidden></span></button>

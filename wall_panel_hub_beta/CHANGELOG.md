@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.75.1
+
+Fixes to the new management page, after a test on a paired panel.
+
+- The logo next to the name, and the browser tab's icon, are the add-on's own Dar Hub icon; the
+  Beta add-on shows its Beta icon, and its name reads Dar Hub Beta.
+- Apps: a stray "null" no longer shows under the add box. The page has one add button at the
+  top, Add an app file. The App library comes first, with its search box always there (it was
+  hidden while the library was empty), then the Add an app file box, whose drop area opens the
+  file picker when clicked.
+- Panel > Settings > Apps says how apps reach that panel (with no tap where the panel app is
+  Android's device owner, or with Confirm on the panel), and opens the project's library.
+- Secrets (the integration's, the doors' passwords) have a Copy button beside Show.
+- Intercom: the doors' card is Doors, with Add a door at its top; External SIP servers is now
+  Other call servers, and Add a door points there for a door on another server.
+- Device types: on a narrow screen each device's fields go one under another, none cut off.
+- The design: a small room tile keeps its icon clear of its name, and a short one shows the
+  name only.
+
 ## 0.75.0
 
 The management page in its new look.

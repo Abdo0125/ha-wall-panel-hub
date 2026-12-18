@@ -390,6 +390,9 @@ async function loadOverview() {
   if (!r.ok) return;
   S.overview = r.body;
   $("version").textContent = "v" + r.body.version;
+  const brand = r.body.channel === "beta" ? "Dar Hub Beta" : "Dar Hub";
+  $("brandName").textContent = brand;
+  document.title = brand;
   const open = r.body.open_panels || [];
   const pin = $("pinWarning");
   pin.hidden = !open.length;
@@ -2446,7 +2449,13 @@ function panelApps(p, cfg) {
     typed.value = "";
     draw();
   };
+  // How the library's apps reach this panel (docs/kiosk-plan.md, decision 2 as of 2026-12-18).
+  const how = p.app?.version_name ? (p.app.device_owner
+    ? stateLine("var(--ok)", t("Android device owner: apps install with no tap."))
+    : stateLine("var(--accent)", t("Not the device owner: each install or update shows Confirm on the panel."))) : null;
   const node = el("div", {},
+    el("div", { class: "row", style: { justifyContent: "space-between" } }, how || el("span"),
+      el("button", { class: "quiet sm", onclick: () => openProject("apps") }, icon("mdi:book-open-variant"), " ", t("Open the library"))),
     el("p", { class: "muted" }, t("Installed: the app from the project's library goes on this panel. Allowed to open: it shows on the panel's apps page, and its widgets are added from +. A blank time takes the one on the Display page.")),
     search, list,
     el("div", { class: "row", style: { marginTop: "10px" } }, typed, el("button", { onclick: add }, t("Add"))));
@@ -2586,8 +2595,12 @@ function renderProject(view) {
   if (!S.site) { loadSite().then(render); return; }
   const current = S.view.tab || "general";
   const section = PROJECT_SECTIONS().flatMap(([, items]) => items).find((s) => s.id === current);
+  // The Apps page's one add button (docs/ui-plan.md: one, at the top): it opens the file picker
+  // of its Add an app file box. Adding from a repository comes with repositories, later.
+  const actions = current === "apps" ? [el("button", { class: "primary", onclick: () => document.getElementById("appFiles")?.click() },
+    icon("mdi:package-variant-closed-plus"), " ", t("Add an app file"))] : [];
   view.append(pageHead(section?.label || t("Project"), [icon("mdi:home-city-outline"), " ", S.site.name || t("Project"), " · ",
-    ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")]));
+    ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")], ...actions));
   const body = el("div", {});
   view.append(body);
   if (current === "general") return projectGeneral(body);
@@ -2651,15 +2664,24 @@ async function loadPackages() {
 function managedApps(body) {
   if (!S.packages) { loadPackages().then(render); return; }
   S.openPkg = S.openPkg || new Set();
-  const list = el("div");
-  const search = el("input", { placeholder: t("Search apps"), value: S.pkgQuery || "", style: { width: "100%", marginBottom: "10px" },
+  const list = el("div", { class: "pkglist" });
+  const search = el("input", { placeholder: t("Search apps"), value: S.pkgQuery || "", style: { width: "100%", margin: "10px 0" },
     oninput: () => { S.pkgQuery = search.value; draw(); } });
   const draw = () => {
     const q = (S.pkgQuery || "").trim().toLowerCase();
     const shown = S.packages.apps.filter((a) => !q || a.package.toLowerCase().includes(q) || (S.packages.names[a.package] || "").toLowerCase().includes(q));
-    list.replaceChildren(...(shown.length || !q ? shown.map(packageBox) : [el("p", { class: "muted" }, t("No app found."))]));
+    list.replaceChildren(...(shown.length ? shown.map(packageBox)
+      : [el("p", { class: "muted" }, q ? t("No app found.") : t("No app in the library yet. Add an app file, or manage an app the panels have already."))]));
   };
-  body.append(addAppBox(), S.packages.apps.length ? search : null, list);
+  const count = S.packages.apps.length;
+  body.append(
+    el("div", { class: "box" }, el("h3", {}, t("App library")),
+      el("p", { class: "muted", style: { margin: "0" } }, count === 1 ? t("1 app. Each panel picks which of them it has, in its Settings > Apps.")
+        : t("{0} apps. Each panel picks which of them it has, in its Settings > Apps.", count)),
+      search, list,
+      el("p", { class: "muted", style: { margin: "10px 0 0" } }, icon("mdi:information-outline"), " ",
+        t("One update reaches every panel that has the app. Where the panel app is Android's device owner, apps install with no tap; on other panels, someone confirms each install or update on the panel."))),
+    addAppBox());
   draw();
   // The panels' word comes as they work: the list follows it while it is open.
   let seen = JSON.stringify(S.packages);
@@ -2673,7 +2695,7 @@ function managedApps(body) {
 
 function addAppBox() {
   const msg = el("div", { class: "msg" });
-  const input = el("input", { type: "file", multiple: true, accept: ".apk,.apks,.xapk", hidden: true });
+  const input = el("input", { type: "file", id: "appFiles", multiple: true, accept: ".apk,.apks,.xapk", hidden: true });
   const send = (files) => {
     if (!files.length) return;
     const form = new FormData();
@@ -2699,23 +2721,25 @@ function addAppBox() {
   input.onchange = () => send([...input.files]);
   const drop = el("div", {
     class: "drop",
+    style: { cursor: "pointer" },
+    onclick: (e) => { if (e.target !== input) input.click(); },
     ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
     ondragleave: () => drop.classList.remove("over"),
     ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); send([...e.dataTransfer.files]); },
   },
   el("span", { class: "big" }, icon("mdi:package-variant")),
   el("div", { style: { flex: "1", minWidth: "200px" } },
-    el("div", {}, t("Drop an .apk here, several split .apk files of one app, or an .apks / .xapk bundle.")),
+    el("div", {}, t("Drop an app file here, or click to choose one: an .apk, several split .apk files of one app, or an .apks / .xapk bundle.")),
     el("div", { class: "muted", style: { marginTop: "4px" } },
       t("Up to {0}. A newer version of an app here replaces it, and its panels update. An older one is refused.", mb(S.packages.max_size)))),
-  el("button", { class: "primary", onclick: () => input.click() }, t("Choose files")), input);
+  input);
   // An app the panels have already (a vendor's): managed for its options, nothing installed.
   const managed = new Set(S.packages.apps.map((a) => a.package));
   const others = Object.entries(S.packages.names).filter(([pkg]) => !managed.has(pkg)).sort((a, b) => a[1].localeCompare(b[1]));
   const pick = selectEl([["", t("— Choose —")], ...others.map(([pkg, label]) => [pkg, `${label} (${pkg})`])], "");
-  return el("div", { class: "box" }, el("h3", {}, t("Add an app")), drop,
+  return el("div", { class: "box" }, el("h3", {}, t("Add an app file")), drop,
     el("p", { class: "muted", style: { margin: "10px 0 0" } },
-      t("Installed with no tap on panels where the app is Android's device owner, on the local network. The files stay out of the project's backup.")),
+      t("The files stay out of the project's backup.")),
     msg,
     others.length ? el("div", { class: "row", style: { marginTop: "12px" } },
       el("span", { class: "muted" }, t("Or manage an app the panels have already:")), pick,
@@ -3020,7 +3044,7 @@ function renderIntercom(view) {
     : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   const enabled = el("input", { type: "checkbox", checked: ic.enabled, onchange: () => save({ enabled: enabled.checked }) });
   view.append(el("div", { class: "box" }, el("h3", {}, t("Intercom")),
-    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under External SIP servers.")),
+    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under Other call servers.")),
     el("div", { class: "form" },
       el("label", {}, t("On")), el("div", { class: "row" }, enabled, status),
       el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
@@ -3031,8 +3055,10 @@ function renderIntercom(view) {
   const ringsField = (panels, onChange) => ringsFor(ic, panels, onChange);
   const servers = ic.servers || [];
   // The add-on's own server: doors that register with it.
-  const box = el("div", { class: "box" }, el("h3", {}, t("This add-on's SIP server")),
-    el("p", { class: "muted" }, t("A door station (or a phone, for a test) registers here with the account made for it.")));
+  const box = el("div", { class: "box" },
+    el("div", { class: "row", style: { justifyContent: "space-between" } }, el("h3", { style: { margin: "0" } }, t("Doors")),
+      el("button", { class: "primary", onclick: () => addDoorSheet(ic, doors) }, icon("mdi:plus"), " ", t("Add a door"))),
+    el("p", { class: "muted" }, t("Each door registers with this add-on's call server with the account made for it, rings the panels you choose, and can open from the call screen.")));
   if (!ic.doors.length) box.append(el("p", { class: "muted" }, t("No doors yet.")));
   for (const d of ic.doors) {
     const state = d.registered ? el("span", { class: "pill ok", title: d.registered }, t("Registered")) : el("span", { class: "pill w" }, t("Not registered yet"));
@@ -3058,8 +3084,6 @@ function renderIntercom(view) {
       el("button", { onclick: () => { if (confirm(t("Remove {0}?", d.name))) save({ doors: doors().filter((x) => x.id !== d.id) }); } }, t("Remove"))));
     box.append(card);
   }
-  box.append(el("div", { class: "row", style: { marginTop: "8px" } },
-    el("button", { class: "primary", onclick: () => addDoorSheet(ic, doors) }, icon("mdi:plus"), t("Add door"))));
   view.append(box);
   // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
   // their devices are set up under each by number: called by name from the panels, named
@@ -3101,7 +3125,7 @@ function renderIntercom(view) {
     };
     return { rows, value };
   };
-  const ext = el("div", { class: "box" }, el("h3", {}, t("External SIP servers")),
+  const ext = el("div", { class: "box" }, el("h3", {}, t("Other call servers")),
     el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add the server's devices with their numbers.")));
   for (const s of servers) {
     const state = s.registration === "Registered" ? stateText(t("● Linked to {0}", s.server)) : stateText(t("○ Not linked")) + (s.registration ? ` (${s.registration})` : "");
@@ -3206,14 +3230,14 @@ function addDoorSheet(ic, doors) {
       body = [el("div", { class: "fields" }, el("div", { class: "fld" }, el("label", {}, t("Name")), name),
         el("div", { class: "fld" }, el("label", {}, t("Registers with")), where))];
       if (!st.own) {
-        body.push(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under External SIP servers.")),
+        body.push(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under Other call servers.")),
           foot(el("button", { class: "primary", onclick: () => {
             serverDraft = { name: st.brand.server };
             icOpen.add("add:server");
             closeSheet();
             render();
             $("extServers")?.scrollIntoView({ behavior: "smooth" });
-          } }, t("Go to External SIP servers")), el("button", { onclick: () => go(1) }, t("Back"))));
+          } }, t("Go to Other call servers")), el("button", { onclick: () => go(1) }, t("Back"))));
       } else {
         body.push(el("p", { class: "muted" }, t("The add-on makes its account: you enter it on the door at the last step.")),
           foot(el("button", { class: "primary", onclick: () => { if (!st.name.trim()) { name.focus(); return; } go(3); } }, t("Next")),
@@ -3273,7 +3297,21 @@ function hiddenValue(read) {
     value.textContent = known;
     button.textContent = t("Hide");
   } }, t("Show"));
-  return el("span", { class: "row" }, value, button);
+  // Copy: the clipboard where the browser gives it (a secure page); else shown and selected.
+  const copy = el("button", { title: t("Copy"), onclick: async () => {
+    known ??= await read();
+    if (known == null) { alert(t("Not available")); return; }
+    try {
+      await navigator.clipboard.writeText(known);
+      toast(t("Copied."));
+    } catch (_) {
+      value.textContent = known;
+      button.textContent = t("Hide");
+      getSelection().selectAllChildren(value);
+      toast(t("Selected: press Ctrl+C to copy."));
+    }
+  } }, icon("mdi:content-copy"), " ", t("Copy"));
+  return el("span", { class: "row" }, value, button, copy);
 }
 
 // The integration's secret, hidden until asked: Home Assistant gets it on its own, this is
@@ -3329,7 +3367,8 @@ function renderDevices(view) {
     if (Object.keys(d).length) list[id] = d; else delete list[id];
     dirty.value = true;
   };
-  const table = el("table", { class: "devtable" },
+  // "stack": one field under another on a narrow screen, none cut off.
+  const table = el("table", { class: "devtable stack" },
     el("tr", {}, el("th", {}, ""), el("th", {}, t("Device in HA")), el("th", {}, t("Room")), DEVICE_TYPES[devFilter] ? el("th", {}, t("Type")) : null, el("th", {}, t("Name on the panels")), el("th", {}, t("Icon"))));
   for (const e of rows) {
     const d = list[e.entity_id] || {};
@@ -3514,7 +3553,6 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#notes, #bell
   const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
   FIXTURES = await fetch(ASSETS + "fixtures.json").then((r) => r.json()).catch(() => null);
   CODEPOINTS = cp;
-  $("logo").replaceChildren(icon("mdi:tablet-dashboard"));
   $("bell").prepend(icon("mdi:bell-outline"));
   const reg = await api("api/editor/cards");
   if (reg.ok) R = reg.body;
