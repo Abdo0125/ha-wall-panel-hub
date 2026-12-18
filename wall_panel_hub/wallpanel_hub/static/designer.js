@@ -590,6 +590,8 @@ function renderNav() {
   const nav = $("nav");
   nav.replaceChildren();
   const o = S.overview;
+  nav.append(el("div", { class: "navitem" + (S.view.kind === "home" ? " active" : ""), onclick: () => { S.view = { kind: "home" }; render(); } },
+    icon("mdi:view-dashboard-outline", { style: { fontSize: "18px" } }), el("span", { class: "grow" }, t("Home"))));
   if (o.pending.length) {
     nav.append(el("h2", {}, t("Panels asking to pair")));
     for (const r of o.pending) {
@@ -656,9 +658,42 @@ function renderView() {
   });
   if (S.view.kind === "panel" && S.overview.panels.some((p) => p.id === S.view.pid)) return renderPanel(view);
   if (S.view.kind === "project") return renderProject(view);
+  renderHome(view);
+}
+
+// How long ago, in the largest whole unit.
+function sinceText(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 90) return t("just now");
+  if (s < 5400) return t("{0} minutes ago", Math.round(s / 60));
+  if (s < 129600) return t("{0} hours ago", Math.round(s / 3600));
+  return t("{0} days ago", Math.round(s / 86400));
+}
+
+// The home page: every panel, whether it is there, its app and its lock.
+function renderHome(view) {
+  const panels = S.overview.panels;
+  const now = Date.now() / 1000;
+  const status = (p) => p.online ? stateLine("var(--ok)", t("Online"))
+    : stateLine("var(--muted)", p.last_seen ? t("Offline, seen {0}", sinceText(now - p.last_seen)) : t("Offline, not seen yet"));
+  const appText = (p) => {
+    const a = p.app || {};
+    if (p.app_too_old) return el("span", { class: "msg warn" }, t("Too old for this add-on"));
+    if (a.android_too_old) return el("span", { class: "msg error" }, t("Android too old"));
+    if (!a.version_name) return el("span", { class: "muted" }, t("Not known yet"));
+    return el("span", {}, a.version_name, a.needs_update ? el("span", { class: "msg warn" }, " · " + t("update {0}", S.overview.app?.version_name || "")) : null);
+  };
+  const lock = (p) => !p.app?.version_name ? "" : p.app.device_owner ? t("Full lock") : t("No full lock");
+  const rows = panels.map((p) => el("tr", { class: "clickable", onclick: () => openPanel(p.id) },
+    el("td", {}, el("strong", {}, p.name), el("div", { class: "muted" }, connectionNote(p) || "")),
+    el("td", {}, status(p)), el("td", {}, appText(p)), el("td", { class: "muted" }, lock(p))));
+  const online = panels.filter((p) => p.online).length;
   view.append(el("div", { class: "box" },
-    el("h3", {}, t("Welcome")),
-    el("p", { class: "muted" }, t("Pick a panel from the list to design it, set up a new panel asking to pair, or open the project for PINs and device types.")),
+    el("h3", {}, t("Panels")),
+    el("p", { class: "muted" }, panels.length ? t("{0} of {1} panels online. Pick one to design it or change its settings.", online, panels.length)
+      : t("No panel is paired yet. Install the app on a new panel, or set one up over adb.")),
+    panels.length ? el("table", { class: "home" },
+      el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("Status")), el("th", {}, t("App")), el("th", {}, t("Lock"))), rows) : null,
     S.catalogError ? el("p", { class: "msg error" }, t("Could not read Home Assistant's devices: ") + S.catalogError) : null,
   ));
 }
@@ -678,12 +713,12 @@ function renderPanel(view) {
     el("div", { class: "tabs" }, tabs.map(([id, label]) =>
       el("button", { class: S.view.tab === id ? "active" : "", onclick: () => { S.view.tab = id; render(); } }, label))),
     el("span", { class: "spacer" }),
-    S.view.tab === "design" ? [
+    S.view.tab === "design" ? el("div", { class: "tools" },
       el("button", { disabled: !w?.undo.length, onclick: undo, title: "Ctrl+Z" }, "↶"),
       el("button", { disabled: !w?.redo.length, onclick: redo, title: "Ctrl+Y" }, "↷"),
       el("button", { class: "danger", disabled: !w?.unsent, onclick: () => discard() }, t("Discard")),
       el("button", { class: w?.unsent ? "solid" : "primary", onclick: () => send(false) }, w?.unsent ? t("Send to panel ✱") : t("Send to panel")),
-    ] : null,
+    ) : null,
   ));
   if (S.view.tab === "design") renderDesign(view);
   else renderSettings(view, p);
@@ -788,8 +823,10 @@ function cardCell(pl, page) {
   const padded = lightCardModes(c).length > 0;
   // One cell high or wide: a small icon and the name, side by side when it is two cells wide.
   const tiny = pl.w < 2 || pl.h < 2;
+  // One unit high (two cells): no room for the kind tag above the content.
+  const small = pl.h <= 2;
   const cls = ["cell", "card", lamp ? "lamp" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
-    tiny ? "tiny" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
+    tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
   const body = lamp
     ? [el("span", { class: "pad" }, padded ? el("span", { class: "fill" }) : cardGlyph(c)),
        el("span", { class: "pwr" }, icon("mdi:power")), el("span", { class: "lbl" }, cardLabel(c))]
@@ -818,7 +855,7 @@ function cardCell(pl, page) {
     roomBg = `url("api/editor/camera/${enc(c.entities[0])}?m=${Math.floor(Date.now() / 60000)}"), linear-gradient(#3a3f44, #3a3f44)`;
   }
   const node = el("div", {
-    class: cls + roomCls, draggable: "true", title: known ? "" : t("Device not in Home Assistant"),
+    class: cls + roomCls, draggable: "true", title: known ? (small || lamp ? SHAPES[c.card] || "" : "") : t("Device not in Home Assistant"),
     style: { gridColumn: `${pl.col + 1} / span ${pl.w}`, gridRow: `${pl.row + 1} / span ${pl.h}`, backgroundImage: roomBg },
     onclick: () => { S.sel = index; render(); cardSheet(index); },
     ondragstart: (ev) => { dragFrom = index; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", c.id); node.classList.add("dragging"); },
@@ -1122,12 +1159,41 @@ function chips(options, value, onPick) {
   return el("div", { class: "chips" }, options.map(([v, label, disabled]) =>
     el("span", { class: "chip" + (v === value ? " on" : "") + (disabled ? " off" : ""), onclick: () => { if (!disabled) onPick(v); } }, label)));
 }
+// An icon: shown, with its name, and chosen in the icon picker. [placeholder]: the one shown
+// when none is set; [onCommit] gets "mdi:name", or "" for that default.
 function iconInput(value, placeholder, onCommit) {
-  const preview = icon(value || placeholder, { class: "icon-preview" });
-  const input = el("input", { value: value || "", placeholder, dir: "ltr",
-    oninput: (e) => { const v = e.target.value.trim(); preview.replaceWith(Object.assign(icon(validIcon(v) ? v : placeholder, { class: "icon-preview" }))); },
-    onchange: (e) => onCommit(e.target.value.trim()) });
-  return el("div", { class: "row", style: { flexWrap: "nowrap" } }, input, preview);
+  const shown = value && validIcon(value) ? value : placeholder;
+  return el("div", { class: "row", style: { flexWrap: "nowrap" } },
+    icon(shown, { class: "icon-preview" }),
+    el("span", { class: "muted", dir: "ltr", style: { fontSize: "13px" } }, shown),
+    el("span", { class: "spacer" }),
+    el("button", { type: "button", onclick: () => iconPicker(value, onCommit) }, t("Choose icon")),
+    value ? el("button", { type: "button", title: t("Back to the default icon"), onclick: () => onCommit("") }, t("Default")) : null);
+}
+
+// The icon picker, over the page or a sheet: common home icons first (the registry's
+// common_icons, the same the panel shows), a search over every icon.
+function iconPicker(current, onPick) {
+  const common = (R.common_icons || []).filter((n) => CODEPOINTS[n] !== undefined);
+  const all = Object.keys(CODEPOINTS).sort();
+  const grid = el("div", { class: "icongrid" });
+  const search = el("input", { placeholder: t("Search icons (light, fan…)"), dir: "ltr", oninput: () => fill() });
+  const close = () => layer.remove();
+  const fill = () => {
+    const q = search.value.trim().toLowerCase().replace(/^mdi:/, "");
+    const names = !q ? common : all.filter((n) => n.includes(q)).sort((a, b) => (a.startsWith(q) ? 0 : 1) - (b.startsWith(q) ? 0 : 1)).slice(0, 240);
+    grid.replaceChildren(...(names.length ? names.map((n) => el("button", { type: "button", class: "mdi:" + n === current ? "on" : "", title: n,
+      onclick: () => { close(); onPick("mdi:" + n); } }, icon("mdi:" + n), el("span", {}, n))) : [el("p", { class: "muted" }, t("No icon found."))]));
+  };
+  const layer = el("div", { class: "iconlayer", onclick: (e) => { if (e.target === layer) close(); },
+    onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
+    el("div", { class: "iconbox" },
+      el("div", { class: "row", style: { flexWrap: "nowrap" } }, el("h3", { style: { margin: 0 } }, t("Choose an icon")), el("span", { class: "spacer" }),
+        el("button", { type: "button", onclick: close }, t("Cancel"))),
+      search, grid));
+  fill();
+  document.body.append(layer);
+  search.focus();
 }
 
 // A free size: width and height in cells, each up to the grid's.
@@ -1143,6 +1209,9 @@ function freeSizeFields(size, set, min = "1x1") {
 
 // A card: shape, size, name, icon, confirmation, options, remove.
 let sheetAsked = 0;
+// Card settings few need, folded under More options; kept open while the sheet redraws.
+const MORE_OPTIONS = new Set(["start_mode", "long_press"]);
+let moreOpen = false;
 async function cardSheet(index) {
   ensureDashboard();
   const page = curPage(L());
@@ -1159,7 +1228,8 @@ async function cardSheet(index) {
   const redraw = () => cardSheet(page.cards.indexOf(c));
   const edit = (fn) => { change(() => fn()); redraw(); };
   const variants = variantsFor(c);
-  const optionFields = Object.entries(spec.options || {}).filter(([key]) => key in offered).map(([key, opt]) => {
+  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered);
+  const optionField = ([key, opt]) => {
     const value = c.options?.[key];
     const set = (v) => edit(() => {
       if (v === undefined) { if (c.options) delete c.options[key]; if (c.options && !Object.keys(c.options).length) delete c.options; }
@@ -1196,7 +1266,14 @@ async function cardSheet(index) {
       return field(label, s);
     }
     return field(label, el("input", { value: value ?? "", dir: "ltr", onchange: (e) => set(e.target.value.trim() || undefined) }));
-  });
+  };
+  const optionFields = optionEntries.filter(([key]) => !MORE_OPTIONS.has(key)).map(optionField);
+  const moreFields = optionEntries.filter(([key]) => MORE_OPTIONS.has(key)).map(optionField);
+  const more = moreFields.length ? el("details", { class: "more" }, el("summary", {}, t("More options")), ...moreFields) : null;
+  if (more) {
+    more.open = moreOpen;
+    more.addEventListener("toggle", () => { moreOpen = more.open; });
+  }
   sheet(
     el("h3", {}, cardLabel(c)),
     el("p", { class: "muted" }, d ? `${KIND_NAMES[kindOfCard(c.card)] || ""} · ${S.catalog.areas.find((a) => a.id === d.area)?.name || t("No room")}` : SHAPES[c.card]),
@@ -1211,6 +1288,7 @@ async function cardSheet(index) {
     kindOfCard(c.card) === "camera" ? null : field(t("Ask before acting"), chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
       (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
     ...optionFields,
+    more,
     // A device's card to another room, as on the panel: in its first free cell there.
     S.page !== DASH && !["app", "widget", "room"].includes(kindOfCard(c.card)) && L().pages.length > 1 ? field(t("Move to another room"), (() => {
       const sel = selectEl([["", t("— Choose —")], ...L().pages.map((p, i) => [String(i), p.title]).filter(([i]) => Number(i) !== S.page)], "");
@@ -1836,20 +1914,21 @@ function selectEl(options, value) {
   };
   function draw() {
     if (box.className === "seg") {
-      box.replaceChildren(...options.map(([v, label]) => el("button", { type: "button", class: v === current ? "on" : "", onclick: () => choose(v) }, label)));
+      box.replaceChildren(...options.map(([v, label, note]) => el("button", { type: "button", class: v === current ? "on" : "", title: note || "", onclick: () => choose(v) }, label, note ? el("small", {}, note) : null)));
       return;
     }
     const chosen = options.find(([v]) => v === current) || options[0];
     const head = el("div", { class: "foldhead", onclick: () => { open = !open; draw(); } },
-      el("span", { class: "grow" + (current ? " on" : "") }, chosen ? chosen[1] : ""), icon(open ? "mdi:chevron-up" : "mdi:chevron-down"));
+      el("span", { class: "grow" + (current ? " on" : "") }, chosen ? chosen[1] : "", chosen?.[2] ? el("small", {}, chosen[2]) : null),
+      icon(open ? "mdi:chevron-up" : "mdi:chevron-down"));
     if (!open) { box.replaceChildren(head); return; }
     const list = el("ul", { class: "foldlist" });
     const search = options.length > 8 ? el("input", { placeholder: t("Search {0}", options.length), oninput: () => fill() }) : null;
     const fill = () => {
       const q = (search?.value || "").trim().toLowerCase();
-      const shown = options.filter(([, label]) => !q || String(label).toLowerCase().includes(q));
-      list.replaceChildren(...(shown.length ? shown.map(([v, label]) => el("li", { class: v === current ? "on" : "", onclick: () => choose(v) },
-        icon(v === current ? "mdi:check" : "mdi:circle-small"), el("span", {}, label))) : [el("li", { class: "off" }, t("No results."))]));
+      const shown = options.filter(([, label, note]) => !q || `${label} ${note || ""}`.toLowerCase().includes(q));
+      list.replaceChildren(...(shown.length ? shown.map(([v, label, note]) => el("li", { class: v === current ? "on" : "", onclick: () => choose(v) },
+        icon(v === current ? "mdi:check" : "mdi:circle-small"), el("span", {}, label, note ? el("small", {}, note) : null))) : [el("li", { class: "off" }, t("No results."))]));
     };
     fill();
     box.replaceChildren(head, search, list);
@@ -1869,7 +1948,7 @@ const SETTING_FIELDS = [
   { section: "display", key: "theme", label: () => t("Theme"), options: () => THEMES },
   { section: "display", key: "screensaver.idle_seconds", label: () => t("Screensaver after (seconds)"), min: 10 },
   { section: "display", key: "screensaver.dim_brightness", label: () => t("Dimmed brightness (%)"), min: 0, max: 100 },
-  { section: "apps", key: "app_return_seconds", label: () => t("Back from another app after (seconds)"), min: 30, max: 3600 },
+  { section: "display", key: "app_return_seconds", label: () => t("Back to the dashboard after (seconds)"), min: 30, max: 3600 },
   // The full lock, where the panel's app is the Android device owner (docs/kiosk-plan.md, K3).
   { section: "lock", key: "kiosk_lock", label: () => t("Full lock (device owner panels)"), options: () => LOCKS, yes: "on" },
   { section: "lock", key: "maintenance_minutes", label: () => t("Maintenance lifts the lock for (minutes)"), min: 1, max: 120 },
@@ -1943,7 +2022,7 @@ function settingRows(section, values, inherited, inheritLabel, marked) {
 
 // Guidance only, nothing refused: a panel keeps the PIN's hash to work offline, so a long PIN of this
 // project alone is what keeps it from being guessed (docs/audit-9-security.md, item 5).
-const pinHint = () => el("p", { class: "muted" }, t("For the installer PIN: 6 digits or more, and not the PIN of another project."));
+const pinHint = () => el("p", { class: "muted" }, t("4 to 8 digits. Tip: for the installer PIN, 6 or more is safer, and not the PIN of another project."));
 
 function pinRow(label, isSet, setText, onSet, onRemove, removeLabel) {
   const input = el("input", { type: "password", inputmode: "numeric", maxlength: 8, placeholder: t("4 to 8 digits"), autocomplete: "new-password", style: { width: "140px" } });
@@ -2005,7 +2084,9 @@ function renderSettings(view, p) {
   if (!cfg) { loadConfig(p.id).then(render); return; }
   const own = cfg.config.overrides || {};
   const current = S.view.section || "panel";
-  const items = PANEL_SECTIONS().map((s) => ({ ...s, badge: ownCount(own, s.id) ? t("{0} own", ownCount(own, s.id)) : "" }));
+  const ownPins = [cfg.config.installer_pin_set, cfg.config.user_pin_set].filter(Boolean).length;
+  const count = (id) => (id === "security" ? ownPins : ownCount(own, id));
+  const items = PANEL_SECTIONS().map((s) => ({ ...s, badge: count(s.id) ? t("{0} own", count(s.id)) : "" }));
   const body = sectionPage(view, [["", items]], current, (id) => { S.view.section = id; render(); });
   if (current === "panel") panelSection(body, p);
   else if (current === "security") securitySection(body, p, cfg);
@@ -2050,7 +2131,7 @@ function panelSection(body, p) {
 
 const PANEL_NOTES = () => ({
   display: t("What the panel shows, and when it dims. A blank setting takes the project's."),
-  apps: t("The apps the panel may open, and when it comes back from them."),
+  apps: t("The apps on this panel, and those it may open."),
   lock: t("Where the panel's app is Android's device owner: the panel stays in front, and Android's bars and other apps are closed."),
 });
 
@@ -2061,12 +2142,13 @@ function panelSettingsBox(p, cfg, section) {
   const msg = el("div", { class: "msg" });
   const fail = (r) => { msg.className = "msg error"; msg.textContent = t("Not saved: ") + (r.body?.error || r.status); };
   const fields = settingRows(section, cfg.config.overrides || {}, inheritedDisplay(), t("From the project"), true);
-  const apps = section === "apps" ? allowedApps(cfg) : null;
+  const apps = section === "apps" ? panelApps(p, cfg) : null;
   const save = async () => {
     const changes = { overrides: withSection(cfg.config.overrides, section, fields.read()) };
     if (apps) changes.apps = apps.value();
     const r = await putSettings(`api/panels/${enc(pid)}/config`, changes, cfg.config, () => loadConfig(pid));
     if (!r.ok) { if (refused(r)) fail(r); return; }
+    if (apps && !(await apps.saveLibrary())) return;
     await refresh(); await loadConfig(pid);
     savedToast(p);
     render();
@@ -2085,93 +2167,177 @@ function panelSettingsBox(p, cfg, section) {
     el("p", { class: "muted" }, PANEL_NOTES()[section]),
     section === "lock" ? ownerLine(p) : null,
     fields.rows,
-    apps ? [el("h3", { style: { marginTop: "18px" } }, t("Allowed apps")), apps.node] : null,
+    apps ? apps.node : null,
     el("div", { class: "row", style: { marginTop: "14px" } },
       el("button", { class: "solid", onclick: save }, t("Save")),
       el("span", { class: "spacer" }),
-      el("button", { onclick: toProject }, t("Make these the project's"))),
+      sectionFields(section).length ? el("button", { onclick: toProject }, t("Make these the project's")) : null),
     msg);
 }
 
-// Apps the panel may open: picked from those installed on it (it reports them when it
-// connects), or typed by package name. Saved with its section.
-function allowedApps(cfg) {
+// The apps of one panel, one row each: from the project's app library, those installed on
+// it (it reports them when it connects), or typed by package name. Two lists stay apart:
+// "Installed" is the library's (which panels get an app), "Allowed to open" the panel's own
+// apps list, saved with its section. An app not in the library has no Installed switch.
+function panelApps(p, cfg) {
+  const pid = p.id;
   const apps = (cfg.config.apps || []).map((a) => ({ ...a }));
   const installed = cfg.installed_apps || [];
-  const nameOf = (pkg) => installed.find((a) => a.package === pkg)?.label || pkg;
-  const list = el("div");
-  const draw = () => {
-    list.replaceChildren(...(apps.length ? apps.map((a, i) => el("div", { class: "row", style: { margin: "6px 0" } },
-      el("input", { value: a.label || "", placeholder: nameOf(a.package), style: { width: "180px" },
-                    oninput: (e) => { a.label = e.target.value.trim() || undefined; } }),
-      el("span", { class: "muted", style: { minWidth: "220px", direction: "ltr", fontSize: "13px" } }, a.package),
-      el("input", { type: "number", min: 30, max: 3600, value: a.return_seconds ?? "", placeholder: t("{0} s", cfg.effective.app_return_seconds),
-                    style: { width: "110px" }, title: t("Back to the panel after (seconds)"),
-                    oninput: (e) => { a.return_seconds = e.target.value === "" ? undefined : Number(e.target.value); } }),
-      el("button", { class: "danger", onclick: () => { apps.splice(i, 1); draw(); } }, t("Delete")),
-    )) : [el("p", { class: "muted" }, t("No allowed apps."))]));
+  const lib = (S.packages?.apps || []).filter((a) => !a.remove);
+  const targets = (a) => (a.panels === null ? S.overview.panels.map((x) => x.id) : a.panels);
+  // What Installed will be on Save, by package: only those changed here.
+  const want = {};
+  const nameOf = (pkg) => apps.find((a) => a.package === pkg)?.label || S.packages?.names?.[pkg] || installed.find((a) => a.package === pkg)?.label || pkg;
+  const rowsOf = () => {
+    const seen = new Set();
+    const out = [];
+    for (const a of lib) { seen.add(a.package); out.push({ pkg: a.package, lib: a }); }
+    for (const a of installed) if (!seen.has(a.package)) { seen.add(a.package); out.push({ pkg: a.package }); }
+    for (const a of apps) if (!seen.has(a.package)) { seen.add(a.package); out.push({ pkg: a.package }); }
+    return out.sort((x, y) => nameOf(x.pkg).localeCompare(nameOf(y.pkg)));
   };
+  const list = el("div");
+  const search = el("input", { placeholder: t("Search apps"), oninput: () => draw() });
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = rowsOf().filter((r) => !q || nameOf(r.pkg).toLowerCase().includes(q) || r.pkg.toLowerCase().includes(q));
+    list.replaceChildren(...(rows.length ? rows.map((r) => {
+      const allowed = apps.find((a) => a.package === r.pkg);
+      const isOn = r.lib ? (want[r.pkg] ?? targets(r.lib).includes(pid)) : false;
+      const state = r.lib && r.lib.on?.[pid] && want[r.pkg] === undefined ? pkgStateText(r.lib, r.lib.on[pid], p) : null;
+      return el("div", { class: "approw" },
+        el("div", { class: "grow", style: { minWidth: "160px" } },
+          el("div", { style: { fontWeight: "600" } }, nameOf(r.pkg)),
+          el("div", { class: "pkg", dir: "ltr" }, r.pkg),
+          state ? stateLine(state.color, state.text) : null),
+        r.lib ? el("label", { class: "row" }, el("span", { class: "muted" }, r.lib.managed_only ? t("Managed") : t("Installed")),
+          toggle(isOn, (v) => { want[r.pkg] = v; draw(); })) : null,
+        el("label", { class: "row" }, el("span", { class: "muted" }, t("Allowed to open")),
+          toggle(!!allowed, (v) => { if (v) apps.push({ package: r.pkg }); else apps.splice(apps.indexOf(allowed), 1); draw(); })),
+        allowed ? el("input", { type: "number", min: 30, max: 3600, value: allowed.return_seconds ?? "", placeholder: t("{0} s", cfg.effective.app_return_seconds),
+          style: { width: "110px" }, title: t("Back to the panel after (seconds)"),
+          oninput: (e) => { allowed.return_seconds = e.target.value === "" ? undefined : Number(e.target.value); } }) : null);
+    }) : [el("p", { class: "muted" }, installed.length || lib.length ? t("No app found.") : t("No apps yet: the panel sends its apps when it connects."))]));
+  };
+  if (!S.packages) loadPackages().then(draw);
   draw();
-  const free = () => installed.filter((a) => !apps.some((x) => x.package === a.package));
-  let pick = selectEl([["", installed.length ? t("— Choose an installed app —") : t("— The panel has not sent its apps yet —")], ...free().map((a) => [a.package, a.label])], "");
-  const typed = el("input", { placeholder: t("or the package name: com.example.app"), style: { width: "240px", direction: "ltr" } });
+  const typed = el("input", { placeholder: t("Another app: its package name, com.example.app"), style: { width: "280px", direction: "ltr" } });
   const add = () => {
-    const pkg = pick.value || typed.value.trim();
+    const pkg = typed.value.trim();
     if (!pkg) return;
     if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(pkg)) { alert(t("Not a valid package name.")); return; }
     if (!apps.some((a) => a.package === pkg)) apps.push({ package: pkg });
     typed.value = "";
-    const fresh = selectEl([["", t("— Choose an installed app —")], ...free().map((a) => [a.package, a.label])], "");
-    pick.replaceWith(fresh);
-    pick = fresh;
     draw();
   };
   const node = el("div", {},
-    el("p", { class: "muted" }, t("They show on the panel's apps page, and their widgets are added from +. A blank time takes the general return time.")),
-    list,
-    el("div", { class: "row", style: { marginTop: "10px" } }, pick, typed, el("button", { onclick: add }, t("Add"))));
+    el("p", { class: "muted" }, t("Installed: the app from the project's library goes on this panel. Allowed to open: it shows on the panel's apps page, and its widgets are added from +. A blank time takes the one on the Display page.")),
+    search, list,
+    el("div", { class: "row", style: { marginTop: "10px" } }, typed, el("button", { onclick: add }, t("Add"))));
   const value = () => apps.map((a) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== "")));
-  return { node, value };
+  // The library's side, after the panel's own list is saved: each app changed here.
+  const saveLibrary = async () => {
+    for (const [pkg, on] of Object.entries(want)) {
+      const a = lib.find((x) => x.package === pkg);
+      const now = targets(a);
+      if (on === now.includes(pid)) continue;
+      const panels = on ? [...now, pid] : now.filter((x) => x !== pid);
+      const r = await put(`api/packages/${enc(pkg)}`, { panels });
+      if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return false; }
+    }
+    await loadPackages();
+    return true;
+  };
+  return { node, value, saveLibrary };
+}
+
+// One of a panel's PINs: the project's until one is set here. The field shows only when
+// one is being set.
+function panelPinRow(label, isSet, onSet, onRemove) {
+  const input = el("input", { type: "password", inputmode: "numeric", maxlength: 8, placeholder: t("4 to 8 digits"), autocomplete: "new-password", style: { width: "140px" } });
+  const editor = el("div", { class: "row", style: { margin: "4px 0 6px", display: "none" } }, input,
+    el("button", { class: "primary", onclick: async () => {
+      if (!/^[0-9]{4,8}$/.test(input.value)) { alert(t("The PIN has 4 to 8 digits.")); return; }
+      await onSet(input.value); input.value = "";
+    } }, t("Set")),
+    el("button", { onclick: () => { input.value = ""; editor.style.display = "none"; } }, t("Cancel")));
+  const open = () => { editor.style.display = ""; input.focus(); };
+  return el("div", {},
+    el("div", { class: "row", style: { margin: "6px 0" } },
+      el("span", { style: { minWidth: "130px" } }, label),
+      el("span", { class: isSet ? "dot on" : "muted", style: { fontSize: "13px" } }, isSet ? t("● This panel only") : t("Uses the project PIN")),
+      el("span", { class: "spacer" }),
+      isSet ? [el("button", { onclick: open }, t("Change")), el("button", { onclick: onRemove }, t("Use the project PIN"))]
+        : el("button", { onclick: open }, icon("mdi:lock-plus-outline"), " ", t("Set a PIN for this panel only"))),
+    editor);
 }
 
 // The panel's own PINs, and what each PIN allows on it.
 function securitySection(body, p, cfg) {
   const pid = p.id;
   const reload = async () => { await loadConfig(pid); render(); };
+  const setPin = (role) => async (pin) => { await post(`api/panels/${enc(pid)}/pin`, { role, pin }); reload(); };
+  const dropPin = (role) => async () => { await post(`api/panels/${enc(pid)}/pin`, { role, pin: null }); reload(); };
   body.append(
-    el("div", { class: "box" }, el("h3", {}, t("A PIN for this panel only (optional)")),
-      el("p", { class: "muted" }, t("Without it the panel uses the project's PINs.")),
+    el("div", { class: "box" }, el("h3", {}, t("PINs")),
+      el("p", { class: "muted" }, t("Without its own PIN the panel uses the project's.")),
       pinHint(),
-      pinRow(t("Installer PIN"), cfg.config.installer_pin_set, cfg.config.installer_pin_set ? t("● This panel only") : t("From the project"),
-        async (pin) => { await post(`api/panels/${enc(pid)}/pin`, { role: "installer", pin }); reload(); },
-        async () => { await post(`api/panels/${enc(pid)}/pin`, { role: "installer", pin: null }); reload(); }, t("Use the project's PIN")),
-      pinRow(t("User PIN"), cfg.config.user_pin_set, cfg.config.user_pin_set ? t("● This panel only") : t("From the project"),
-        async (pin) => { await post(`api/panels/${enc(pid)}/pin`, { role: "user", pin }); reload(); },
-        async () => { await post(`api/panels/${enc(pid)}/pin`, { role: "user", pin: null }); reload(); }, t("Use the project's PIN"))),
+      panelPinRow(t("Installer PIN"), cfg.config.installer_pin_set, setPin("installer"), dropPin("installer")),
+      panelPinRow(t("User PIN"), cfg.config.user_pin_set, setPin("user"), dropPin("user"))),
     accessBox(p, cfg));
 }
 
+// Presets for a PIN's permissions, each the hub's default for one role (access_presets).
+const PRESETS = [["guest", () => t("Guest")], ["user", () => t("Family")], ["installer", () => t("Installer")]];
+let accessTable = false;
+
 function accessBox(p, cfg) {
   const pid = p.id;
+  const presets = cfg.access_presets || {};
   const table = el("table", { class: "access" });
   table.append(el("tr", {}, el("th", {}, ""), ...CAPS.map(([, label]) => el("th", {}, label))));
   const boxes = {};
+  const allowedFor = (role, cap) => cap === "control" || !(role === "guest" && PAGE_CAPS.has(cap));
+  // Which preset a PIN's boxes match, if any.
+  const presetOf = (role) => PRESETS.find(([k]) => presets[k] && CAPS.every(([cap]) =>
+    !allowedFor(role, cap) || boxes[role + ":" + cap].checked === (cap === "control" || presets[k].includes(cap))))?.[0] || "";
+  const chipRows = {};
+  const drawChips = (role) => chipRows[role].replaceChildren(...PRESETS.map(([k, name]) =>
+    el("span", { class: "chip" + (presetOf(role) === k ? " on" : ""), onclick: () => {
+      for (const [cap] of CAPS) if (allowedFor(role, cap) && cap !== "control") boxes[role + ":" + cap].checked = presets[k].includes(cap);
+      drawChips(role);
+    } }, name())),
+    ...(presetOf(role) ? [] : [el("span", { class: "chip on" }, t("Custom"))]));
   for (const [role, label] of ROLES) {
     const tr = el("tr", {}, el("td", {}, label));
     for (const [cap] of CAPS) {
       const guestPage = role === "guest" && PAGE_CAPS.has(cap);
       const cb = el("input", { type: "checkbox", checked: !guestPage && cfg.effective.access[role].includes(cap),
-                               disabled: cap === "control" || guestPage });
+                               disabled: cap === "control" || guestPage, onchange: () => drawChips(role) });
       boxes[role + ":" + cap] = cb;
       tr.append(el("td", {}, cb));
     }
     table.append(tr);
   }
+  const levels = el("div", {}, ROLES.map(([role, label]) => {
+    chipRows[role] = el("div", { class: "chips" });
+    drawChips(role);
+    return el("div", { class: "row", style: { justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid var(--line)" } },
+      el("strong", {}, label), chipRows[role]);
+  }));
+  const wrap = el("div", { class: "tablewrap", style: { display: accessTable ? "" : "none" } }, table);
+  const toggle = el("button", { type: "button", onclick: () => {
+    accessTable = !accessTable;
+    wrap.style.display = accessTable ? "" : "none";
+    toggle.textContent = accessTable ? t("Hide the table") : t("Show every permission");
+  } }, accessTable ? t("Hide the table") : t("Show every permission"));
   return el("div", { class: "box" },
     el("h3", {}, t("What is allowed on this panel")),
-    el("p", { class: "muted" }, t("Control is always allowed. Rooms, devices, the panel's settings and the project are edited here, and on the panel itself by whoever has the permission.")),
+    el("p", { class: "muted" }, t("Pick a preset for each PIN; the table is for anything special. Control is always allowed.")),
+    levels,
+    el("div", { style: { marginTop: "10px" } }, toggle),
+    wrap,
     el("p", { class: "muted" }, t("The panel's settings pages follow these permissions; the security page always shows. Without a PIN the settings do not open.")),
-    table,
     el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
       const access = {};
       for (const [role] of ROLES) access[role] = CAPS.map(([c]) => c).filter((c) => boxes[role + ":" + c].checked);
@@ -2210,8 +2376,8 @@ function renderProject(view) {
   if (current === "widgets") return renderSources(body);
   if (current === "intercom") return renderIntercom(body);
   if (current === "airplay") return renderAirPlay(body);
+  if (current === "apps") return managedApps(body);
   body.append(projectSettingsBox(current));
-  if (current === "apps") managedApps(body);
 }
 
 // ---------- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----------
@@ -2222,8 +2388,8 @@ const PKG_OPTIONS = () => [
   ["hidden", t("Hidden"), t("As if not installed. Its data stays.")],
   ["suspended", t("Suspended"), t("Shown, but it does not open.")],
 ];
-const PKG_WAY = ["pending", "downloading", "installing", "waiting", "updating", "removing"];
-const PKG_NOT = ["failed", "old_app", "not_owner"];
+const PKG_WAY = ["pending", "downloading", "installing", "waiting", "confirm", "updating", "removing"];
+const PKG_NOT = ["failed", "old_app", "not_owner", "not_allowed"];
 const mb = (n) => (n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
 
 // How an app is on a panel, from what the panel said (or what the hub knows without it).
@@ -2235,7 +2401,8 @@ function pkgState(a, on) {
 function pkgStateText(a, on, p) {
   const st = pkgState(a, on);
   const details = { signature: t("signed with another key"), android: t("needs a newer Android"), download: t("not downloaded"),
-    install: t("Android refused it"), not_owner: t("not the Android device owner") };
+    install: t("Android refused it"), not_owner: t("not the Android device owner"),
+    not_allowed: t("the panel app may not install apps"), cancelled: t("declined on the panel. Turn Installed off and on to ask again") };
   const text = {
     installed: t("Installed, {0}", on.version_name || ""),
     updating: t("Installed {0}: the new version is on its way", on.version_name || ""),
@@ -2245,9 +2412,11 @@ function pkgStateText(a, on, p) {
     downloading: t("Downloading"),
     installing: t("Installing"),
     waiting: on.detail === "remote" ? t("Waits for the local network") : t("Waits until the panel is free"),
+    confirm: t("Waiting for a tap on the panel"),
     failed: t("Not installed: {0}", details[on.detail] || on.detail || "?"),
     old_app: t("Update the panel app first"),
     not_owner: t("Not the Android device owner: not installed"),
+    not_allowed: t("Not installed: allow Install unknown apps for the panel app"),
   }[st] || st;
   const color = st === "installed" || st === "absent" ? "var(--ok)" : PKG_NOT.includes(st) ? "var(--danger)" : "var(--accent)";
   return { st, text, color };
@@ -2263,8 +2432,14 @@ function managedApps(body) {
   if (!S.packages) { loadPackages().then(render); return; }
   S.openPkg = S.openPkg || new Set();
   const list = el("div");
-  const draw = () => list.replaceChildren(...S.packages.apps.map(packageBox));
-  body.append(addAppBox(), list);
+  const search = el("input", { placeholder: t("Search apps"), value: S.pkgQuery || "", style: { width: "100%", marginBottom: "10px" },
+    oninput: () => { S.pkgQuery = search.value; draw(); } });
+  const draw = () => {
+    const q = (S.pkgQuery || "").trim().toLowerCase();
+    const shown = S.packages.apps.filter((a) => !q || a.package.toLowerCase().includes(q) || (S.packages.names[a.package] || "").toLowerCase().includes(q));
+    list.replaceChildren(...(shown.length || !q ? shown.map(packageBox) : [el("p", { class: "muted" }, t("No app found."))]));
+  };
+  body.append(addAppBox(), S.packages.apps.length ? search : null, list);
   draw();
   // The panels' word comes as they work: the list follows it while it is open.
   let seen = JSON.stringify(S.packages);
@@ -2358,7 +2533,7 @@ function packageBox(a) {
     ok ? el("span", { style: { color: "var(--ok)" } }, "● ", t("{0} installed", ok)) : null,
     way ? el("span", { style: { color: "var(--accent)" } }, "● ", a.remove ? t("Being removed") : t("{0} on its way", way)) : null,
     not ? el("span", { style: { color: "var(--danger)" } }, "● ", t("{0} not possible", not)) : null),
-  icon(open ? "mdi:chevron-up" : "mdi:chevron-down", { class: "fold" }));
+  icon(open ? "mdi:chevron-up" : "mdi:chevron-down", { class: "foldicon" }));
   if (!open) return el("div", { class: "box" }, head);
 
   // Its panels: all (those added later too), or chosen ones.
@@ -2525,13 +2700,19 @@ async function renderAirPlay(view) {
   if (!airplay.panels.length) box.append(el("p", { class: "muted" }, t("No panels yet.")));
   for (const p of airplay.panels) {
     const on = el("input", { type: "checkbox", checked: p.enabled, onchange: () => save(p.id, { enabled: on.checked }) });
-    const password = el("input", { type: "password", autocomplete: "new-password", placeholder: p.password_set ? t("(unchanged)") : t("None") });
+    // Only whether a password is set comes back: a new one is typed after Set or Change.
+    const password = el("input", { type: "password", autocomplete: "new-password" });
+    const editor = el("div", { class: "row", style: { marginTop: "6px", display: "none" } },
+      el("label", {}, t("AirPlay password")), password,
+      el("button", { class: "solid", onclick: () => { if (password.value) save(p.id, { password: password.value }); } }, t("Save")),
+      el("button", { onclick: () => { password.value = ""; editor.style.display = "none"; } }, t("Cancel")));
     box.append(el("div", { class: "request" },
       el("div", { class: "row" }, el("label", { class: "row grow" }, on, el("strong", {}, p.name)), el("span", { class: "muted" }, states[p.state] || p.state)),
-      el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("AirPlay password")), password),
       el("div", { class: "row", style: { marginTop: "6px" } },
-        el("button", { class: "solid", onclick: () => { if (password.value) save(p.id, { password: password.value }); } }, t("Set password")),
-        p.password_set ? el("button", { onclick: () => save(p.id, { password: "" }) }, t("Remove password")) : null)));
+        el("span", { class: "muted grow" }, p.password_set ? t("Password set") : t("No password")),
+        el("button", { onclick: () => { editor.style.display = ""; password.focus(); } }, p.password_set ? t("Change password") : t("Set password")),
+        p.password_set ? el("button", { onclick: () => save(p.id, { password: "" }) }, t("Remove password")) : null),
+      editor));
   }
   box.append(el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: () => { airplay = null; render(); } }, t("Refresh"))));
   view.append(box);
@@ -2615,7 +2796,7 @@ function renderIntercom(view) {
   const status = !ic.enabled ? t("Off") : !ic.installed ? t("Asterisk is not installed in this add-on") : ic.running ? t("● Running") : t("Starting…");
   const enabled = el("input", { type: "checkbox", checked: ic.enabled, onchange: () => save({ enabled: enabled.checked }) });
   view.append(el("div", { class: "box" }, el("h3", {}, t("Intercom")),
-    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server, or are on an external server (Dahua VTO, Akuvox, a PBX…) where the add-on is one of the indoor monitors.")),
+    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under External SIP servers.")),
     el("div", { class: "form" },
       el("label", {}, t("On")), el("div", { class: "row" }, enabled, el("span", { class: "muted" }, status)),
       el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
@@ -2650,7 +2831,7 @@ function renderIntercom(view) {
     const card = fold(`door:${d.id}`, [el("strong", { class: "grow" }, d.name), el("span", { class: "muted" }, state)],
       el("div", { class: "form", style: { marginTop: "6px" } },
         el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
-        el("label", {}, t("Password")), el("code", { style: { userSelect: "all" } }, d.password)),
+        el("label", {}, t("Password")), hiddenValue(async () => d.password)),
       ringsField(d.panels, (panels) => change(d.id, { panels })).rows);
     // Its camera, shown on the panel while it rings, and how it opens.
     const cam = cameraSelect(d.camera);
@@ -2669,9 +2850,8 @@ function renderIntercom(view) {
       el("button", { onclick: () => { if (confirm(t("Remove {0}?", d.name))) save({ doors: doors().filter((x) => x.id !== d.id) }); } }, t("Remove"))));
     box.append(card);
   }
-  const name = el("input", { placeholder: t("Front door") });
-  box.append(fold("add:door", [el("strong", {}, "+ " + t("Add door"))], el("div", { class: "row", style: { marginTop: "6px" } }, name,
-    el("button", { class: "solid", onclick: () => { if (name.value.trim()) save({ doors: [...doors(), { name: name.value.trim() }] }); } }, t("Add door")))));
+  box.append(el("div", { class: "row", style: { marginTop: "8px" } },
+    el("button", { class: "solid", onclick: () => addDoorSheet(ic, doors) }, "+ " + t("Add door"))));
   view.append(box);
   // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
   // their devices are set up under each by number: called by name from the panels, named
@@ -2742,7 +2922,9 @@ function renderIntercom(view) {
     via.onchange = () => save({ numbers_via: via.value });
     ext.append(el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Numbers typed go through")), via));
   }
-  const fresh = serverFields({});
+  const fresh = serverFields(serverDraft || {});
+  serverDraft = null;
+  ext.id = "extServers";
   ext.append(fold("add:server", [el("strong", {}, "+ " + t("Add a server"))], el("div", { style: { marginTop: "6px" } }, fresh.rows),
     el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () => save({ servers: [...serverList(), fresh.value()] }) }, t("Add server")))),
     el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: async () => { await loadIntercom(); render(); } }, t("Refresh"))));
@@ -2754,19 +2936,99 @@ function renderIntercom(view) {
       : [el("p", { class: "muted" }, t("No panels paired."))])));
 }
 
+// A door's brand: defaults for the add-door sheet only (how it opens, what its server is called).
+// Nothing of it is stored: the door keeps what the installer saves. Setting a door up by
+// itself comes later, once tried on a real Dahua door.
+const DOOR_BRANDS = () => [
+  { id: "dahua", name: "Dahua", server: "Dahua VTO",
+    open: { kind: "http", url: "http://192.168.1.108/cgi-bin/accessControl.cgi?action=openDoor&channel=1&UserID=101&Type=Remote", user: "admin" },
+    tip: t("On the door's page, Network › SIP Server: server type Others, then this address, the user name and the password.") },
+  { id: "akuvox", name: "Akuvox", server: "Akuvox", open: { kind: "dtmf", code: "#" },
+    tip: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password.") },
+  { id: "other", name: t("Other"), server: "", open: { kind: "none" },
+    tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
+];
+// The add-on's external server form, started from a brand when the add-door sheet sends the installer there.
+let serverDraft = null;
+
+function addDoorSheet(ic, doors) {
+  let brand = DOOR_BRANDS()[0];
+  let own = true;
+  const name = el("input", { placeholder: t("Front door") });
+  const chips = el("div", { class: "chips" });
+  const where = selectEl([["here", t("This add-on's SIP server")], ["server", t("A server of its own")]], "here");
+  const body = el("div");
+  const draw = () => {
+    chips.replaceChildren(...DOOR_BRANDS().map((b) => el("span", { class: "chip" + (b.id === brand.id ? " on" : ""), onclick: () => { brand = b; draw(); } }, b.name)));
+    if (!own) {
+      body.replaceChildren(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under External SIP servers.")),
+        el("div", { class: "row" }, el("button", { class: "solid", onclick: () => {
+          serverDraft = { name: brand.server };
+          icOpen.add("add:server");
+          closeSheet();
+          render();
+          $("extServers")?.scrollIntoView({ behavior: "smooth" });
+        } }, t("Go to External SIP servers")), el("button", { onclick: closeSheet }, t("Cancel"))));
+      return;
+    }
+    const opening = openFields(brand.open);
+    body.replaceChildren(el("p", { class: "muted" }, t("How it opens, as {0} doors usually do: check it before saving.", brand.name)), opening.rows,
+      el("div", { class: "row", style: { marginTop: "12px" } },
+        el("button", { class: "solid", onclick: async () => {
+          const n = name.value.trim();
+          if (!n) { name.focus(); return; }
+          const before = new Set(ic.doors.map((x) => x.id));
+          const r = await put("api/intercom", { doors: [...doors(), { name: n, open: opening.value() }] });
+          if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+          intercom = r.body;
+          const added = intercom.doors.find((x) => !before.has(x.id));
+          if (added) icOpen.add(`door:${added.id}`);
+          render();
+          if (added) doorReady(intercom, added, brand);
+        } }, t("Add door")), el("button", { onclick: closeSheet }, t("Cancel"))));
+  };
+  where.onchange = () => { own = where.value === "here"; draw(); };
+  draw();
+  sheet(el("h3", {}, t("Add door")),
+    el("div", { class: "form" }, el("label", {}, t("Brand")), chips, el("label", {}, t("Name")), name, el("label", {}, t("Registers with")), where),
+    body);
+  name.focus();
+}
+
+// The new door's account, and what to enter on the door.
+function doorReady(ic, door, brand) {
+  sheet(el("h3", {}, t("{0} added", door.name)),
+    el("p", { class: "muted" }, brand.tip),
+    el("div", { class: "form" },
+      el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
+      el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, door.username),
+      el("label", {}, t("Password")), hiddenValue(async () => door.password)),
+    el("div", { class: "row", style: { marginTop: "12px" } }, el("button", { class: "solid", onclick: closeSheet }, t("Done"))));
+}
+
+// A secret shown as dots until Show, and hidden again by Hide. [read] gives it (null: not
+// available), asked once.
+function hiddenValue(read) {
+  const dots = "••••••••";
+  const value = el("code", { style: { userSelect: "all", wordBreak: "break-all" } }, dots);
+  let known = null;
+  const button = el("button", { onclick: async () => {
+    if (value.textContent !== dots) { value.textContent = dots; button.textContent = t("Show"); return; }
+    known ??= await read();
+    if (known == null) { alert(t("Not available")); return; }
+    value.textContent = known;
+    button.textContent = t("Hide");
+  } }, t("Show"));
+  return el("span", { class: "row" }, value, button);
+}
+
 // The integration's secret, hidden until asked: Home Assistant gets it on its own, this is
 // for setting the integration up by hand.
 function integrationBox() {
-  const value = el("code", { style: { userSelect: "all", wordBreak: "break-all" } }, "••••••••");
-  const show = el("button", { onclick: async () => {
-    const r = await api("api/integration/secret");
-    if (!r.ok || !r.body?.secret) { alert(t("Not available")); return; }
-    value.textContent = r.body.secret;
-    show.remove();
-  } }, t("Show"));
+  const read = async () => { const r = await api("api/integration/secret"); return r.ok && r.body?.secret ? r.body.secret : null; };
   return el("div", { class: "box" }, el("h3", {}, t("Home Assistant integration")),
-    el("p", { class: "muted" }, t("Home Assistant gets this secret from the add-on on its own. Enter it only when adding the Wall Panel Hub integration by hand. With it, each panel is a speaker in Home Assistant.")),
-    el("div", { class: "row" }, el("label", {}, t("Secret")), value, show));
+    el("p", { class: "muted" }, t("Home Assistant gets this secret from the add-on on its own: enter it only when adding the Wall Panel Hub integration by hand. With it, the integration brings the panels and doors into Home Assistant as devices: speaker, output, calls, doorbell and the Open button. The panels themselves do not use it. If the two no longer match, those devices go unavailable until the integration is set up again.")),
+    el("div", { class: "row" }, el("label", {}, t("Secret")), hiddenValue(read)));
 }
 
 // Where the built-in widgets read from: set once, every panel's widgets use it.
@@ -2780,7 +3042,7 @@ function renderSources(view) {
       .filter((e) => domainOf(e.entity_id) === w.domain && (fits(e) || e.entity_id === chosen[w.source]))
       .sort((a, b) => device(a.entity_id).name.localeCompare(device(b.entity_id).name));
     const reading = (e) => e.unit ? ` · ${e.state} ${e.unit}` : "";
-    const sel = selectEl([["", t("— None —")], ...options.map((e) => [e.entity_id, `${device(e.entity_id).name} (${e.entity_id})${reading(e)}`])], chosen[w.source] || "");
+    const sel = selectEl([["", t("— None —")], ...options.map((e) => [e.entity_id, `${device(e.entity_id).name}${reading(e)}`, e.entity_id])], chosen[w.source] || "");
     sel.onchange = () => { if (sel.value) chosen[w.source] = sel.value; else delete chosen[w.source]; };
     return [el("label", {}, icon(w.icon), " ", SHAPES[w.card]), sel];
   });
@@ -2832,8 +3094,9 @@ function renderDevices(view) {
         return s;
       })()) : null,
       el("td", {}, el("input", { value: d.name || "", placeholder: e.name, onchange: (ev) => { setField(e.entity_id, "name", ev.target.value.trim()); S.site.devices = list; } })),
-      el("td", {}, el("input", { value: d.icon || "", placeholder: "mdi:...", dir: "ltr",
-        onchange: (ev) => { const v = ev.target.value.trim(); if (v && !validIcon(v)) { alert(t("Unknown icon. For example: mdi:garage")); return; } setField(e.entity_id, "icon", v); S.site.devices = list; } })),
+      el("td", {}, el("button", { type: "button", class: "iconbtn", title: t("Choose icon"),
+        onclick: () => iconPicker(d.icon, (v) => { setField(e.entity_id, "icon", v); S.site.devices = list; render(); }) },
+        icon(d.icon && validIcon(d.icon) ? d.icon : cardIcon(probe())))),
     ));
   }
   view.append(el("div", { class: "box", style: { maxWidth: "1100px" } },
@@ -2954,6 +3217,8 @@ async function refresh() {
     const box = $("appbox");
     const p = S.overview.panels.find((x) => x.id === S.view.pid);
     if (box && p) box.replaceWith(appBox(p));
+    // The home page shows every panel's state: drawn again with it.
+    if (S.view.kind === "home" && $("veil").hidden) renderView();
   }
   if (S.view.kind === "panel" && !S.overview.panels.some((p) => p.id === S.view.pid)) { S.view = { kind: "home" }; renderView(); }
 }
@@ -2966,6 +3231,13 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("veil").hidden) closeSheet(); });
 
+$("menuBtn").onclick = () => document.body.classList.toggle("navopen");
+$("navveil").onclick = () => document.body.classList.remove("navopen");
+$("nav").addEventListener("click", (e) => { if (e.target.closest(".navitem, button")) document.body.classList.remove("navopen"); });
+for (const id of ["pinWarning", "setAside", "integrationWarning"]) {
+  $(id).addEventListener("click", (e) => { if (!e.target.closest("button")) $(id).classList.toggle("open"); });
+}
+
 (async () => {
   const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
   FIXTURES = await fetch(ASSETS + "fixtures.json").then((r) => r.json()).catch(() => null);
@@ -2973,8 +3245,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("veil
   const reg = await api("api/editor/cards");
   if (reg.ok) R = reg.body;
   await Promise.all([loadOverview(), loadEditor(), loadCatalog(false), loadSite()]);
-  // Straight to the only panel, or the first one.
-  if (S.overview.panels.length) await openPanel(S.overview.panels[0].id);
-  else render();
+  // The home page first: every panel's state.
+  render();
   setInterval(refresh, 4000);
 })();

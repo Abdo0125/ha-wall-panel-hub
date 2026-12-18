@@ -32,9 +32,12 @@ MAX_SIZE = 300 * 1024 * 1024
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+")
 SPLIT = re.compile(r"[A-Za-z0-9_.]{1,100}")
 OPTIONS = ("block_uninstall", "grant", "hidden", "suspended")
-STATES = ("installed", "absent", "downloading", "installing", "waiting", "failed")
+STATES = ("installed", "absent", "downloading", "installing", "waiting", "confirm", "failed")
 # The first panel app that reads its list: an older one is told nothing and must be updated.
 MIN_APP_CODE = 219
+# The first that installs with a tap on a panel it does not own (app 0.85.0; docs/kiosk-plan.md, K6
+# decision 2, replaced 2026-12-18): an older one needs the device owner.
+TAP_APP_CODE = 224
 
 
 class Refused(ValueError):
@@ -288,10 +291,15 @@ class Packages:
         said = self.status.get(panel_id, {}).get(entry["package"])
         if said:
             return said
-        if (getattr(panel, "app_version_code", None) or 0) < MIN_APP_CODE:
+        code = getattr(panel, "app_version_code", None) or 0
+        if code < MIN_APP_CODE:
             return {"state": "old_app"}
+        # Not the device owner: Android asks for a tap, if the panel app may install apps at all.
         if not getattr(panel, "device_owner", False) and entry.get("files"):
-            return {"state": "not_owner"}
+            if code < TAP_APP_CODE:
+                return {"state": "not_owner"}
+            if not getattr(panel, "can_install", False):
+                return {"state": "not_allowed"}
         return {"state": "pending"}
 
     def view(self, entry: dict) -> dict:

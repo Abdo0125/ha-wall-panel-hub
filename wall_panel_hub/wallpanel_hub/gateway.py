@@ -5,7 +5,8 @@ The hub opens its own connection to HA and forwards only what the panel may do:
 
 - commands only on entities in the panel's layout, with the entity's own domain;
 - state subscriptions limited to those entities;
-- read-only registry and state lists (for the layout editor on the panel);
+- the states of those entities (get_states), and HA's rooms and devices (wallpanel/catalog/get) for a
+  role that may add some;
 - wallpanel/* commands (layout, configuration, card registry), answered by the hub itself;
 - the pictures of its cameras (wallpanel/camera/*), fetched from HA's HTTP API by the hub;
 - its speaker (wallpanel/speaker/*): its state for HA's integration, HA's commands to it.

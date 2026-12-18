@@ -88,7 +88,7 @@ def check(doc) -> None:
 def pairing_code(nonce_panel: bytes, nonce_hub: bytes, spki: bytes) -> str:
     """The 6 digits the panel and the add-on show for one pairing: SHA-256(nonce_p ‖ nonce_h ‖ spki),
     its first 8 bytes as a number, mod a million. The panel computes it with the pin it saw; the hub
-    with its own. schema/fixtures.json holds a vector both sides' tests check."""
+    with its own. schema/pairing-code.json holds vectors both sides' tests check."""
     digest = hashlib.sha256(nonce_panel + nonce_hub + spki).digest()
     return f"{int.from_bytes(digest[:8], 'big') % 1_000_000:06d}"
 

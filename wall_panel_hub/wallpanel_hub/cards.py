@@ -1,7 +1,7 @@
 """Card registry (schema/cards.json): which cards exist and what each one accepts.
 
 The editor receives the registry as is and builds its card picker and property fields
-from it. The app mirrors the kinds in CardKind.kt.
+from it. The app mirrors the kinds in CardKind (PanelLayout.kt).
 """
 
 import json

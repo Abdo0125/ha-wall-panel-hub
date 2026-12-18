@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.73.0
+
+The management page reworked, and managed apps on panels that are not the Android device owner.
+
+- A home page with every panel's state: online or last seen, its app version or the update it needs,
+  the full lock and how it connects.
+- One icon picker for cards, rooms, floors and device types: the common home icons first, then a
+  search over every icon.
+- Permission presets for each PIN (Guest, Family, Installer), taken from the hub's own defaults per
+  role, with the full table behind "Show every permission".
+- A panel's apps in one list, with an Installed switch and an Allowed to open switch, and a search.
+- Add door as a short sheet: the brand (Dahua, Akuvox or other) fills in how such a door usually
+  opens, and once added the sheet shows the door's account and what to enter on the door.
+- The page is always dark, in the Smart Electricity palette, and fits small screens: the menu folds
+  behind a button below 900 px, forms go to one column, and the settings tabs wrap.
+- Settings tidied: the PIN rule first, the integration secret explained, door passwords hidden behind
+  Show, the AirPlay password typed only after Set or Change.
+- Managed apps on a panel that is not the device owner: the panel installs and updates them, and
+  Android asks for a tap on its screen. The add-on shows "Waiting for a tap on the panel", and says
+  when the panel app may not install apps ("Install unknown apps" off). An install declined or left
+  30 minutes is not asked again for that version, until Installed is turned off and on for that
+  panel. The device owner still installs with no question; removal and the options stay the owner's.
+  Panel apps older than 0.85.0 still show "needs the device owner".
+- A panel let to install apps later tells the hub when it comes back to the screen, and tries again.
+- The panel app sees every managed app it installed, also one with no launcher icon.
+- Carries the panel app 0.85.0.
+
 ## 0.72.0
 
 Compatibility between versions, first batch (docs/audit-10-compat.md): every mix of versions either

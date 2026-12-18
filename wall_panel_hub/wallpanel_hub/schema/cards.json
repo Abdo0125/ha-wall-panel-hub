@@ -1,5 +1,5 @@
 {
-  "$comment": "Card registry. One card per function: a kind's main card is named as the kind (light, cover...), its other cards kind.name (scene.bar, room.card); what a device can do (dimming, colours, tilt, speeds) comes from Home Assistant, what the installer chooses is an option. Sizes are in cells of the fine grid (12x8 on a 10\" panel, each a quarter of the 6x4 grid's cell). free_size: any WxH from min_size up to the grid (12x8), vertical ones too (2x6...), the content fitted to the space; sizes are only presets. Apps reading layout format 3 get cards.v3.json, in the 6x4 grid's cells. The add-on validates layouts against it and builds the editor's card picker and property fields from it; the app mirrors the kinds in CardKind.kt (a unit test keeps them in step). entities.domains '*' accepts any domain. Options of type 'entity' must be named *_entity. An option with 'requires' is offered only for a card of one device that can do it (dimming: a light with a colour mode other than on/off; plain: a light with no white tones or colours of its own; speeds: a fan with HA's SET_SPEED feature).",
+  "$comment": "Card registry. One card per function: a kind's main card is named as the kind (light, cover...), its other cards kind.name (scene.bar, room.card); what a device can do (dimming, colours, tilt, speeds) comes from Home Assistant, what the installer chooses is an option. Sizes are in cells of the fine grid (12x8 on a 10\" panel, each a quarter of the 6x4 grid's cell). free_size: any WxH from min_size up to the grid (12x8), vertical ones too (2x6...), the content fitted to the space; sizes are only presets. The add-on validates layouts against it and builds the editor's card picker and property fields from it; the app mirrors the kinds in CardKind, PanelLayout.kt (a unit test keeps them in step). common_icons: the icons an icon picker shows before a search, the designer's and the panel's (EditMode.kt mirrors them, a unit test keeps them in step). entities.domains '*' accepts any domain. Options of type 'entity' must be named *_entity. An option with 'requires' is offered only for a card of one device that can do it (dimming: a light with a colour mode other than on/off; plain: a light with no white tones or colours of its own; speeds: a fan with HA's SET_SPEED feature).",
   "version": 3,
   "sizes": [
     "1x1",
@@ -718,5 +718,14 @@
         "android"
       ]
     }
-  }
+  },
+  "common_icons": [
+    "lightbulb", "lightbulb-outline", "ceiling-light", "chandelier", "floor-lamp", "desk-lamp", "lamp", "wall-sconce", "led-strip-variant", "spotlight-beam",
+    "light-recessed", "string-lights", "power-socket-eu", "power-plug", "toggle-switch", "fan", "ceiling-fan", "air-conditioner", "radiator", "heat-wave",
+    "thermometer", "water-boiler", "water-pump", "valve", "window-shutter", "blinds", "curtains", "roller-shade", "garage", "garage-variant",
+    "gate", "door", "window-closed-variant", "lock", "lock-open-variant", "television", "speaker", "washing-machine", "fridge", "stove",
+    "coffee-maker", "robot-vacuum", "sprinkler", "pool", "home", "sofa", "bed", "silverware-fork-knife", "shower", "toilet",
+    "desk", "flower", "car", "alarm-light", "cctv", "motion-sensor", "smoke-detector", "water", "flash", "solar-power",
+    "weather-sunny", "weather-night", "palette", "movie-open", "music", "gamepad-variant", "play-circle", "star", "heart"
+  ]
 }

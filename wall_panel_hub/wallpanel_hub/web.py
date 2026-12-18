@@ -24,7 +24,7 @@ from .cards import REGISTRY, offered_options
 from .intercom import ECHO, IntercomInvalid
 from .intercom import addresses as intercom_addresses
 from .catalog import CatalogCache, device_types, features_of, with_types
-from .config import ConfigInvalid
+from .config import DEFAULT_ACCESS, ConfigInvalid
 from .pins import PinInvalid, hash_pin
 from .gateway import Gateway, public, refused_in_clear
 from .settings import VERSION
@@ -629,6 +629,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             "effective": _without_pins(store.effective_config(pid)),
             "installed_apps": gateway.installed_apps.get(pid, []),
             "installed_widgets": gateway.installed_widgets.get(pid, []),
+            # The presets the page offers for each PIN: the hub's own defaults per role.
+            "access_presets": DEFAULT_ACCESS,
         })
 
     async def put_panel_config(request: web.Request):
