@@ -46,7 +46,7 @@ class WallPanelHubFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_hassio_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(title="Wall Panel Hub", data=self._data)
+            return self.async_create_entry(title="Dar Hub", data=self._data)
         return self.async_show_form(step_id="hassio_confirm")
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -55,7 +55,7 @@ class WallPanelHubFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             if await self._reachable(user_input[CONF_HOST], user_input[CONF_PORT]):
-                return self.async_create_entry(title="Wall Panel Hub", data=user_input)
+                return self.async_create_entry(title="Dar Hub", data=user_input)
             errors["base"] = "cannot_connect"
         schema = vol.Schema({
             vol.Required(CONF_HOST, default=DEFAULT_HOST): str,

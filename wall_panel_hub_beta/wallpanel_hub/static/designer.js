@@ -995,13 +995,13 @@ function showInstall(st) {
   const timer = setInterval(tick, 1000);
   tick();
   sheet(el("h3", {}, t("Install on a new panel")),
-    el("div", { class: "muted" }, t("Wall Panel app {0} · {1} MB", app.version_name, Math.round((app.size || 0) / 1e6))),
+    el("div", { class: "muted" }, t("Dar Panel app {0} · {1} MB", app.version_name, Math.round((app.size || 0) / 1e6))),
     el("div", { class: "muted", style: { marginTop: "14px" } }, t("On the new panel, open the browser and type:")),
     el("div", { class: "install-link", dir: "ltr" }, link?.url || ""),
     left,
     el("ol", { class: "install-steps" },
       el("li", {}, t("Tap Download, then Install. Android asks once to allow the browser to install apps.")),
-      el("li", {}, t("Open Wall Panel. It finds this hub by itself.")),
+      el("li", {}, t("Open Dar Panel. It finds this hub by itself.")),
       el("li", {}, t("Its code shows here under \"Panels asking to pair\": Set up."))),
     end(
       el("button", { onclick: async () => { clearInterval(timer); await api("api/app/link", { method: "DELETE" }); closeSheet(); toast(t("The link is closed.")); } }, t("Close the link")),
@@ -3027,7 +3027,7 @@ function hiddenValue(read) {
 function integrationBox() {
   const read = async () => { const r = await api("api/integration/secret"); return r.ok && r.body?.secret ? r.body.secret : null; };
   return el("div", { class: "box" }, el("h3", {}, t("Home Assistant integration")),
-    el("p", { class: "muted" }, t("Home Assistant gets this secret from the add-on on its own: enter it only when adding the Wall Panel Hub integration by hand. With it, the integration brings the panels and doors into Home Assistant as devices: speaker, output, calls, doorbell and the Open button. The panels themselves do not use it. If the two no longer match, those devices go unavailable until the integration is set up again.")),
+    el("p", { class: "muted" }, t("Home Assistant gets this secret from the add-on on its own: enter it only when adding the Dar Hub integration by hand. With it, the integration brings the panels and doors into Home Assistant as devices: speaker, output, calls, doorbell and the Open button. The panels themselves do not use it. If the two no longer match, those devices go unavailable until the integration is set up again.")),
     el("div", { class: "row" }, el("label", {}, t("Secret")), hiddenValue(read)));
 }
 

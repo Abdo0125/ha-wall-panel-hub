@@ -28,7 +28,7 @@ class PanelEntity(Entity):
             identifiers={(DOMAIN, panel_id)},
             name=panel.get("name") or "Wall panel",
             model=panel.get("model") or None,
-            manufacturer="Wall Panel",
+            manufacturer="Dar Panel",
         )
 
     @property
@@ -90,7 +90,7 @@ class DoorEntity(Entity):
             identifiers={(DOMAIN, target)},
             name=door.get("name") or "Door",
             model=MODELS.get(target.partition(":")[0], "Door"),
-            manufacturer="Wall Panel Hub",
+            manufacturer="Dar Hub",
         )
 
     @property

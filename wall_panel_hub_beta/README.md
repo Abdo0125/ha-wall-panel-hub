@@ -1,4 +1,4 @@
-# Wall Panel Hub (Home Assistant add-on)
+# Dar Hub (Home Assistant add-on)
 
 مركز إدارة شاشات الحائط. يعمل داخل Home Assistant، ويظهر في الشريط الجانبي باسم **Wall Panels**.
 
@@ -31,7 +31,7 @@
 
 1. الإعدادات ← الإضافات ← متجر الإضافات ← ⋮ ← **Repositories**.
 2. أضف `https://github.com/Abdo0125/ha-wall-panel-hub`.
-3. ابحث عن **Wall Panel Hub**، ثبّته وشغّله، وفعّل **Show in sidebar**.
+3. ابحث عن **Dar Hub**، ثبّته وشغّله، وفعّل **Show in sidebar**.
 
 **تنبيه:** حذف الـ add-on يحذف بياناته كلها. صدّر المشروع قبل الحذف.
 
@@ -40,7 +40,7 @@
 عند أول تشغيل، يثبّت الـ add-on تكاملاً مرافقاً (`custom_components/wall_panel_hub`) يفتح المسار `/api/wall_panel_hub/` على عنوان HA نفسه، ويحوّله إلى الـ add-on داخلياً. يعمل مع أي عنوان يصل إلى HA: محلي، أو Nabu Casa، أو Cloudflare Tunnel.
 
 1. أعد تشغيل Home Assistant بعد أول تشغيل للـ add-on (يظهر إشعار بذلك).
-2. الإعدادات ← الأجهزة والخدمات ← **Discovered** ← **Wall Panel Hub** ← تكوين.
+2. الإعدادات ← الأجهزة والخدمات ← **Discovered** ← **Dar Hub** ← تكوين.
 3. على الشاشة البعيدة: اكتب عنوان HA العام (مثل `my-home.example.com`) واضغط ربط.
 
 الشاشة تجرّب العنوان المحلي والمسار عبر HA، وتستعمل أول ما يجيب. تحديث التطبيق والتطبيقات الأخرى، وAirPlay، لا تعمل عبر عنوان HA.
