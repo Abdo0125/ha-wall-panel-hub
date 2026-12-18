@@ -1,0 +1,731 @@
+{
+  "$comment": "Card registry. One card per function: a kind's main card is named as the kind (light, cover...), its other cards kind.name (scene.bar, room.card); what a device can do (dimming, colours, tilt, speeds) comes from Home Assistant, what the installer chooses is an option. Sizes are in cells of the fine grid (12x8 on a 10\" panel, each a quarter of the 6x4 grid's cell). free_size: any WxH from min_size up to the grid (12x8), vertical ones too (2x6...), the content fitted to the space; sizes are only presets. The add-on validates layouts against it and builds the editor's card picker and property fields from it; the app mirrors the kinds in CardKind, PanelLayout.kt (a unit test keeps them in step). common_icons: the icons an icon picker shows before a search, the designer's and the panel's (EditMode.kt mirrors them, a unit test keeps them in step). entities.domains '*' accepts any domain. Options of type 'entity' must be named *_entity. An option with 'requires' is offered only for a card of one device that can do it (dimming: a light with a colour mode other than on/off; plain: a light with no white tones or colours of its own; speeds: a fan with HA's SET_SPEED feature).",
+  "version": 3,
+  "sizes": [
+    "1x1",
+    "2x1",
+    "2x2",
+    "4x2",
+    "4x4",
+    "6x4",
+    "8x4"
+  ],
+  "targets": [
+    "android",
+    "esp32",
+    "phone"
+  ],
+  "kinds": {
+    "light": {
+      "domains": [
+        "light"
+      ],
+      "default": "light",
+      "controllable": true
+    },
+    "switch": {
+      "domains": [
+        "switch",
+        "input_boolean"
+      ],
+      "default": "switch",
+      "controllable": true
+    },
+    "cover": {
+      "domains": [
+        "cover"
+      ],
+      "default": "cover",
+      "controllable": true
+    },
+    "climate": {
+      "domains": [
+        "climate"
+      ],
+      "default": "climate",
+      "controllable": true
+    },
+    "fan": {
+      "domains": [
+        "fan"
+      ],
+      "default": "fan",
+      "controllable": true
+    },
+    "lock": {
+      "domains": [
+        "lock"
+      ],
+      "default": "lock",
+      "controllable": true
+    },
+    "scene": {
+      "domains": [
+        "scene"
+      ],
+      "default": "scene",
+      "controllable": true
+    },
+    "script": {
+      "domains": [
+        "script"
+      ],
+      "default": "script",
+      "controllable": true
+    },
+    "button": {
+      "domains": [
+        "button",
+        "input_button"
+      ],
+      "default": "button",
+      "controllable": true
+    },
+    "sensor": {
+      "domains": [
+        "sensor",
+        "binary_sensor",
+        "automation"
+      ],
+      "default": "sensor",
+      "controllable": false
+    },
+    "camera": {
+      "domains": [
+        "camera"
+      ],
+      "default": "camera",
+      "controllable": true
+    },
+    "app": {
+      "domains": [],
+      "default": "app.launch",
+      "controllable": false
+    },
+    "widget": {
+      "domains": [
+        "weather"
+      ],
+      "default": "widget.weather",
+      "controllable": false
+    },
+    "room": {
+      "domains": [],
+      "default": "room.card",
+      "controllable": false
+    }
+  },
+  "cards": {
+    "light": {
+      "entities": {
+        "min": 1,
+        "max": 12
+      },
+      "sizes": [
+        "2x2",
+        "4x2",
+        "4x4"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "options": {
+        "fixture": {
+          "type": "enum",
+          "values": [
+            "ceiling",
+            "pendant",
+            "spot",
+            "strip",
+            "wall",
+            "floor",
+            "table",
+            "chandelier",
+            "panel"
+          ]
+        },
+        "on_color": {
+          "type": "enum",
+          "values": [
+            "amber",
+            "warm",
+            "neutral",
+            "cool",
+            "red",
+            "green",
+            "blue",
+            "violet"
+          ],
+          "default": "amber",
+          "requires": "plain",
+          "all_devices": true
+        },
+        "on_look": {
+          "or_empty": "modes",
+          "type": "enum",
+          "values": [
+            "glow",
+            "cone"
+          ],
+          "default": "glow",
+          "requires": "onoff",
+          "all_devices": true
+        },
+        "modes": {
+          "type": "set",
+          "values": [
+            "brightness",
+            "white",
+            "color"
+          ],
+          "value_requires": {
+            "brightness": "dimming",
+            "white": "white",
+            "color": "color"
+          }
+        },
+        "start_mode": {
+          "type": "enum",
+          "values": [
+            "brightness",
+            "white",
+            "color"
+          ],
+          "default": "brightness",
+          "of": "modes",
+          "not_when": "lamp_bars"
+        },
+        "show_values": {
+          "requires": "dimming",
+          "any_device": true,
+          "not_empty": "modes",
+          "type": "bool",
+          "default": true
+        },
+        "lamp_bars": {
+          "requires": "dimming",
+          "any_device": true,
+          "not_empty": "modes",
+          "from_size": "3x2",
+          "to_size": "12x3",
+          "type": "bool",
+          "default": true
+        },
+        "lamp_look": {
+          "only_when": "lamp_bars",
+          "type": "enum",
+          "values": [
+            "glow",
+            "cone"
+          ],
+          "default": "cone"
+        },
+        "long_press": {
+          "type": "bool",
+          "default": true
+        },
+        "group_members": {
+          "type": "bool",
+          "default": true,
+          "requires": "group"
+        }
+      },
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "switch": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "options": {
+        "power_entity": {
+          "type": "entity",
+          "domains": [
+            "sensor"
+          ]
+        }
+      },
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "cover": {
+      "entities": {
+        "min": 1,
+        "max": 12
+      },
+      "sizes": [
+        "2x2",
+        "4x2",
+        "4x4"
+      ],
+      "default_size": "2x2",
+      "min_size": "2x1",
+      "free_size": true,
+      "options": {
+        "curtain_color": {
+          "type": "enum",
+          "values": ["snow", "silver", "mist", "sage", "rose", "lilac"],
+          "default": "silver",
+          "requires": "curtain",
+          "any_device": true
+        },
+        "shutter_color": {
+          "type": "enum",
+          "values": ["snow", "silver", "stone", "slate", "anthracite", "black"],
+          "default": "anthracite",
+          "requires": "shutter",
+          "any_device": true
+        },
+        "blind_color": {
+          "type": "enum",
+          "values": ["snow", "silver", "titanium", "steel", "graphite", "black"],
+          "default": "silver",
+          "requires": "blind",
+          "any_device": true
+        },
+        "quick_positions": {
+          "type": "string",
+          "pattern": "^\\s*([^,:]{1,20}:)?\\d{1,3}(\\s*,\\s*([^,:]{1,20}:)?\\d{1,3}){0,7}\\s*$"
+        }
+      },
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "climate": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2",
+        "4x4"
+      ],
+      "default_size": "2x2",
+      "min_size": "2x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "fan": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "2x1",
+      "free_size": true,
+      "options": {
+        "speeds": {
+          "type": "bool",
+          "default": true,
+          "requires": "speeds"
+        }
+      },
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "lock": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "2x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "scene": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ],
+      "options": {
+        "hold_to_run": {
+          "type": "bool",
+          "default": false
+        }
+      }
+    },
+    "scene.bar": {
+      "entities": {
+        "min": 2,
+        "max": 6
+      },
+      "sizes": [
+        "4x2"
+      ],
+      "default_size": "4x2",
+      "min_size": "4x2",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ],
+      "options": {
+        "hold_to_run": {
+          "type": "bool",
+          "default": false
+        }
+      }
+    },
+    "script": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ],
+      "options": {
+        "hold_to_run": {
+          "type": "bool",
+          "default": false
+        }
+      }
+    },
+    "button": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ]
+    },
+    "sensor": {
+      "entities": {
+        "min": 1,
+        "max": 1,
+        "domains": [
+          "*"
+        ]
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ],
+      "options": {
+        "warn_levels": {
+          "type": "bool",
+          "default": true
+        }
+      }
+    },
+    "sensor.multi": {
+      "entities": {
+        "min": 2,
+        "max": 4,
+        "domains": [
+          "sensor"
+        ]
+      },
+      "sizes": [
+        "4x2",
+        "4x4"
+      ],
+      "default_size": "4x2",
+      "min_size": "4x2",
+      "free_size": true,
+      "targets": [
+        "android",
+        "esp32",
+        "phone"
+      ],
+      "options": {
+        "warn_levels": {
+          "type": "bool",
+          "default": true
+        }
+      }
+    },
+    "camera": {
+      "entities": {
+        "min": 1,
+        "max": 1
+      },
+      "sizes": [
+        "4x2",
+        "4x4",
+        "6x4",
+        "8x4"
+      ],
+      "default_size": "4x4",
+      "min_size": "2x2",
+      "free_size": true,
+      "options": {
+        "live": {
+          "type": "bool",
+          "default": false
+        },
+        "enlarge": {
+          "type": "bool",
+          "default": true
+        }
+      },
+      "targets": [
+        "android",
+        "phone"
+      ]
+    },
+    "app.launch": {
+      "entities": {
+        "min": 0,
+        "max": 0
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "options": {
+        "package": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$",
+          "required": true
+        },
+        "return_seconds": {
+          "type": "int",
+          "min": 30,
+          "max": 3600
+        }
+      },
+      "targets": [
+        "android"
+      ]
+    },
+    "widget.clock": {
+      "entities": {
+        "min": 0,
+        "max": 0
+      },
+      "sizes": [
+        "4x4",
+        "4x2"
+      ],
+      "default_size": "4x4",
+      "min_size": "4x2",
+      "free_size": true,
+      "targets": [
+        "android"
+      ]
+    },
+    "widget.weather": {
+      "entities": {
+        "min": 1,
+        "max": 1,
+        "domains": [
+          "weather"
+        ]
+      },
+      "sizes": [
+        "4x4",
+        "4x2"
+      ],
+      "default_size": "4x4",
+      "min_size": "4x2",
+      "free_size": true,
+      "targets": [
+        "android",
+        "phone"
+      ]
+    },
+    "widget.temperature": {
+      "entities": {
+        "min": 1,
+        "max": 1,
+        "domains": [
+          "sensor"
+        ]
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "phone"
+      ]
+    },
+    "widget.power": {
+      "entities": {
+        "min": 1,
+        "max": 1,
+        "domains": [
+          "sensor"
+        ]
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "2x2",
+      "min_size": "1x1",
+      "free_size": true,
+      "targets": [
+        "android",
+        "phone"
+      ]
+    },
+    "widget.android": {
+      "entities": {
+        "min": 0,
+        "max": 0
+      },
+      "sizes": [
+        "4x2",
+        "4x4",
+        "6x4",
+        "8x4"
+      ],
+      "default_size": "4x4",
+      "min_size": "4x2",
+      "free_size": true,
+      "options": {
+        "provider": {
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+/[A-Za-z0-9_.$]+$",
+          "required": true
+        }
+      },
+      "targets": [
+        "android"
+      ]
+    },
+    "room.card": {
+      "entities": {
+        "min": 0,
+        "max": 0
+      },
+      "sizes": [
+        "2x2",
+        "4x2",
+        "4x4"
+      ],
+      "default_size": "4x4",
+      "min_size": "2x2",
+      "free_size": true,
+      "options": {
+        "page": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$",
+          "required": true
+        }
+      },
+      "targets": [
+        "android"
+      ]
+    },
+    "room.summary": {
+      "entities": {
+        "min": 0,
+        "max": 0
+      },
+      "sizes": [
+        "2x2",
+        "4x2"
+      ],
+      "default_size": "4x2",
+      "min_size": "2x2",
+      "free_size": true,
+      "options": {
+        "page": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]+$",
+          "required": true
+        }
+      },
+      "targets": [
+        "android"
+      ]
+    }
+  },
+  "common_icons": [
+    "lightbulb", "lightbulb-outline", "ceiling-light", "chandelier", "floor-lamp", "desk-lamp", "lamp", "wall-sconce", "led-strip-variant", "spotlight-beam",
+    "light-recessed", "string-lights", "power-socket-eu", "power-plug", "toggle-switch", "fan", "ceiling-fan", "air-conditioner", "radiator", "heat-wave",
+    "thermometer", "water-boiler", "water-pump", "valve", "window-shutter", "blinds", "curtains", "roller-shade", "garage", "garage-variant",
+    "gate", "door", "window-closed-variant", "lock", "lock-open-variant", "television", "speaker", "washing-machine", "fridge", "stove",
+    "coffee-maker", "robot-vacuum", "sprinkler", "pool", "home", "sofa", "bed", "silverware-fork-knife", "shower", "toilet",
+    "desk", "flower", "car", "alarm-light", "cctv", "motion-sensor", "smoke-detector", "water", "flash", "solar-power",
+    "weather-sunny", "weather-night", "palette", "movie-open", "music", "gamepad-variant", "play-circle", "star", "heart"
+  ]
+}

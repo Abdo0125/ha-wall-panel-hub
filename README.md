@@ -13,5 +13,10 @@ Or: **Settings → Add-ons → Add-on store → ⋮ → Repositories**, then add
 | Add-on | Version | |
 | --- | --- | --- |
 | [Wall Panel Hub](wall_panel_hub) | 0.73.0 | Pairing, layouts, and a secure gateway between panels and Home Assistant |
+| [Wall Panel Hub Beta](wall_panel_hub_beta) | 0.73.0 | The same, the next version, for testing |
+
+**Beta** is for testing: each version comes there first, before it reaches Wall Panel Hub. Install one
+of the two on a Home Assistant, never both: they use the same ports, and panels paired with one are
+not paired with the other.
 
 This repository is generated; changes are made in the main project and published here.

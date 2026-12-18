@@ -1,0 +1,1098 @@
+# Changelog
+
+## 0.73.0
+
+The management page reworked, and managed apps on panels that are not the Android device owner.
+
+- A home page with every panel's state: online or last seen, its app version or the update it needs,
+  the full lock and how it connects.
+- One icon picker for cards, rooms, floors and device types: the common home icons first, then a
+  search over every icon.
+- Permission presets for each PIN (Guest, Family, Installer), taken from the hub's own defaults per
+  role, with the full table behind "Show every permission".
+- A panel's apps in one list, with an Installed switch and an Allowed to open switch, and a search.
+- Add door as a short sheet: the brand (Dahua, Akuvox or other) fills in how such a door usually
+  opens, and once added the sheet shows the door's account and what to enter on the door.
+- The page is always dark, in the Smart Electricity palette, and fits small screens: the menu folds
+  behind a button below 900 px, forms go to one column, and the settings tabs wrap.
+- Settings tidied: the PIN rule first, the integration secret explained, door passwords hidden behind
+  Show, the AirPlay password typed only after Set or Change.
+- Managed apps on a panel that is not the device owner: the panel installs and updates them, and
+  Android asks for a tap on its screen. The add-on shows "Waiting for a tap on the panel", and says
+  when the panel app may not install apps ("Install unknown apps" off). An install declined or left
+  30 minutes is not asked again for that version, until Installed is turned off and on for that
+  panel. The device owner still installs with no question; removal and the options stay the owner's.
+  Panel apps older than 0.85.0 still show "needs the device owner".
+- A panel let to install apps later tells the hub when it comes back to the screen, and tries again.
+- The panel app sees every managed app it installed, also one with no launcher icon.
+- Carries the panel app 0.85.0.
+
+## 0.72.0
+
+Compatibility between versions, first batch (docs/audit-10-compat.md): every mix of versions either
+works or says which side to update.
+
+- The hub tells each panel its version and the layout formats it serves as it connects. A panel
+  newer than its hub says "update the add-on" on entering edit mode, before any change, rather than
+  after a refused save. A panel's system page shows the hub's version.
+- A panel whose app is older than the layout formats the hub serves is told so ("update the app")
+  instead of staying silent on its last layout, and the add-on marks it in the panel list and on its
+  page. The update the hub offers still reaches it.
+- The companion integration (0.8.0) tells the add-on its version. While Home Assistant still runs an
+  older one, waiting for a restart, the add-on says so at the top of its page.
+- A test now stops any change to what a layout holds without a new layout format: an older app saves
+  back only what its format holds.
+- Carries the panel app 0.84.0.
+
+## 0.71.0
+
+Security review, second batch: the local network encrypted (docs/lan-tls-plan.md).
+
+- The hub makes its own certificate on its first start and serves the panels on an encrypted port
+  as well, 8766 (the new `tls_port` option). The certificate is kept in the backup: a hub restored
+  from it is the same hub to its panels. Panels trust it by its key's fingerprint, not by a name, so
+  the hub's address may change.
+- Paired panels move to the encrypted port by themselves once they take app 0.83.0, with nothing to
+  do and nothing shown. On their first encrypted connection the hub hands them a new key: the one
+  that crossed the network in clear stops working once the panel has saved the new one. From then on
+  the hub refuses a moved panel's key, files and sounds on the plain port; Home Assistant's
+  integration on the same machine still carries panels reached through Home Assistant's address.
+- Pairing a new panel on the local network goes over the encrypted port, and the 6-digit code the
+  installer compares is made from the hub's fingerprint: someone in between cannot make the panel's
+  code and the add-on's agree. The add-on shows "Waiting for the panel" for the moment before the
+  code is ready. A setup over adb hands the panel the fingerprint itself.
+- A panel's page says when its connection is not encrypted yet, or goes through Home Assistant's
+  address.
+- The plain port 8765 stays, for older apps, the install link and Home Assistant's integration.
+- New dependency: cryptography (Apache 2.0 / BSD).
+- Carries the panel app 0.83.0.
+
+## 0.70.0
+
+Security review, first batch (docs/audit-9-security.md).
+
+- Through Home Assistant's address, the companion integration (0.7.0) forwards a pairing status
+  only for a pairing request's id: an id holding an encoded "/" could reach any page of the panels'
+  port from the internet.
+- The integration takes a few pairing requests a minute and a bounded number of panel connections
+  from each address. A pairing request through Home Assistant's address shows as such in the
+  add-on, and never pushes a request from the local network out of the list.
+- A pairing request that would take the place of a paired panel says so before it is approved.
+- The page warns while any paired panel has no installer PIN, its own or the project's: anyone at it
+  has every permission and can release the full lock. A panel's own settings say the same (app
+  0.82.0). Under the PIN fields, a hint: 6 digits or more, not another project's PIN.
+- A panel's own display settings (theme, language, screensaver, title) are now checked by the hub
+  with the PIN entered, as every other change. Panels send that PIN from app 0.82.0 on; until a
+  panel updates, a display change made on it is kept only where a guest may make it.
+- Carries the panel app 0.82.0.
+
+## 0.69.0
+
+- The panel app is signed with its own release key from app 0.81.0 on, for good. Panels with an
+  earlier app take it as an ordinary update, from this add-on or over adb: the app carries the old
+  key's handover, so their settings, pairing and device ownership stay, with no reinstall. An app
+  signed with the old key alone can no longer replace it.
+- The panel app needs Android 9 or later from app 0.81.0 on. The hub offers it to no older panel,
+  and says so on the panel's page; a setup over adb stops before installing on one.
+- Carries the panel app 0.81.0.
+
+## 0.68.0
+
+- Other apps on the panels: send an .apk, the split .apk files of one app, or an .apks / .xapk
+  bundle in the project's Apps section, choose its panels (all, or some), and the hub installs it
+  on them with no tap where the panel app is the Android device owner (app 0.80.0), on the local
+  network. A newer version replaces it and updates its panels; an older one is refused. A panel
+  that is off catches up when it connects. Each panel's state shows for each app.
+- Options for each app: block its removal, grant its permissions, hide it, suspend it. They also
+  apply to an app the panels have already, such as a vendor's, managed with no file.
+- Remove from panels uninstalls it with its data; Stop managing leaves it installed and undoes its
+  options. A panel taken out of an app's panels keeps the app.
+- A panel's own settings show the managed apps, and take the panel in or out of each.
+- The settings pages are split into sections, for each panel and for the project; each field says
+  whether it is the panel's own or the project's. Copying a panel's settings to every panel now
+  copies the lock, adb and app return settings too, not only the display ones.
+- The managed apps' list is in the project's backup; their files are not.
+- Carries the panel app 0.80.0.
+
+## 0.67.0
+
+- Set up a panel over adb from the add-on: type its address (or search the network), and the hub
+  installs the app it carries, grants what the panel needs, makes the app the Android device owner
+  where Android allows it, compiles it, starts it and pairs it, with no touch on the panel. Each
+  step shows as it goes, with the reason when one cannot be done (accounts left on the panel,
+  another device owner, an app signed with another key). Wireless debugging on Android 11 and
+  later pairs with the code the panel shows.
+- A panel that is not the device owner offers the same, in its Panel app box: its pairing is kept.
+- A new display setting, for the project and for each panel: adb after the setup of a device owner
+  panel, closed by default; the installer's maintenance opens it for its time.
+- Carries the panel app 0.79.0.
+
+## 0.66.0
+
+- Full lock for panels whose app is the Android device owner (app 0.78.0): only the panel and its
+  allowed apps run, with no Home, recent apps, notifications or power menu, the status bar and the
+  lock screen are off, and the intercom's microphone is granted. Two new display settings, for the
+  project and for each panel: Full lock (on by default) and how long the installer's maintenance
+  lifts it (10 minutes). They do nothing on a panel that is not the device owner.
+- The panel's Panel app box says whether the panel is the device owner.
+- On such a panel, app updates from the add-on install with no tap.
+- Carries the panel app 0.78.0.
+
+## 0.65.0
+
+- Panel app updates from the add-on: each panel says its app's version when it connects (app 0.77.0
+  and later), and the panel list marks those this add-on carries a newer app for. Update one panel
+  from its Settings tab, or all with Update all. The panel downloads the app with its own key,
+  checks it, and Android asks for one tap on the panel; the page follows it (downloading, waiting
+  for the tap, not updated and why, up to date). Never the same or an older version.
+- The app's profile (.dm) goes with it, so Android compiles the app at install and the panel is not
+  slow after an update.
+- Carries the panel app 0.77.1.
+
+## 0.64.0
+
+- The add-on carries the panel app made with it (0.76.6): its file is fetched once, when the
+  add-on is installed or updated, from the add-on's own GitHub release, and checked against the
+  SHA-256 this release records. The add-on then works offline. If the download fails, the add-on
+  still installs, and its page says the app is missing.
+- Install on a new panel: a button under the panel list opens a local link for the new panel's
+  browser (http://<hub>:8765/get/<4 digits>). It shows a page in the browser's language with the
+  app to download. The link lasts 30 minutes, closes with its button, on a restart of the add-on,
+  or after ten wrong codes, and gives nothing but the app's file.
+
+## 0.63.0
+
+- A panel's settings page is told which roles' permissions the one who opened it changes (app
+  0.76.0 shows those only).
+- A theme, language or screensaver change made on a panel while it was away keeps what the add-on
+  changed since: the newer wins (with app 0.76.0, which says what it had).
+
+## 0.62.0
+
+- A role changes the permissions of the roles below it only: a user given the panel permission no
+  longer takes the installer's permissions away on that panel, and the guest never changes the user
+  PIN.
+- A PIN is checked once a session (each check held the hub some 80 ms), and five different wrong
+  PINs from a panel in a minute make its PINs count for nothing for a minute, as on the panel.
+- Saving the project's or a panel's settings in the add-on no longer drops the floors' icons.
+- Saving settings in the add-on no longer overwrites what changed meanwhile on a panel or in another
+  window: the page says so and shows what is there now.
+
+## 0.61.0
+
+- Asterisk's acl.conf is written empty: a [general] section in it is an error.
+- The add-on's options are named and described in English, Arabic, French and Spanish.
+- Backup: the project page exports the whole project in one file and imports one in place of the
+  project here, which is kept as before-import.zip. Restored here or on a new hub, its panels stay
+  paired. The file holds the doors' passwords.
+
+## 0.60.1
+
+- Asterisk 20.15 no longer reports errors at each start: the modules of its REST interface (ARI),
+  which the hub does not use, are no longer loaded, and the settings it looked for are given (no
+  call records). From 99 lines of errors and warnings at 0.59.0 to 35 at 0.60.0, and fewer now.
+
+## 0.60.0
+
+- aiohttp 3.14.5 and zeroconf 0.154.0 (were 3.10.10 and 0.135.0, with 43 and 5 known
+  vulnerabilities), jsonschema 4.26.0.
+- Built on Alpine 3.23 (3.20 is no longer supported): Asterisk 20.15 and shairport-sync 4.3.7, the
+  same major versions as before.
+- 64-bit only: armv7 is gone, as Home Assistant ended 32-bit systems in 2025.
+- Asterisk no longer loads the modules the hub never uses, so its start fills the log with no errors.
+
+## 0.59.0
+
+- A large home no longer cuts panels off: Home Assistant's answers may reach 64 MB. They were
+  limited to 4 MiB, and a panel asks for every device's state each time a page stays on screen.
+- A slow request no longer holds a panel up: a camera's or a room's picture, Home Assistant's lists
+  and opening a door each run on their own, so taps, calls and their sound go on meanwhile. A room's
+  picture now gives up after 20 seconds.
+- A damaged file no longer stops the hub or a panel: each file is written to disk before it takes
+  its name, the one before it is kept, and a damaged one is set aside with its last good copy back.
+  The add-on's page says so. Fields stored by a newer add-on no longer stop the start.
+- The intercom's settings can be read by the hub's own user only.
+- The intercom, AirPlay and the companion integration failing no longer stop the hub, and the
+  doorbell and the servers' links start again after an unexpected failure.
+- Supports the add-on's Watchdog switch, and stops cleanly with the add-on.
+- A panel paired again stays in its room. A malformed first message is refused without an error in
+  the log, and a panel that disconnects badly no longer shows as online.
+
+## 0.58.0
+
+- A light group takes the lamp and upright bars, on by default from 3x2 to 12x3 when one of its
+  lights dims. Group cards of those sizes that already exist take this look; the setting turns it
+  off.
+- A group chooses its colour when on, when none of its lights has a tone of its own, and its look
+  when on, when its lights only switch. The panel now draws both on a group, Home Assistant's too.
+
+## 0.57.0
+
+- A light's lamp and upright bars are offered from 3x2 as well, on by default. Cards of 3x2 and 3x3
+  that already exist take this look; the setting turns it off.
+
+## 0.56.0
+
+- The lamp of a light's wide card can glow or show its cone: the "When on" setting, the cone by
+  default, offered while the lamp shows.
+
+## 0.55.0
+
+- A light's 4x2 card can show its lamp and upright bars, on by default, with a setting to turn it
+  off. The setting is offered only where it means something: a card of one light that dims, from
+  4x2 to 12x3.
+- "Starts on" is not offered while the card shows every bar at once.
+
+## 0.54.0
+
+Update this add-on before the app (0.71.0).
+
+- The hub alone decides for every card type; the panels and the designer carry it out:
+  - what a device can do goes to the panels with each of its states, and the project's device
+    types count;
+  - what a card's settings offer comes from one function, for the panel and the designer alike
+    (`wallpanel/card/options`, `/api/editor/card_options`);
+  - the catalog holds a named list of each device's attributes, so a device not on the panel yet
+    shows as itself in a card's preview and in a draft.
+- Layout format 5 holds only what the installer chose. Dimmable lights that an old default had
+  turned into plain switches, with no setting to undo it, dim again. Stored layouts are upgraded
+  once.
+- A dimmable light can be made a plain switch and back, from the panel as from the designer.
+- A layout in a format newer than the add-on is refused. It used to lose all its cards.
+- Formats older than 4 are no longer read or served: such a stored file is set aside as `.unread`.
+
+## 0.53.0
+
+- Covers: a card takes the colour of the real thing: **Curtain colour** (`curtain_color`:
+  white, silver, misty blue, sage, rose or lilac), **Shutter colour** (`shutter_color`: white,
+  silver, stone, slate, anthracite or black) and **Blind colour** (`blind_color`: white, silver,
+  titanium, steel blue, graphite or black). Panel app 0.69.0 or later shows them; a group offers
+  one for each style among its covers.
+- The catalog tells a cover's style (`curtain`, `shutter`, `blind`), and an option may ask for a
+  feature of any of a card's devices (`any_device`).
+
+## 0.52.0
+
+- Lights: **Colour when on** (`on_color`), for a light with no white tones or colours of its
+  own: amber by default, three whites, red, green, blue or violet. Panel app 0.67.0 or later
+  shows it; the designer offers it for such a light.
+- Lights: the light's own options now come in the order of the panel's settings: fitting first.
+
+## 0.51.0
+
+- The cards' redesign (panel app 0.58.0 to 0.66.0): new card options, in the designer and on
+  the panel alike:
+  - Lights: **Light fitting** (`fixture`: ceiling, pendant, spots, LED strip, wall, floor,
+    table, chandelier, glass panel), guessed from the light's name when not chosen; and for an
+    on/off light **When on** (`on_look`: a glow, or a cone of light).
+  - Covers: **Quick positions** (`quick_positions`), up to 8, such as `75, 50, Privacy:30`.
+  - Scenes, scripts and the scene bar: **Hold to run** (`hold_to_run`), so a passing touch does
+    not run them.
+  - Sensors: **Warn when high** (`warn_levels`, on): CO2, PM2.5 and humidity in red when high.
+- The designer's panel preview in the black finish: the top bar on its own strip, rounded tiles
+  with a gap, blank plates where no card is, and the light fittings' icons (from the same file
+  as the panel's).
+
+## 0.50.1
+
+- The designer draws a card one cell high or wide small: a smaller icon and the name, side
+  by side when it is two cells wide. The name is no longer cut off.
+
+## 0.50.0
+
+- The fine grid (layout format 4): a 10" panel's screen is 12x8 cells, each a quarter of a
+  cell before, so cards can be made smaller. Stored layouts move over by themselves, every
+  size and place doubled: nothing moves on the screens until a card is resized.
+- The designer shows the new grid: one + for each free 2x2 block; widths 1 to 12, heights
+  1 to 8, none below a card's minimum.
+- Panels running an app before 0.55.0 still get the 6x4 grid: sizes halved (rounded up). A
+  card whose cell there is taken by another is laid out after the placed ones. What such a
+  panel saves keeps the fine size and place of every card it did not change.
+
+## 0.49.0
+
+- A light card's own settings (app 0.52.0), in the designer as on the panel:
+  - which modes the card offers: brightness, tone, colour, of those the light has (none: on / off only);
+  - the mode it starts on;
+  - whether the level and tone show in its pad;
+  - whether a long press opens the popup;
+  - for a Home Assistant light group: whether its lights show in the popup.
+  The popup always shows all the light can do. A layout's old dimming setting still counts.
+- Card settings that are on or off are switches, as on the panel.
+- The device list knows which lights take a tone or a colour, and which are groups.
+
+## 0.48.3
+
+- The designer draws a tall light card as a 1x1 one, as the panel now does (app 0.50.2):
+  the pad with the power button at its foot beside it, the name below.
+
+## 0.48.2
+
+- The designer shows a light card as the panel draws it (app 0.50.0): its pad, the power
+  button and the name; across when wide, standing when tall. The dial when large.
+
+## 0.48.1
+
+- A room deleted takes its room cards with it, on my dashboard and in other rooms, from the
+  designer, the panel or the hub. A layout that still had one (a room deleted before) is
+  sent again without it, instead of the designer refusing to send it.
+
+## 0.48.0
+
+- Every card is sized freely, width and height cell by cell up to the grid, tall ones too
+  (1x3, 1x4...) and wide ones (3x1...), from its smallest (2x1 for a scene bar, a clock,
+  the weather). The designer draws each as the panel does at that size: a dial when large,
+  a bar across when wide, a bar going up when tall.
+
+## 0.47.1
+
+- A card's setting a device cannot use is not offered: dimming only for a light that dims,
+  speed buttons only for a fan with speeds. The designer's preview shows a brightness bar
+  for a light that dims only.
+- On/off settings read Yes or No, the default already chosen.
+
+## 0.47.0
+
+- One card per function: light, switch, shutter, climate, fan, lock, scene, script, button,
+  value and camera, instead of a card type per shape. What a device can do (dimming,
+  colours, tilt, speeds) comes from Home Assistant; what the installer chooses is a setting
+  of the card: dimming, speed buttons, live video, a power sensor.
+- Layouts are converted on their own, nothing lost. Panels with an older app keep getting
+  the card types they know, and their edits come back converted.
+- Update this add-on before the panels' app (0.48.0): an older add-on does not know the new
+  layouts.
+
+## 0.46.10
+
+- An edit saved on a panel no longer replaces a newer layout sent from the designer meanwhile:
+  it is refused, and the panel says the layout changed elsewhere and shows the new one.
+
+## 0.46.9
+
+- Each panel's devices are read from its layout once after each change, not again for every
+  event from Home Assistant and every camera picture: less work for the hub's processor and disk.
+- A camera with no live stream in Home Assistant: its pictures are asked of it twice a second at
+  most, which cheap cameras keep up with.
+- The cameras' video path on the home network refuses any step out of the stream's own files.
+
+## 0.46.8
+
+- A server set to "its devices only": a device's number typed on a panel goes through, as
+  picking it by name does; any other number is still refused.
+
+## 0.46.7
+
+- The add-on's page shows its new version after an update, without clearing the browser:
+  its files are under a path named for the version, with no "/static/" in it (Home
+  Assistant's service worker kept any such file, whatever its "?v="). They are kept by the
+  browser for good, so the page opens faster.
+
+## 0.46.6
+
+- Intercom (audit part 2):
+  - A panel's SIP account works through the hub only: not from the network, even with its
+    password. A panel unpaired from its own settings loses its account, as from the add-on.
+  - A call with no sound for 30 s either way ends (its other end gone, its hang-up lost).
+  - Each external server: numbers typed on panels allowed, or its devices only (a PBX with
+    outside lines: no calls out from a panel).
+  - A door's user or password wrong is said so, not "try again in a moment".
+  - A doorbell ringing when Asterisk restarted is told missed in Home Assistant.
+- App 0.46.5: no screensaver during a call (the door's video stays on); a call that comes no
+  longer waits for the hub's list of devices.
+
+## 0.46.5
+
+- A panel's permissions changed from the panel were refused when a role was at its defaults
+  ("access needs guest, user and installer"): a role not sent keeps its permissions. A panel
+  or project setting refused is logged.
+- App 0.46.4:
+  - The permissions save again (every role is sent).
+  - "Saved", or why not, shows at the bottom of the settings screen, wherever the page is
+    scrolled to; only the hub's reason, not its whole answer.
+  - After a PIN, no PIN again until the screensaver, 5 minutes without a touch, or Lock (the
+    PIN in memory only; the hub still checks it on each edit). A PIN changed ends it.
+  - The guest goes on without a PIN as far as its permissions go (settings, edit mode); a PIN
+    button there gives more, the edit kept. The PIN is asked only where the guest may do nothing.
+  - The PIN window says "Enter PIN" (the user's PIN is taken too); the security page shows the
+    current role, guest included.
+
+## 0.46.4
+
+- A panel gets the states of its layout's devices only, also from a subscription made before
+  the layout lost a device.
+- Each layout saved is logged: from the panel (by whom) or the designer, its version, rooms
+  and devices; a layout refused as invalid too, and a first layout's devices this Home
+  Assistant does not have.
+- AirPlay: each step of a sender's start is logged with its time (connected, play begins,
+  the panel told, the panel asks for the sound, the first sound sent), to find where a slow
+  start loses its time. What plays is still not logged.
+- App 0.46.3: a layout with other devices changes the panel's subscription on the same
+  connection; cameras, a call and the speaker are no longer cut. The address of a sound to
+  play is no longer logged, its server only (it may carry a token).
+
+## 0.46.3
+
+- The add-on's log no longer has a line for every request (the add-on page asking every few
+  seconds, a camera's video in small parts): what the hub itself logs shows again.
+- App 0.46.2: a hub that lost a panel's layout (the add-on reinstalled) gets the panel's copy
+  back, checked like any edit; refused (no permission without a PIN), the copy stays on the
+  panel and goes with the next edit saved with a PIN. Only a layout from another hub (a panel
+  moved to another Home Assistant) gives way to an empty start.
+
+## 0.46.2
+
+- The designer sends a panel with no rooms (my dashboard only); it refused with "No rooms.".
+
+## 0.46.1
+
+- A panel's layout may have no rooms (my dashboard only): a new panel's first save was refused
+  ("pages should be non-empty"). App 0.46.1: its empty start is version 1 (0 was refused).
+
+## 0.46.0
+
+- Security review, part 1 (docs/audit-1-connection.md). The hub is the last guard:
+  - No role grants or takes away a permission it does not hold itself; the installer PIN is
+    changed by the installer only (on the panel and for the project).
+  - Panels no longer read Home Assistant's registries directly (rooms, devices and entities
+    come through the catalog, with the rooms or devices permission).
+  - A panel calls only the services its cards use, for each kind of device (no
+    camera.snapshot, media_player.join and the like).
+  - A layout takes only devices this Home Assistant has: a panel's first layout keeps those
+    alone and is checked as an edit of an empty one; a device added later that Home Assistant
+    does not have is refused (one that left Home Assistant since stays).
+  - A message a panel sends that cannot be read, or a command that fails in the hub, no longer
+    closes the panel's connection (its cameras and call go on).
+- App 0.46.0: a panel no longer sends its own layout to a hub that has none (a panel moved
+  from another Home Assistant starts empty), keeps its connection when one subscription
+  fails, logs no states on release builds, never falls back to plain http for an address on
+  the internet, waits through network errors while pairing, and checks PINs off the main
+  thread.
+
+## 0.45.0
+
+- AirPlay: a panel can be an AirPlay speaker named after it, for iPhones, iPads and Macs on
+  the home network (Project -> AirPlay, or on the panel: Settings -> This panel). Off until
+  turned on, with an optional AirPlay password for each panel. shairport-sync runs for it in
+  the add-on as an unprivileged user, announced by avahi on the home network's interfaces only;
+  its sound goes to the panel with a token made for each session. The panel's media_player in
+  Home Assistant (integration 0.6.0) shows it: source AirPlay, title, artist, album and cover;
+  nothing of it is logged or kept on disk. Home Assistant's own sounds come first: playing,
+  stopping or pausing from Home Assistant ends the AirPlay session; an announcement lowers it.
+  For now panels on the home network only (app 0.45.0).
+
+## 0.44.0
+
+- Intercom: a door or device may have a sub stream besides its camera (a doorbell's light
+  stream, such as Dahua's sub stream in Home Assistant). On a call the panel (app 0.44.0)
+  shows it first, starts the main one under it, and fades to the main one once its video
+  comes; if the main one gives none, the sub stream stays.
+
+## 0.43.1
+
+- Intercom page: each door, server and device folds to one line (its name, state, number;
+  a server's count of devices), opened to edit; the add forms fold too. Those opened stay
+  open after a save, and in this browser.
+
+## 0.43.0
+
+- Intercom: external SIP servers have their own list. A server (Dahua VTO, Akuvox, a PBX...)
+  is set up once (its address, the monitor account and password), and its devices under it by
+  number: door stations, doorbells, monitors, phones, each with its camera, opening, and the
+  panels it rings. A call from the server is named by the number it comes from; one from a
+  number not set up rings every panel. Doors that register with the add-on are listed under
+  its own SIP server.
+- With several servers, the one that numbers typed on a panel go through is chosen.
+- Each server is a device in Home Assistant with a Link sensor (integration 0.5.0).
+- Doors set up as "has its own SIP server" before this version are not carried over: add the
+  server and its devices again.
+
+## 0.42.1
+
+- Intercom: a door whose monitor account has a # (Dahua's second monitor, "9901#2") was left
+  out by Asterisk, so calls through it were "not found". Its account now goes in the call
+  from the dialplan. A door or panel Asterisk leaves out is now said plainly in the log.
+
+## 0.42.0
+
+- Intercom, B5 (app 0.42.0, integration 0.4.0): doors in Home Assistant. Each door, and each
+  of the project's other devices that is a doorbell, is a device there with its Doorbell
+  (an event: rang, answered and by which panel, missed, opened and by whom and how), for
+  automations such as a notification with the door's camera. Heard from Asterisk itself
+  (its manager, on this machine only), even when no panel is connected.
+- An Open button in Home Assistant for each door that opens without a call (its own address,
+  a device of Home Assistant's).
+- Each panel's call in Home Assistant: idle, ringing, calling, in a call (and with whom).
+- A door that refuses to open (as within its time between openings) now says so on the panel.
+- The call screen shows the door camera's picture at once, fetched as the call comes, until
+  its live video starts; the panel's log tells how long the first picture took, and by which way.
+
+## 0.41.0
+
+- Intercom, B4 (app 0.41.0): doors open from the panels. Each door, and each of the
+  project's other devices, opens by a code sent during the call (DTMF, by SIP INFO), by its
+  own address (Dahua's accessControl.cgi: Digest or Basic sign-in; its password stays in the
+  add-on), or by a device of Home Assistant's (a lock, switch, script, button, cover). An
+  Open button on the call, and beside the doors in the panel's call list.
+- A camera of Home Assistant's for each door and device, shown on the panel while it rings
+  and during the call (the panel may watch it even when it is not on its dashboard).
+- Other devices: monitors, doorbells or phones on a door's own SIP server, with a name, a
+  number, the door they go through, a camera and an opening. The panels call them by name,
+  and a call from one shows its name and camera. A door's call tells the panel which door it
+  is (X-Wallpanel-Door); a door with its own server now passes the caller's number on.
+
+## 0.40.0
+
+- Intercom: a call's sound without a VPN (app 0.40.0). A panel that cannot reach this
+  machine (remote, through Home Assistant's address or Nabu Casa) now has its calls' sound
+  carried by the hub inside its own connection, as G.711, instead of WebRTC. The panel sees
+  for itself which way works (Asterisk's SIP port answers on one of this machine's
+  addresses, or not) and tells the hub, which rings it on the matching endpoint.
+
+## 0.39.1
+
+- Intercom: a door's call is answered with one codec. A phone calling through the door's
+  own server (a Dahua VTO) was told of several, sent an UPDATE to keep one, was refused
+  (481) by the server and ended the call on answer.
+
+## 0.39.0
+
+- Intercom: panels call too (app 0.39.0): a call button in the top bar opens the doors
+  registered here and the other panels, and a keypad. A number goes through the first door
+  with its own SIP server (its other monitors, the door station itself), as its indoor
+  monitor; 600 is the echo test. Panels' calls carry their names.
+
+## 0.38.2
+
+- Intercom: doors' calls without session timers (some door stations end a call that
+  requires them); panels' calls no longer offer HA's and Docker's own addresses.
+
+## 0.38.1
+
+- Intercom: each call's steps in the add-on's log, and a "SIP log" switch (every SIP message,
+  to find why a door's call fails).
+
+## 0.38.0
+
+- Intercom, B2: panels ring. Each panel gets its own account the first time it connects
+  with the intercom on (app 0.38.0); its SIP goes inside its connection to the add-on, so
+  it works through Home Assistant's address too. A door's call rings its panels (all, or
+  those ticked), for 30 s; the first to answer takes it, with sound both ways.
+- A door with its own SIP server (Dahua VTO, Akuvox...): the add-on registers there as one
+  of its indoor monitors (its address, an account made in the door's pages, its password),
+  and the door's calls to that account ring the panels. Its own monitors keep working.
+- Project, Intercom: each door's way, the panels it rings, and the panels ready to ring.
+
+## 0.37.1
+
+- Intercom: Asterisk stopped at once ("modules.conf invalid or missing"): its directories were
+  written as a template, which Asterisk ignores, so it looked for its configuration in an empty
+  /etc/asterisk.
+
+## 0.37.0
+
+- Intercom, first step (docs/speaker-intercom-plan.md, B1): the add-on runs Asterisk. Under
+  Project → Intercom, turn it on and add doors: each gets a SIP account (user name and a
+  random password) for a door station, or a phone with a SIP app for a test. Calling 600
+  from a door answers with an echo, to check the sound's way. Panels ringing comes next.
+- New option `sip_port` (default 5060); calls' audio uses UDP 10000-10199. The add-on is on
+  the host's network: both are open on Home Assistant's address.
+
+## 0.36.2
+
+- Panel app 0.37.2: an announcement whose sound stops going on is ended after 15 s; it left
+  the panel "playing" for ever, the music lowered, and Pause, the volume and Mute seemed to
+  do nothing. Pause also stops an announcement.
+- The add-on's log shows each panel speaker's state as it changes, with the commands.
+
+## 0.36.1
+
+- Integration 0.3.1: playing a sound on a panel failed (a wrong argument for HA's address of
+  its own sounds).
+- Each command to a panel's speaker is in the add-on's log.
+- Panel app 0.37.1: Play with nothing to play no longer stops another app's music.
+
+## 0.36.0
+
+- Panels as speakers in Home Assistant (panel app 0.37.0, companion integration 0.3.0):
+  each paired panel is a device with a media_player (TTS, HA's media and radio, any sound
+  address; play, pause, stop, volume, mute; announcements lower the music while they speak)
+  and a "Sound output" select (automatic, the panel's speaker, USB-C, Bluetooth).
+- The integration links to the add-on at /api/integration with a secret the add-on makes and
+  hands over in its Supervisor discovery; without it nothing is answered. Shown under
+  Project → General for setting the integration up by hand. Restart Home Assistant once
+  after updating, for the new integration.
+- HA's own sounds reach panels on the add-on's network through the hub (/api/media/<token>,
+  for the sounds handed out only); panels through HA's address fetch them from HA.
+
+## 0.35.0
+
+- Free card sizes (panel app 0.36.0): cameras, Android widgets and room pictures take any
+  width and height up to the 6x4 grid, set cell by cell in the designer and on the panel.
+- A camera card's "Tap to enlarge" option: off, a tap on it does nothing.
+
+## 0.34.0
+
+- Camera video (panel app 0.34.0): live cameras play as real video. On the home network over
+  WebRTC through HA's go2rtc (the lowest delay); else, or when that fails, as HLS from HA's
+  stream; pictures one after the other stay the last resort. A panel may ask HA for the video
+  of its own cameras only (camera/stream, camera/webrtc/*).
+- The hub passes HA's HLS video on to panels on its network (/api/hls/...); panels connected
+  through HA's address fetch it from HA itself.
+
+## 0.33.2
+
+- A camera HA gives no live stream for (HA's ffmpeg failing on its RTSP, the stream staying
+  silent) is shown live from its pictures, one after the other, as fast as the camera gives
+  them, at the size the panel shows (panel app 0.33.3).
+
+## 0.33.1
+
+- Live cameras: the hub reads the pictures out of HA's stream itself. HA's stream names a
+  part boundary it does not write, so no frame got through before.
+
+## 0.33.0
+
+- Camera cards (panel app 0.33.0): HA's cameras can be added like any device, in two shapes,
+  a picture every few seconds or live; a tap on the panel shows the camera live on the whole
+  screen. The hub fetches the pictures from Home Assistant (the panels have no HA token), for
+  the cameras of each panel's own layout only, at most 4 live at once per panel.
+- The designer shows each camera card with the camera's picture.
+
+## 0.32.2
+
+- The designer opens a panel on my dashboard, as the panel does, not on its first room.
+
+## 0.32.1
+
+- The designer stays where it was scrolled when a card is added, dropped or moved.
+- The add palette: its lists in one column (rooms over their devices, which fill the rest),
+  its tabs in one row without a scrollbar.
+- A screen's label sits on the line between screens, over no cell.
+
+## 0.32.0
+
+- An add palette beside the panel in the designer: the rooms, devices, room cards, apps and
+  widgets lists, each row dragged onto an empty cell (or tapped: the first free one), to set
+  up a page quickly. Hidden on narrow windows; + in a cell still opens the add window.
+- Choices as on the panel: a few in a joined bar; more folded to the chosen one, opening to a
+  list with a search when long (the panel's place, sources, floors, device types, apps).
+- Square switches for the permissions; the last rounded corners squared.
+- Card ids in use count my dashboard's too.
+
+## 0.31.0
+
+- The project edited from a panel with the project permission (docs/parity.md 4b), through
+  wallpanel/project/get, update and pin: its name, the widgets' sources (with what each can
+  be in HA) and its PINs (hashed in the hub). Every panel gets them at once.
+- Panel app 0.29.0: a "Project" page in the settings for it.
+
+## 0.30.0
+
+- A panel edits its own settings with the panel permission (docs/parity.md 4a), through
+  wallpanel/panel/get, update, pin and unpair: its name and place, the return time from
+  other apps, the allowed apps, each role's permissions (no role takes the panel permission
+  from itself there), its own PINs (hashed in the hub), and unpairing.
+- Panel app 0.28.0: a "This panel" page in the settings for all of it, saved at once.
+
+## 0.29.0
+
+- Spanish (es) as a panel language, in the panel's settings and the add-on's.
+- Panel app 0.27.0: the panel in Spanish too (all its text).
+
+## 0.28.2
+
+- The old advanced editor (/editor) is removed: the designer does all it did.
+
+## 0.28.1
+
+- Numbers in the add-on's fields always in 0-9: a number field showed the system's digits
+  (Arabic-Indic on an Arabic system) whatever the page's language. Digits typed on an
+  Arabic keyboard become 0-9.
+
+## 0.28.0
+
+- The add-on's pages in English (the default), Arabic, French and Spanish, picked in their
+  header and kept in the browser (static/i18n.js). Arabic pages read right to left.
+
+## 0.27.1
+
+- The designer catches up with the panel's + window: room cards (a room's picture or its
+  details) on my dashboard or a room, drawn as on the panel; HA devices with no card yet
+  listed greyed as "coming soon"; every card added by hand at its smallest size, then its
+  settings. A device's card is moved to another room from its sheet. A room card whose room
+  is gone is flagged before sending.
+
+## 0.27.0
+
+- The designer's Design tab works as the panel: the page's name with ▾ opens the rooms
+  menu (floors as tabs, rooms as cards with HA's pictures), ⌂ my dashboard. Rooms are
+  dragged to any cell or onto another (swap), added from + in an empty cell (from HA, a
+  whole floor, an empty room, or a room of another floor shown there too), and set from
+  their pencil (name, icon, picture or details card, size, floor, off this floor, delete).
+  Floors added (HA's not shown, or a new one), named for this panel or all, and deleted.
+- An empty screen after the last on every page, as on the panel in edit mode.
+- Sizes named by number (2×1).
+- A panel that only reports its model (an emulator) is named "Panel N" when it asks to pair.
+
+## 0.26.0
+
+- A room shown on more than one floor of a panel's rooms menu (layout page `also`: the other
+  floors, each with the room's card there), with the rooms permission. The same room, not a copy.
+- Panel app 0.26.0: + in a floor's tab also lists the panel's rooms on other floors, shown
+  there too; such a room's pencil sets its card on that floor or takes it off that floor only.
+  Deleting a floor keeps a room shown on another floor there.
+
+## 0.25.0
+
+- Floors added from the panel: layout `floors` lists the floors a panel's rooms menu shows
+  even with no room on them (rooms permission). A floor not in HA is named on the panel
+  (`wp_` id, this panel or all panels) and comes after HA's floors, with no area.
+- Panel app 0.25.0: + after the floor tabs in edit mode adds one of HA's floors (empty or
+  with its rooms) or a new floor; a floor's pencil deletes it from the panel with its rooms.
+
+## 0.24.0
+
+- A room's place in the rooms menu (layout page `tile.pos`): rooms are placed freely in their
+  floor's grid on a panel, as cards are on a page.
+- Panel app 0.24.0: the edit bar is one line as high as the top bar (the hint in its middle),
+  so the grid keeps its 4 rows while editing; flat Cancel and Done; rooms moved to any cell
+  of the rooms menu, and added from + in an empty cell; a card or a room picked to add shows
+  its settings first, added with Add, in the cell touched (sizes that do not fit there
+  greyed); cards added by hand start at 1x1.
+
+## 0.23.0
+
+- A room's card in the panel's rooms menu (layout page `tile`): picture or details, and its
+  size; by default its picture at 2x1. Changed from the panel with the rooms permission.
+- The room picture card (room.card) also comes in 1x1.
+- Panel app 0.23.0: the rooms menu shows each room as a room card (picture at 2x1 by
+  default); in edit mode the room's sheet picks its card in the menu (previews) and size.
+
+## 0.22.0
+
+- Room details card (room.summary, 2x1 by default, or 1x1): the room's picture band, its
+  name, lights on of all, covers open of all and its AC. The picture card is room.card;
+  each switches to the other.
+- A card added by hand starts at its smallest size (the room details card: 2x1), in the
+  designer and on the panel.
+- Panel app 0.22.0: room cards have a list of their own in + (details or picture); a card's
+  shapes show as small pictures of the card; the pencil shows on rooms with a picture.
+
+## 0.21.0
+
+- Room card (room.card, 2x2 or 2x1): one of the panel's rooms with HA's picture of its area,
+  its name, how many lights are on and its temperature; a button turns its lights off, a
+  touch opens the room. Added on the panel (+ > Room cards) to my dashboard or a room.
+- The hub hands panels their rooms' pictures from HA (wallpanel/area/picture); the catalog
+  carries each area's picture.
+- Panel app 0.21.0: the room card; the rooms menu shows each room's picture in place of its
+  icon; pictures are kept on the panel for offline use.
+
+## 0.20.0
+
+- Parity, phase 3: devices from the panel. With the devices permission a panel adds any of
+  HA's devices to any room or to my dashboard, removes device cards and moves them to
+  another room; the hub accepts it.
+- A room's floor on a panel (layout `floor`): a room added in a floor's tab stays there,
+  whatever its floor in HA; changed from the panel (rooms) or the designer's room settings.
+- HA's devices with no card yet (media players, cameras, alarms...) are listed as coming soon.
+- Panel app 0.20.0: + lists every device in HA by room ("No room" for the rest), the coming
+  ones greyed; a device card can be removed or moved to another room; rooms keep the floor
+  they were added in, and their sheet changes it; "Empty room" in Add rooms.
+
+## 0.19.1
+
+- Fix: rooms added on a panel came without devices ("0 devices"): the panel read HA's
+  states through the hub, which keeps them to the panel's own entities. The panel now asks
+  the hub for HA's rooms and devices (wallpanel/catalog/get, rooms or devices permission).
+- Panel app 0.19.3: reads them from the hub.
+
+## 0.19.0
+
+- Floors get a name and an icon of their own on a panel, or for all panels: HA's (or an
+  icon by level) where none is given; nothing changes in HA. Set from the panel (rooms
+  permission for this panel, project for all panels).
+- The panels get each floor's icon from HA.
+- Panel app 0.19.0: floor tabs show their icon; in edit mode a pencil on each opens its
+  name and icon ("This panel" / "Copy to all panels"). The edit bar keeps the page name
+  where it is, with Cancel and Done at the end, and no home button. The pencil shows in
+  the rooms menu too, editing the rooms there.
+
+## 0.18.0
+
+- Parity, phase 2: rooms from the panel. With the rooms permission a panel adds rooms
+  (with their devices), removes them and changes their name and icon; the hub accepts it.
+  A device added to a room already there still waits for phase 3.
+- The permissions page no longer says rooms and devices are edited in the add-on only.
+- Panel app 0.18.0: in edit mode the rooms menu (the page name) is where rooms are edited:
+  long-press and drag to move one, the pencil for its name, icon and removal, + to add HA's
+  rooms by floor or a whole floor. The rooms drawer is gone; home is beside Cancel.
+
+## 0.17.1
+
+- "Apply to all panels" is now "Copy to all panels" (نسخ إلى كل الشاشات), in the add-on and the
+  panel app 0.17.1.
+
+## 0.17.0
+
+- Parity, phase 1 (docs/parity.md): whoever has the permission will edit anything from the
+  panel itself.
+- Four new permissions, on for the installer by default and restrictable per panel:
+  rooms, devices, panel, project. They take effect as the panel gains those edits.
+- Each panel says its type when it pairs: Android 11", Android 4", ESP32 4", phone. Shown in
+  the panel's settings; panels paired before are Android 11".
+- English is the default language.
+- "Apply to all panels": a panel's display settings become the project's and replace every
+  panel's own, from the add-on (panel settings) or from the panel (project permission,
+  online only).
+- Panel app 0.17.0: sends its type; English by default (the demo too); "Apply to all
+  panels" in its display page.
+
+## 0.16.1
+
+- Designer: "+ غرفة" lists HA's areas by floor, with "+ الطابق كاملاً" to add every room
+  of a floor (with its devices) at once. The rooms list shows each room's floor.
+- Panel app 0.16.2: settings leave the rooms menu for ⚙ in the top bar, shown while the
+  menu is open (beside ⌂).
+
+## 0.16.0
+
+- The panels get Home Assistant's floors with their areas (read when the add-on starts,
+  every 10 minutes and when the designer opens; sent only when they change).
+- Panel app 0.16.0: the page name in the top bar opens the rooms menu over the grid:
+  a large tile per room, a tab per floor (when the rooms are on more than one), home at
+  the end of the tabs and settings as the last tile. The drawer stays for edit mode only.
+
+## 0.15.0
+
+- The panel's grid has 6 columns on an 11" screen (was 5): halves and thirds, no odd cell
+  left beside wide cards. The designer's preview follows. Cards keep their places; the
+  sixth column starts empty.
+- A home page title per panel or for the project (settings: "عنوان الصفحة الرئيسية"),
+  also set from the panel's display page; blank shows "My dashboard".
+- Panel app 0.15.0: the rooms move to a drawer opened from the menu, so the grid has the
+  whole width. The top bar: menu and page name; clock, date and weather; edit (as the
+  PIN's role allows) and apps.
+
+## 0.14.2
+
+- A panel may ask HA to read its own devices again (`homeassistant.update_entity`), so a
+  command whose state did not change is still confirmed, and each page shown is read
+  again (at most once a minute per device).
+- `get_states` from a panel returns that panel's entities only: smaller and private.
+- Panel app 0.14.1: a command already as asked is done at once; no answer after a second
+  reads the device again; every page shown takes HA's state again.
+
+## 0.14.1
+
+- Dragging a wide card onto the empty cell beside it slides it over (it still covers that
+  cell) instead of refusing; a card dropped near the edge slides back to fit. Panel app
+  0.13.2 does the same.
+
+## 0.14.0
+
+- One add window for +, as in ETS: a list per kind (rooms, devices, apps, widgets) beside
+  the results, with a search and filters fitting each list (device kind, room, controls
+  or with sensors, built-in or Android widgets). Rooms show their devices side by side,
+  with "add all". Apps can now be added from the designer.
+- The add-on's look follows ETS: square corners, flat buttons, lists in ruled rows with a
+  bar on the chosen item. Colours and the panel preview are unchanged.
+- Panel app 0.13.0: the same add window on the panel.
+
+## 0.13.1
+
+- Simpler: allowing an app allows its widgets. The separate list of allowed Android
+  widgets is gone; + offers the widgets of the panel's allowed apps.
+- Panel app 0.12.2: Android widgets fill their card with square corners, whatever the app
+  drew.
+
+## 0.13.0
+
+- Android widgets: the panel reports the widgets its installed apps offer (music,
+  cameras...). Allow them per panel in Settings > Allowed Android widgets, then add them
+  with + in the designer or on the panel (same permissions as apps and widgets).
+- The panel binds each widget itself: Android asks once, then the widget's own setup if
+  it has one. Removing the card frees it.
+- Card sizes 3x2 and 4x2, for Android widgets. Panel app 0.12.0.
+
+## 0.12.1
+
+- My dashboard: an app card already there no longer blocks saving when its app has
+  since been taken off the allowed list; only apps added now must be allowed.
+- Widget sources list only matching sensors (a temperature; a power in W or kW), with
+  their current reading.
+
+## 0.12.0
+
+- Built-in widgets: weather, outdoor temperature and power now. Their sources are set
+  once in Project > Widgets; a widget added from the panel or the designer reads from
+  there and adds no new device.
+- New permission "add apps and widgets" (user and installer by default): on the panel,
+  + in an empty cell of a room adds an allowed app or a widget, and the card's sheet
+  removes it. Devices are still added in the add-on only.
+- Widgets are left out for older panel apps. Panel app 0.11.0.
+
+## 0.11.1
+
+- A new permission is on by default for panels whose permissions were saved before it
+  existed (my dashboard was missing on them). Saving the permissions now records which
+  ones the add-on offered, so what is switched off on purpose stays off.
+
+## 0.11.0
+
+- My dashboard: first in the designer's sidebar, with free placement like the rooms.
+  Until it is changed it shows the clock, then the panel's scenes.
+- The clock is a card of the panel itself (widget.clock): move it, remove it, add it
+  back with "+".
+- New permission "customize my dashboard" (user and installer by default): on the
+  panel the dashboard takes only devices already in its rooms, scenes and allowed apps.
+  Panel app 0.10.0.
+
+## 0.10.1
+
+- Updates now show at once: the page is never kept by the browser and its scripts carry
+  the add-on version, so an update no longer needs the add-on removed and added again.
+
+## 0.10.0
+
+- Free placement on Android panels: a card can sit in any cell, with gaps. Drag it to
+  an empty cell to put it there, or onto another card to swap them; "+" works in every
+  empty cell. Cards keep their place (new "pos" field); cards without one fill in order.
+- Each panel knows its type (Android panel, ESP32, phone), sent by its own app when it
+  pairs; shown in the panel's settings. Existing panels are Android panels.
+- Moving a card on the panel needs the reorder permission. Panel app 0.9.0.
+
+## 0.9.1
+
+- The installer may reorder cards and rooms on the panel by default (edit mode, panel
+  app 0.8.2). The user still may not unless the installer allows it. Panels whose
+  permissions were saved in the add-on keep what was saved.
+
+## 0.9.0
+
+- Allowed apps per panel (panel → settings): picked from the apps installed on the
+  panel, which it reports when it connects, or typed by package name, each with its
+  own return time. Panel app 0.7.0 shows them in an "Apps" page.
+
+## 0.8.2
+
+- Display settings changed on the panel no longer wait for the hub: the panel applies
+  them at once, even offline, and sends them when connected. The hub stores them
+  without a second check (the panel already checked the PIN). Panel app 0.6.2.
+
+## 0.8.1
+
+- Theme, language and screensaver can be changed on the panel itself (display
+  permission). They are stored as that panel's own settings and show here too.
+- Needs the panel app 0.6.1.
+
+## 0.8.0
+
+- Permissions now choose which pages of the panel's settings each role sees:
+  connection, display (or brightness only), system buttons. Cards and apps follow
+  their existing permissions. The older "local settings" permission means all four.
+- Needs the panel app 0.6.0 for the new settings pages.
+
+## 0.7.2
+
+- Back to the 0.7.0 designer (0.7.1 is withdrawn). A higher version number so Home
+  Assistant offers the update.
+
+## 0.7.0
+
+- New main page, the panel designer: each panel is shown as it looks on the wall (rooms on
+  the side, the 5x4 grid, light or dark). Tap + to add a device, tap a card to change its
+  shape, size, name and icon in plain words, drag cards and rooms to move them.
+- Each panel has three tabs: Design, Settings, Permissions.
+- New panels are set up in three steps: approve the code, pick the name and rooms, send.
+- Project → Device types: set once what each device is (garage, curtain, window, outlet,
+  heater...), and its name and icon; every panel shows it that way (app 0.5.0).
+- Fix: the 2x2 size added in 0.6.3 went to the switch card instead of the button-only
+  shutter card.
+- The previous editor stays available as "Advanced editor".
+
+## 0.6.3
+
+- A shutter card with buttons (cover.buttons) can also be 2x2: it shows the shutter dial (app 0.4.18).
+
+## 0.6.2
+
+- An on/off light card (light.toggle) can also be 2x2: it shows the light dial (app 0.4.8).
+
+## 0.6.1
+
+- Light is the default theme for panels without their own setting (app 0.4.0 has the
+  new wall-keypad look: fixed grid of cells, line icons, dashboard and rooms in the sidebar).
+
+## 0.6.0
+
+- **Project** tab: project name, installer PIN, user PIN, default language, theme,
+  screensaver and return time for all panels. PINs are stored and sent as PBKDF2 hashes;
+  the panel checks them offline.
+- Per-panel **settings**: display overrides (blank = project's), a PIN for this panel
+  only, and access per role (no PIN / user PIN / installer PIN): control, apps, edit
+  cards, reorder, local settings.
+- The hub enforces it: an edit saved from a panel is checked against the PIN's role.
+  Adding or removing entities, cards, pages or rooms from a panel is always refused.
+- Panels receive their configuration live (`wallpanel/config/subscribe`); language,
+  theme and screensaver moved out of the layout into it (migrated automatically).
+- New panels on the LAN announce themselves and request pairing on their own; they
+  appear in the pairing list as soon as they are switched on.
+- A warning shows until an installer PIN is set.
+
+## 0.5.0
+
+- Layout format v2: pages of **cards**. A card has a type from the card registry
+  (`light.toggle`, `light.dimmer`, `cover.position`, `climate.thermostat`, `scene.bar`...),
+  one or more entities, a size (1x1, 2x1, 2x2) and options. The hub checks every card
+  against the registry on save.
+- Stored layouts and drafts are migrated automatically; nothing is lost. Panels running
+  an older app keep receiving the previous format until they are updated.
+- Editor: choose a card's shape and size, edit its options; the preview shows the size.
+- Project and panel configuration documents (PIN, access, apps, display defaults) are
+  defined and stored; their management page comes in the next version.
+
+## 0.4.0
+
+- Editor: filter the building by entity type (lights, switches, covers, climate, fans,
+  locks, scenes, scripts, buttons, sensors), remembered in the browser.
+- Panels have a location (an HA area). They show inside their room in the building tree;
+  click one to open it, drop an entity or a room on it to add it there. An entity lands
+  on the page of its own room, created if missing.
+
+## 0.3.0
+
+- Layout editor in the Wall Panels page, ETS style: HA building (floors → areas →
+  entities) | pages | page preview | properties, plus a message pane.
+- Drag and drop: an entity or a whole area onto the preview, an area or a floor onto
+  the pages list (one page per area), a page onto another panel's tab to copy it.
+- "Used in" marker per entity and an "unused only" filter.
+- Changes are kept as a draft until **Send to panel**; a conflict warning appears if the
+  panel's layout was edited on the panel in the meantime. Undo/redo (Ctrl+Z / Ctrl+Y).
+- SortableJS 1.15.6 (MIT) bundled, so the editor works without internet.
+
+## 0.2.0
+
+- Remote panels: the add-on installs a companion integration that opens
+  `/api/wall_panel_hub/` on Home Assistant's own address (local, Nabu Casa, Cloudflare
+  tunnel...). Panels on other networks pair and connect through it.
+- After the first start, restart Home Assistant and accept **Wall Panel Hub** under
+  Settings → Devices & services → Discovered.
+
+## 0.1.2
+
+- Fix: the add-on started in developer mode inside Home Assistant (the Supervisor
+  token is now read where s6-overlay keeps it), so the page and the gateway were refused.
+
+## 0.1.1
+
+- Fix: the Wall Panels page was refused on installs where ingress requests come from
+  another address of Home Assistant's internal network.
+
+## 0.1.0
+
+- Secure gateway between wall panels and Home Assistant: panels never hold an HA token,
+  and may only control the entities in their own layout.
+- Pairing with a 6-digit code approved from the Wall Panels sidebar page; one-click revoke.
+- Per-panel layouts, validated and versioned, pushed to the panel on every change.
+- mDNS announcement (`_wallpanel-hub._tcp`) so panels find the hub on the LAN.

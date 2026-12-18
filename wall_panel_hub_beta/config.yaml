@@ -1,0 +1,41 @@
+name: Wall Panel Hub Beta
+version: "0.73.0"
+slug: wall_panel_hub_beta
+stage: experimental
+description: "Beta, for testing: the next Wall Panel Hub before it reaches the stable add-on. Run one of the two, never both: they use the same ports, and panels paired with one are not paired with the other"
+url: https://github.com/Abdo0125/ha-wall-panel-hub
+# 64-bit only: Home Assistant ended 32-bit systems (armv7, armhf, i386) in 2025.
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+# Panels reach Home Assistant only through this add-on, with its own API access.
+homeassistant_api: true
+hassio_api: true
+# Announces the add-on so Home Assistant offers to set up the companion integration.
+discovery:
+  - wall_panel_hub
+# Installs the companion integration into custom_components (remote panels).
+map:
+  - homeassistant_config:rw
+# Host network: panels on the LAN reach the panel API, and mDNS announces the hub.
+host_network: true
+ingress: true
+ingress_port: 8099
+# The Watchdog switch on the add-on's page checks this port and starts a stopped hub again.
+watchdog: tcp://[HOST]:[PORT:8099]
+panel_icon: mdi:tablet-dashboard
+panel_title: Wall Panels Beta
+options:
+  panel_port: 8765
+  tls_port: 8766
+  sip_port: 5060
+schema:
+  panel_port: port
+  # The panels' encrypted port on the LAN (docs/lan-tls-plan.md); panel_port stays for older panels.
+  tls_port: port
+  # The intercom's SIP port; audio uses UDP 10000-10199. AirPlay (for panels with it on):
+  # TCP 51000-51049, UDP 51100-51599, announced over mDNS on the home network.
+  sip_port: port

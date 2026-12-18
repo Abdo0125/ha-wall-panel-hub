@@ -1,0 +1,3251 @@
+// Wall Panel Hub designer: the panel as it looks on the wall, plus its settings and
+// permissions, the project (PINs, defaults, device types) and new-panel setup.
+// Layout changes go to a draft on the hub (kept across reloads); "send" applies them.
+"use strict";
+
+// This version's files (vendor icons...), where this script came from.
+const ASSETS = document.currentScript.src.replace(/[^/]*$/, "");
+
+// ---------- helpers ----------
+
+// Text only: names come from HA and panels, never render them as HTML.
+function el(tag, attrs = {}, ...children) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "dataset") Object.assign(e.dataset, v);
+    else if (k === "style" && typeof v === "object") Object.assign(e.style, v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
+  if (tag === "input" && attrs.type === "number") numberField(e);
+  return e;
+}
+const $ = (id) => document.getElementById(id);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const enc = encodeURIComponent;
+
+async function api(path, options = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+  let body = null;
+  try { body = await r.json(); } catch (_) { /* empty body */ }
+  return { status: r.status, ok: r.ok, body };
+}
+const put = (path, body) => api(path, { method: "PUT", body: JSON.stringify(body) });
+
+// Settings saved with what the page had for them: the hub refuses (409) a field changed meanwhile, on
+// a panel or in another window. The page then shows what is there now, to change again.
+async function putSettings(path, changes, had, reload) {
+  const before = Object.fromEntries(Object.keys(changes).map((k) => [k, had?.[k] ?? null]));
+  const r = await put(path, { ...changes, before });
+  if (r.status === 409) {
+    alert(t("These settings changed elsewhere meanwhile, on a panel or in another window. The page shows them now: make your change again."));
+    await reload();
+    render();
+  }
+  return r;
+}
+const refused = (r) => r.status !== 409;
+const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
+
+let toastTimer;
+function toast(text) {
+  const box = $("toast");
+  box.textContent = text;
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+}
+
+// ---------- icons (Material Design Icons webfont, same set as the panel) ----------
+
+let CODEPOINTS = {};
+function icon(name, attrs = {}) {
+  const key = (name || "").replace(/^mdi:/, "");
+  const cp = CODEPOINTS[key] ?? CODEPOINTS["help-circle-outline"];
+  return el("i", { class: "mdi " + (attrs.class || ""), style: attrs.style }, cp ? String.fromCodePoint(cp) : "?");
+}
+const validIcon = (name) => /^mdi:[a-z0-9-]+$/.test(name || "") && CODEPOINTS[name.slice(4)] !== undefined;
+
+// ---------- card registry (schema/cards.json, from the hub) ----------
+
+let R = { kinds: {}, cards: {} };
+const domainOf = (id) => id.split(".")[0];
+const kindOf = (entityId) => Object.keys(R.kinds).find((k) => R.kinds[k].domains.includes(domainOf(entityId)));
+const kindOfCard = (type) => type.split(".")[0];
+const cardDomains = (type) => R.cards[type]?.entities.domains || R.kinds[kindOfCard(type)]?.domains || [];
+// A size a card type takes: one of its sizes, or any WxH up to the grid for a free-size type.
+const sizeOk = (spec, size) => spec.sizes.includes(size) || (!!spec.free_size && /^([1-9]|1[0-2])x[1-8]$/.test(size || "")
+  && spanOf(size)[0] >= spanOf(spec.min_size || "1x1")[0] && spanOf(size)[1] >= spanOf(spec.min_size || "1x1")[1]);
+const sizeOf = (c) => c.size || R.cards[c.card]?.default_size || "1x1";
+const area = (s) => s.split("x").reduce((x, y) => x * y, 1);
+const smallestSize = (type) => [...(R.cards[type]?.sizes || ["1x1"])].sort((a, b) => area(a) - area(b))[0];
+
+// Plain names: the installer never sees card ids or entity ids. One card per function: what
+// the device can do comes from Home Assistant, what the installer chooses is an option.
+const SHAPES = {
+  light: t("Light"), switch: t("Switch"), cover: t("Shutter"), climate: t("Climate"), fan: t("Fan"), lock: t("Lock"),
+  scene: t("Scene"), "scene.bar": t("Scene bar"), script: t("Script"), button: t("Button"),
+  sensor: t("Value"), "sensor.multi": t("Several values"), "app.launch": t("App"), camera: t("Camera"), "room.card": t("Room picture"), "room.summary": t("Room details"), "widget.clock": t("Clock"),
+  "widget.weather": t("Weather"), "widget.android": t("Android widget"), "widget.temperature": t("Outdoor temperature"), "widget.power": t("Power now"),
+};
+// Sizes in cells, columns × rows, as the panel names them.
+// Isolated left to right, so 2×1 reads 2×1 on an Arabic page too.
+const SIZES = Object.fromEntries(["1x1", "2x1", "2x2", "4x2", "4x4", "6x4", "8x4"].map((v) => [v, "⁦" + v.replace("x", "×") + "⁩"]));
+// Each kind of device pairs with its own app and has its own rules (docs/ui-plan.md, 5.3).
+const PLATFORMS = { android: t("Android panel"), esp32: t("ESP32 panel"), phone: t("Phone") };
+const TYPES = { android_11: t("Android 11\""), android_4: t("Android 4\""), esp32_4: 'ESP32 4"', phone: t("Phone") };
+const OPTION_NAMES = {
+  enlarge: t("Tap to enlarge"), speeds: t("Speed buttons"), live: t("Live video"),
+  power_entity: t("Power sensor"), package: t("App (package name)"), return_seconds: t("Return after (seconds)"),
+  modes: t("Modes on the card"), start_mode: t("Starts on"), show_values: t("Show % and K"),
+  lamp_bars: t("Lamp and upright bars"), lamp_look: t("When on"),
+  long_press: t("Long press opens the popup"), group_members: t("Group lights in the popup"),
+  fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
+  curtain_color: t("Curtain colour"), shutter_color: t("Shutter colour"), blind_color: t("Blind colour"),
+  hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"),
+};
+// A line under a setting's name, where it says more than the name.
+const OPTION_NOTES = {
+  modes: t("The popup always shows all"), group_members: t("Only for a Home Assistant group"),
+  quick_positions: t("Up to 8, comma separated: 75, 50, Privacy:30"),
+};
+// A setting's values: their names and icons (a light card's modes).
+const OPTION_VALUES = {
+  brightness: [t("Brightness"), "mdi:brightness-6"], white: [t("Tone"), "mdi:thermometer"], color: [t("Colour"), "mdi:palette"],
+  ceiling: [t("Ceiling")], pendant: [t("Pendant")], spot: [t("Spots")], strip: [t("LED strip")], wall: [t("Wall light")],
+  floor: [t("Floor lamp")], table: [t("Table lamp")], chandelier: [t("Chandelier")], panel: [t("Glass panel")],
+  glow: [t("Glow")], cone: [t("Light cone")],
+  amber: [t("Amber")], warm: [t("Warm white")], neutral: [t("Neutral white")], cool: [t("Cool white")],
+  red: [t("Red")], green: [t("Green")], blue: [t("Blue")], violet: [t("Violet")],
+  snow: [t("White")], silver: [t("Silver")], mist: [t("Misty blue")], sage: [t("Sage")], rose: [t("Rose")], lilac: [t("Lilac")],
+  stone: [t("Stone")], slate: [t("Slate")], anthracite: [t("Anthracite")], black: [t("Black")],
+  titanium: [t("Titanium")], steel: [t("Steel blue")], graphite: [t("Graphite")],
+};
+const KIND_NAMES = {
+  light: t("Lights"), switch: t("Switches"), cover: t("Covers"), climate: t("Climate"), fan: t("Fans"), lock: t("Locks"),
+  scene: t("Scenes"), script: t("Scripts"), button: t("Buttons"), sensor: t("Sensors"), camera: t("Cameras"),
+};
+
+// Device types per domain (HA's device_class names), set once for the project.
+const DEVICE_TYPES = {
+  cover: [["shutter", t("Shutter")], ["shade", t("Roller blind")], ["curtain", t("Curtain")], ["blind", t("Blind")],
+          ["window", t("Window")], ["garage", t("Garage")], ["gate", t("Gate")], ["door", t("Door")], ["awning", t("Awning")], ["damper", t("Damper")]],
+  switch: [["switch", t("Switch")], ["outlet", t("Outlet")], ["light", t("Lights")], ["heater", t("Heater")], ["boiler", t("Water heater")],
+           ["fan", t("Fan")], ["pump", t("Pump")], ["valve", t("Valve")]],
+  binary_sensor: [["door", t("Door")], ["window", t("Window")], ["garage_door", t("Garage door")], ["motion", t("Motion")], ["occupancy", t("Presence")],
+                  ["smoke", t("Smoke")], ["moisture", t("Water leak")], ["gas", t("Gas")]],
+};
+
+function variantsFor(card) {
+  return Object.keys(R.cards).filter((type) => {
+    const spec = R.cards[type];
+    if (kindOfCard(type) !== kindOfCard(card.card)) return false;
+    if (card.entities.length < spec.entities.min || card.entities.length > spec.entities.max) return false;
+    const domains = cardDomains(type);
+    return domains.includes("*") || card.entities.every((e) => domains.includes(domainOf(e)));
+  });
+}
+
+// Same check as the hub (cards.py); the hub checks again on send.
+function cardProblem(c) {
+  const spec = R.cards[c.card];
+  if (!spec) return t("Unknown card type.");
+  const { min, max } = spec.entities;
+  if (c.entities.length < min || c.entities.length > max) return t("Takes {0} to {1} devices.", min, max);
+  const domains = cardDomains(c.card);
+  if (c.entities.some((e) => !domains.includes("*") && !domains.includes(domainOf(e)))) return t("A device does not fit this shape.");
+  if (c.size && !sizeOk(spec, c.size)) return t("Size not allowed for this shape.");
+  for (const [key, opt] of Object.entries(spec.options || {})) {
+    if (opt.required && (c.options?.[key] === undefined || c.options[key] === "")) return t("{0} is required.", OPTION_NAMES[key] || key);
+  }
+  return null;
+}
+
+function setCardType(c, type) {
+  const spec = R.cards[type];
+  c.card = type;
+  if (!sizeOk(spec, c.size)) c.size = spec.default_size;
+  for (const key of Object.keys(c.options || {})) if (!spec.options?.[key]) delete c.options[key];
+  if (c.options && !Object.keys(c.options).length) delete c.options;
+}
+
+// ---------- grid packing (same rule as the app, GridPacking.kt) ----------
+
+// The fine grid (layout format 4): a 10" panel's screen is 12x8 cells, each a quarter of the
+// 6x4 grid's cell before it.
+const COLS = 12, ROWS = 8;
+
+function spanOf(size) {
+  const [w, h] = (size || "1x1").split("x").map(Number);
+  return [Math.min(Math.max(w || 1, 1), COLS), Math.min(Math.max(h || 1, 1), ROWS)];
+}
+
+// Cards with a place of their own (pos, free placement on Android panels) go there first
+// if they fit; the others take the first free spot that fits, in card order. A card that
+// fits nowhere starts the next screen.
+function pack(cards) {
+  const screens = [];
+  const screen = (s) => { while (screens.length <= s) screens.push(Array.from({ length: ROWS }, () => Array(COLS).fill(false))); return screens[s]; };
+  const free = (s, c, r, w, h) => {
+    if (c < 0 || r < 0 || c + w > COLS || r + h > ROWS) return false;
+    const g = screen(s);
+    for (let rr = r; rr < r + h; rr++) for (let cc = c; cc < c + w; cc++) if (g[rr][cc]) return false;
+    return true;
+  };
+  const take = (card, s, c, r, w, h) => {
+    const g = screen(s);
+    for (let rr = r; rr < r + h; rr++) for (let cc = c; cc < c + w; cc++) g[rr][cc] = true;
+    return { card, screen: s, col: c, row: r, w, h };
+  };
+  screen(0);
+  const at = new Map();
+  for (const card of cards) {
+    const pos = card.pos;
+    if (!pos) continue;
+    const [w, h] = spanOf(sizeOf(card));
+    if (free(pos.screen, pos.col, pos.row, w, h)) at.set(card, take(card, pos.screen, pos.col, pos.row, w, h));
+  }
+  let first = 0;
+  for (const card of cards) {
+    if (at.has(card)) continue;
+    const [w, h] = spanOf(sizeOf(card));
+    let placed = null;
+    for (let s = first; !placed; s++) {
+      search: for (let r = 0; r <= ROWS - h; r++) for (let c = 0; c <= COLS - w; c++) {
+        if (free(s, c, r, w, h)) { placed = take(card, s, c, r, w, h); break search; }
+      }
+    }
+    at.set(card, placed);
+    first = placed.screen;
+  }
+  return { placed: cards.map((c) => at.get(c)), screens: screens.length, grids: screens };
+}
+
+// Where a card dropped on an empty cell lands, as the panel does it (GridPacking.landing):
+// starting there if it fits; else shifted, still covering that cell, as near as can be to
+// where it is now (a wide card dragged one cell aside slides over). Its own cells are free.
+function landing(placed, moving, screen, col, row) {
+  const fits = (c, r) => c >= 0 && r >= 0 && c + moving.w <= COLS && r + moving.h <= ROWS && !placed.some((p) =>
+    p !== moving && p.screen === screen && p.col < c + moving.w && c < p.col + p.w && p.row < r + moving.h && r < p.row + p.h);
+  let best = null, bestScore = Infinity;
+  for (let dy = 0; dy < moving.h; dy++) for (let dx = 0; dx < moving.w; dx++) {
+    const c = col - dx, r = row - dy;
+    if (!fits(c, r)) continue;
+    const score = c === col && r === row ? -1
+      : moving.screen === screen ? Math.abs(c - moving.col) + Math.abs(r - moving.row) : c + r;
+    if (score < bestScore) { best = { screen, col: c, row: r }; bestScore = score; }
+  }
+  return best;
+}
+
+// Free placement, as the panel does it (GridPacking.place): every card keeps the place it
+// shows now; onto another card the two swap, onto empty cells the card goes where landing()
+// says. Then the cards are listed in reading order. False when it cannot go there.
+function placeCard(cards, index, screen, col, row) {
+  const { placed } = pack(cards);
+  const moving = placed[index];
+  const hit = placed.find((p) => p.screen === screen && col >= p.col && col < p.col + p.w && row >= p.row && row < p.row + p.h);
+  if (hit === moving) return false;
+  const target = hit ? { screen: hit.screen, col: hit.col, row: hit.row } : landing(placed, moving, screen, col, row);
+  if (!target) return false;
+  placed.forEach((p) => { p.card.pos = { screen: p.screen, col: p.col, row: p.row }; });
+  if (hit) hit.card.pos = { screen: moving.screen, col: moving.col, row: moving.row };
+  moving.card.pos = target;
+  cards.sort((a, b) => (a.pos.screen - b.pos.screen) || (a.pos.row - b.pos.row) || (a.pos.col - b.pos.col));
+  return true;
+}
+
+// ---------- state ----------
+
+const S = {
+  overview: { panels: [], pending: [], discovered: [] },
+  site: null,
+  catalog: { floors: [], areas: [], entities: [] },
+  catalogError: null,
+  editor: {},          // pid -> { sent, draft, area_id, online }
+  work: {},            // pid -> { layout, base, unsent, undo, redo }
+  configs: {},         // pid -> { config, effective }
+  view: { kind: "home" },  // home | panel {pid, tab} | project {tab}
+  page: -1,            // my dashboard (DASH), as the panel opens
+  menu: false,         // the rooms menu open (over the page), as on the panel
+  floorTab: "",        // its floor tab, by floor id ("" for the rooms on no floor)
+  sel: null,           // selected card index on the page
+};
+const W = () => S.work[S.view.pid];
+const L = () => W()?.layout;
+const entities = () => Object.fromEntries(S.catalog.entities.map((e) => [e.entity_id, e]));
+const devices = () => S.site?.devices || {};
+const sources = () => S.site?.sources || {};
+
+// An Android widget's name: as allowed on the open panel, else as the panel reported it.
+function androidWidgetName(provider) {
+  const cfg = S.configs[S.view.pid];
+  const w = (cfg?.installed_widgets || []).find((x) => x.provider === provider);
+  return w?.label || (provider || "").split("/")[0];
+}
+
+// The panel's own cards; all but the clock read one of the project's sources.
+const WIDGETS = [
+  { card: "widget.clock", icon: "mdi:clock-outline", size: "4x4" },
+  { card: "widget.weather", icon: "mdi:weather-partly-cloudy", size: "4x4", source: "weather", domain: "weather" },
+  { card: "widget.temperature", icon: "mdi:thermometer", size: "2x2", source: "outdoor_temperature", domain: "sensor", deviceClass: "temperature", units: ["°C", "°F"] },
+  { card: "widget.power", icon: "mdi:flash", size: "2x2", source: "power", domain: "sensor", deviceClass: "power", units: ["W", "kW"] },
+];
+
+// A device as the panels show it: the project's name, type and icon over HA's.
+function device(id) {
+  const e = entities()[id];
+  const d = devices()[id] || {};
+  return {
+    id,
+    name: d.name || e?.name || id,
+    type: d.type || e?.device_class || null,
+    icon: d.icon || (e?.icon && e.icon.startsWith("mdi:") ? e.icon : null),
+    area: e?.area_id || null,
+    known: !!e,
+    // What it can do, as the hub says: the drawing here follows it.
+    features: e?.features || [],
+  };
+}
+
+// The modes a light card shows, as the panel draws it: those kept, of those its device has.
+function lightCardModes(c) {
+  const opt = R.cards.light.options.modes;
+  const has = opt.values.filter((v) => c.entities.length !== 1 || device(c.entities[0]).features.includes(opt.value_requires[v]));
+  return (c.options?.modes ?? has).filter((v) => has.includes(v));
+}
+
+// The icon a card shows (off state), close to the app's cardIcon.
+// Light fittings' icons, one source with the panel (schema/fixtures.json, copied here).
+let FIXTURES = null;
+
+// A light card's fitting, as the panel picks it: the card's own icon first, then its option,
+// then HA's icon for the light, else the fitting its name suggests.
+function fixtureOf(c) {
+  if (!FIXTURES || kindOfCard(c.card) !== "light" || c.entities.length !== 1 || c.icon) return null;
+  if (FIXTURES.fixtures[c.options?.fixture]) return c.options.fixture;
+  if (device(c.entities[0])?.icon) return null;
+  const name = (cardLabel(c) || "").toLowerCase();
+  return FIXTURES.order.find((k) => (FIXTURES.fixtures[k].words || []).some((w) => name.includes(w.toLowerCase()))) || "ceiling";
+}
+
+// A card's icon: its light fitting drawn as on the panel, else its Material icon.
+function cardGlyph(c, attrs = {}) {
+  const key = fixtureOf(c);
+  if (!key) return icon(cardIcon(c), attrs);
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "1em", height: "1em", fill: "none", stroke: "currentColor",
+    "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", class: "mdi fixture " + (attrs.class || "") })) svg.setAttribute(k, v);
+  if (attrs.style?.fontSize) svg.style.fontSize = attrs.style.fontSize;
+  const p = document.createElementNS(NS, "path");
+  p.setAttribute("d", FIXTURES.fixtures[key].path);
+  svg.append(p);
+  return svg;
+}
+
+function cardIcon(c) {
+  if (c.icon) return c.icon;
+  const kind = kindOfCard(c.card);
+  if (kind === "room") return L()?.pages.find((p) => p.id === c.options?.page)?.icon || "mdi:floor-plan";
+  if (kind === "app") return "mdi:apps";
+  if (c.card === "widget.android") return "mdi:widgets-outline";
+  const widget = WIDGETS.find((w) => w.card === c.card);
+  if (widget) return widget.icon;
+  const d = c.entities[0] ? device(c.entities[0]) : null;
+  if (d?.icon && c.entities.length === 1) return d.icon;
+  const type = d?.type;
+  const m = {
+    light: c.entities.length > 1 ? "lightbulb-group-outline" : "lightbulb-outline",
+    switch: { outlet: "power-socket-eu", heater: "radiator", boiler: "water-boiler", pump: "pump", fan: "fan", light: "lightbulb-outline", valve: "valve" }[type]
+      || (c.options?.power_entity ? "power-socket-eu" : domainOf(c.entities[0] || "") === "input_boolean" ? "toggle-switch-off-outline" : "toggle-switch-variant-off"),
+    cover: { blind: "blinds", curtain: "curtains-closed", garage: "garage", gate: "gate", door: "door-closed", window: "window-closed",
+             awning: "awning-outline", shade: "roller-shade-closed", damper: "valve-closed" }[type] || "window-shutter",
+    climate: "thermostat", fan: "fan", lock: "lock", scene: "palette-outline", script: "script-text-outline",
+    button: "gesture-tap-button", camera: "cctv",
+    sensor: domainOf(c.entities[0] || "") === "binary_sensor"
+      ? ({ door: "door-closed", garage_door: "garage", window: "window-closed-variant", motion: "motion-sensor", smoke: "smoke-detector-variant", moisture: "water-off", gas: "gas-cylinder" }[type] || "checkbox-blank-circle-outline")
+      : ({ temperature: "thermometer", humidity: "water-percent", power: "flash", energy: "lightning-bolt", illuminance: "brightness-5", battery: "battery" }[type] || "gauge"),
+  }[kind];
+  return "mdi:" + (m || "help-circle-outline");
+}
+
+function cardLabel(c) {
+  if (c.label) return c.label;
+  if (c.card === "widget.android") return androidWidgetName(c.options?.provider);
+  if (c.card === "app.launch") return appName(c.options?.package);
+  if (kindOfCard(c.card) === "room") return L()?.pages.find((p) => p.id === c.options?.page)?.title || t("Deleted room");
+  if (kindOfCard(c.card) === "widget") return SHAPES[c.card] || c.card;
+  if (c.entities.length > 1) return `${c.entities.length} × ${KIND_NAMES[kindOfCard(c.card)] || ""}`;
+  if (c.entities[0]) return device(c.entities[0]).name;
+  return SHAPES[c.card] || c.card;
+}
+
+// ---------- loading ----------
+
+async function loadOverview() {
+  const r = await api("api/overview");
+  if (!r.ok) return;
+  S.overview = r.body;
+  $("version").textContent = "v" + r.body.version;
+  const open = r.body.open_panels || [];
+  $("pinWarning").hidden = !open.length;
+  $("pinWarning").textContent = t("⚠ No installer PIN on {0} of the panels: anyone at them has every permission and can release the full lock. Set it in the project.", open.length);
+  $("pinWarning").title = open.join(", ");
+  renderSetAside(r.body.set_aside);
+  // HA runs the integration it loaded at its last start: the one copied since waits for a restart
+  // (docs/audit-10-compat.md, item 5).
+  const ig = r.body.integration;
+  $("integrationWarning").hidden = !ig || ig.running === ig.carried;
+  if (ig) $("integrationWarning").textContent = t("⚠ Home Assistant runs the integration {0}; this add-on carries {1}. Restart Home Assistant to load it.", ig.running || t("before 0.8.0"), ig.carried);
+}
+
+// Files the hub could not read and moved aside: told until the installer has seen them.
+function renderSetAside(files) {
+  const box = $("setAside");
+  const key = files.join();
+  box.hidden = !files.length;
+  if (box.dataset.key === key) return;
+  box.dataset.key = key;
+  box.replaceChildren();
+  if (!files.length) return;
+  const text = document.createElement("span");
+  text.textContent = t("⚠ Saved files set aside as unreadable: {0}. Their last good copy is in use where there was one.", files.length);
+  text.title = files.join("\n");
+  const clear = document.createElement("button");
+  clear.textContent = t("Delete them");
+  clear.onclick = async () => {
+    if ((await api("api/set_aside/clear", { method: "POST" })).ok) await loadOverview();
+  };
+  box.append(text, " ", clear);
+}
+
+async function loadEditor() {
+  const r = await api("api/editor/state");
+  if (!r.ok) return;
+  for (const p of r.body.panels) {
+    S.editor[p.id] = p;
+    if (S.work[p.id]?.unsent) continue;  // keep edits in progress
+    if (p.draft) S.work[p.id] = { layout: p.draft.layout, base: p.draft.base_version, unsent: true, undo: [], redo: [] };
+    else S.work[p.id] = { layout: p.sent ? clone(p.sent) : { schema: 5, version: 1, pages: [] }, base: p.sent ? p.sent.version : null, unsent: false, undo: [], redo: [] };
+  }
+}
+
+async function loadCatalog(refresh) {
+  const r = await api("api/editor/catalog" + (refresh ? "?refresh=1" : ""));
+  if (r.ok) { S.catalog = r.body; S.catalogError = null; }
+  else S.catalogError = r.body?.error || `HTTP ${r.status}`;
+}
+
+async function loadSite() {
+  const r = await api("api/site");
+  if (r.ok) S.site = r.body;
+}
+
+async function loadConfig(pid) {
+  const r = await api(`api/panels/${enc(pid)}/config`);
+  if (r.ok) S.configs[pid] = r.body;
+}
+
+// ---------- changes, undo, draft ----------
+
+const saveTimers = {};
+function change(fn) {
+  const w = W();
+  if (!w) return;
+  w.undo.push(JSON.stringify(w.layout));
+  if (w.undo.length > 100) w.undo.shift();
+  w.redo = [];
+  fn(w.layout);
+  w.unsent = true;
+  scheduleSave(S.view.pid);
+  render();
+}
+function scheduleSave(pid) {
+  clearTimeout(saveTimers[pid]);
+  saveTimers[pid] = setTimeout(() => saveDraft(pid), 600);
+}
+async function saveDraft(pid) {
+  const w = S.work[pid];
+  await put(`api/editor/panels/${enc(pid)}/draft`, { layout: w.layout, base_version: w.base });
+}
+function undo() {
+  const w = W();
+  if (!w?.undo.length) return;
+  w.redo.push(JSON.stringify(w.layout));
+  w.layout = JSON.parse(w.undo.pop());
+  w.unsent = true; scheduleSave(S.view.pid); render();
+}
+function redo() {
+  const w = W();
+  if (!w?.redo.length) return;
+  w.undo.push(JSON.stringify(w.layout));
+  w.layout = JSON.parse(w.redo.pop());
+  w.unsent = true; scheduleSave(S.view.pid); render();
+}
+
+// A room deleted takes its room cards (on my dashboard, in other rooms) with it; the hub does the same.
+// True when one was taken.
+function dropLostRooms(layout) {
+  const rooms = new Set(layout.pages.map((p) => p.id));
+  const keep = (cards) => cards.filter((c) => kindOfCard(c.card) !== "room" || rooms.has(c.options?.page));
+  let dropped = false;
+  for (const holder of [...layout.pages, ...(layout.dashboard ? [layout.dashboard] : [])]) {
+    const kept = keep(holder.cards || []);
+    if (kept.length !== (holder.cards || []).length) { holder.cards = kept; dropped = true; }
+  }
+  return dropped;
+}
+
+function problems(layout) {
+  const out = [];
+  for (const page of layout.pages) {
+    if (!page.title?.trim()) out.push(t("A room has no name."));
+    for (const c of page.cards) {
+      const p = cardProblem(c);
+      if (p) out.push(`${page.title} ← ${cardLabel(c)}: ${p}`);
+    }
+  }
+  return out;
+}
+
+async function send(force) {
+  const pid = S.view.pid;
+  // Cards of a room deleted before (an older version kept them): taken off, nothing to ask.
+  if (dropLostRooms(JSON.parse(JSON.stringify(L())))) change((lay) => { dropLostRooms(lay); });
+  const issues = problems(L());
+  if (issues.length) { alert(t("Cannot send:\n") + issues.join("\n")); return; }
+  clearTimeout(saveTimers[pid]);
+  await saveDraft(pid);
+  const r = await post(`api/editor/panels/${enc(pid)}/send`, { force: !!force });
+  if (r.status === 409) {
+    if (confirm(t("This panel's cards were changed on the panel itself after you started.\nSend your changes over them? (Cancel = discard your changes)"))) return send(true);
+    return discard(true);
+  }
+  if (!r.ok) { alert(t("The hub refused the layout: ") + (r.body?.error || r.status)); return; }
+  S.work[pid].unsent = false;
+  await loadEditor();
+  toast(r.body.online ? t("Sent and applied on the panel.") : t("Sent. The panel is offline and will get it when it connects."));
+  render();
+}
+
+async function discard(noAsk) {
+  const pid = S.view.pid;
+  if (!noAsk && !confirm(t("Discard all this panel's unsent changes?"))) return;
+  clearTimeout(saveTimers[pid]);
+  await api(`api/editor/panels/${enc(pid)}/draft`, { method: "DELETE" });
+  delete S.work[pid];
+  await loadEditor();
+  S.page = DASH; S.sel = null;
+  render();
+}
+
+// ---------- building pages and cards ----------
+
+function nextCardId(layout, extra = []) {
+  const taken = new Set([...layout.pages.flatMap((p) => p.cards.map((c) => c.id)), ...(layout.dashboard?.cards || []).map((c) => c.id), ...extra.map((c) => c.id)]);
+  let n = 1;
+  while (taken.has(`c${n}`)) n++;
+  return `c${n}`;
+}
+
+function newCard(layout, entityId, extra) {
+  const type = R.kinds[kindOf(entityId)].default;
+  return { id: nextCardId(layout, extra), card: type, entities: [entityId], size: R.cards[type].default_size };
+}
+
+function pageId(wanted, taken) {
+  const base = (wanted || "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "") || "page";
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}_${n}`)) n++;
+  return `${base}_${n}`;
+}
+
+const controlsIn = (areaId) => S.catalog.entities.filter((e) => e.area_id === areaId && e.controllable).map((e) => e.entity_id);
+
+// One page per room, with a default card for each of its devices.
+function addRoomPages(layout, areaIds) {
+  const areas = Object.fromEntries(S.catalog.areas.map((a) => [a.id, a]));
+  for (const id of areaIds) {
+    const area = areas[id];
+    if (!area || layout.pages.some((p) => p.id === id)) continue;
+    const page = { id: pageId(id, new Set(layout.pages.map((p) => p.id))), title: area.name, cards: [] };
+    if (/^mdi:[a-z0-9-]+$/.test(area.icon || "")) page.icon = area.icon;
+    layout.pages.push(page);
+    for (const eid of controlsIn(id)) if (kindOf(eid)) page.cards.push(newCard(layout, eid, page.cards));
+  }
+}
+
+// ---------- rendering: navigation ----------
+
+function render() {
+  renderNav();
+  renderView();
+}
+
+function renderNav() {
+  const nav = $("nav");
+  nav.replaceChildren();
+  const o = S.overview;
+  nav.append(el("div", { class: "navitem" + (S.view.kind === "home" ? " active" : ""), onclick: () => { S.view = { kind: "home" }; render(); } },
+    icon("mdi:view-dashboard-outline", { style: { fontSize: "18px" } }), el("span", { class: "grow" }, t("Home"))));
+  if (o.pending.length) {
+    nav.append(el("h2", {}, t("Panels asking to pair")));
+    for (const r of o.pending) {
+      nav.append(el("div", { class: "request" },
+        // A code bound to the hub's pin comes a moment after the request (docs/lan-tls-plan.md, 5.2).
+        el("div", { class: "row" }, r.code ? el("span", { class: "code" }, r.code) : el("span", { class: "muted" }, t("Waiting for the panel…")),
+          el("span", { class: "muted" }, r.name)),
+        requestNotes(r),
+        el("div", { class: "row", style: { marginTop: "6px" } },
+          el("button", { class: "primary", disabled: !r.code, onclick: () => wizard(r) }, t("Set up")),
+          el("button", { onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject"))),
+      ));
+    }
+  }
+  nav.append(el("h2", {}, t("Panels")));
+  if (!o.panels.length) nav.append(el("p", { class: "muted", style: { margin: "0 6px" } }, t("No panels. Start a new panel on the same network and it shows here, asking to pair.")));
+  for (const p of o.panels) {
+    const active = S.view.kind === "panel" && S.view.pid === p.id;
+    nav.append(el("div", { class: "navitem" + (active ? " active" : ""), onclick: () => openPanel(p.id) },
+      el("span", { class: "dot " + (p.online ? "on" : "off") }, p.online ? "●" : "○"),
+      el("span", { class: "grow" }, p.name),
+      S.work[p.id]?.unsent ? el("span", { title: t("Unsent changes"), style: { color: "var(--accent)" } }, "✱") : null,
+      p.app_too_old ? el("span", { class: "badge", title: APP_TOO_OLD() }, "⚠ " + t("update"))
+        : p.app?.needs_update ? el("span", { class: "badge", title: t("Update available") }, t("update")) : null,
+    ));
+  }
+  const outdated = o.panels.filter((p) => p.app?.needs_update && !p.app?.update).length;
+  nav.append(el("div", { style: { margin: "8px 6px 0", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "6px" } },
+    outdated ? el("button", { class: "primary", onclick: async () => { await post("api/app/update_all"); await refresh(); } },
+      icon("mdi:update"), " ", t("Update all ({0})", outdated)) : null,
+    el("button", { class: "primary", onclick: installSheet }, icon("mdi:download"), " ", t("Install on a new panel")),
+    el("button", { onclick: () => provisionSheet() }, icon("mdi:usb-port"), " ", t("Set up a panel over adb"))));
+  if (o.discovered.length) {
+    nav.append(el("h2", {}, t("Other panels on the network")));
+    for (const d of o.discovered) nav.append(el("div", { class: "navitem", title: d.address }, el("span", { class: "dot off" }, "○"), el("span", { class: "grow muted" }, d.name)));
+  }
+  nav.append(el("h2", {}, t("Project")));
+  nav.append(el("div", { class: "navitem" + (S.view.kind === "project" ? " active" : ""), onclick: () => openProject("general") },
+    icon("mdi:home-city-outline", { style: { fontSize: "18px" } }), el("span", { class: "grow" }, S.site?.name || t("Project"))));
+}
+
+async function openPanel(pid, tab = "design") {
+  S.view = { kind: "panel", pid, tab };
+  // The panel's home page first, as on the panel.
+  S.page = DASH; S.sel = null; S.menu = false; S.floorTab = "";
+  if (!S.configs[pid]) await loadConfig(pid);
+  render();
+}
+
+function openProject(tab) {
+  S.view = { kind: "project", tab };
+  render();
+}
+
+function renderView() {
+  const view = $("view");
+  // Where each scrolled part was, by name: drawn again, it stays there.
+  const kept = Object.fromEntries([...view.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
+  const pageY = window.scrollY;
+  view.replaceChildren();
+  queueMicrotask(() => {
+    for (const n of view.querySelectorAll("[data-scroll]")) if (kept[n.dataset.scroll] !== undefined) n.scrollTop = kept[n.dataset.scroll];
+    window.scrollTo(0, pageY);
+  });
+  if (S.view.kind === "panel" && S.overview.panels.some((p) => p.id === S.view.pid)) return renderPanel(view);
+  if (S.view.kind === "project") return renderProject(view);
+  renderHome(view);
+}
+
+// How long ago, in the largest whole unit.
+function sinceText(seconds) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 90) return t("just now");
+  if (s < 5400) return t("{0} minutes ago", Math.round(s / 60));
+  if (s < 129600) return t("{0} hours ago", Math.round(s / 3600));
+  return t("{0} days ago", Math.round(s / 86400));
+}
+
+// The home page: every panel, whether it is there, its app and its lock.
+function renderHome(view) {
+  const panels = S.overview.panels;
+  const now = Date.now() / 1000;
+  const status = (p) => p.online ? stateLine("var(--ok)", t("Online"))
+    : stateLine("var(--muted)", p.last_seen ? t("Offline, seen {0}", sinceText(now - p.last_seen)) : t("Offline, not seen yet"));
+  const appText = (p) => {
+    const a = p.app || {};
+    if (p.app_too_old) return el("span", { class: "msg warn" }, t("Too old for this add-on"));
+    if (a.android_too_old) return el("span", { class: "msg error" }, t("Android too old"));
+    if (!a.version_name) return el("span", { class: "muted" }, t("Not known yet"));
+    return el("span", {}, a.version_name, a.needs_update ? el("span", { class: "msg warn" }, " · " + t("update {0}", S.overview.app?.version_name || "")) : null);
+  };
+  const lock = (p) => !p.app?.version_name ? "" : p.app.device_owner ? t("Full lock") : t("No full lock");
+  const rows = panels.map((p) => el("tr", { class: "clickable", onclick: () => openPanel(p.id) },
+    el("td", {}, el("strong", {}, p.name), el("div", { class: "muted" }, connectionNote(p) || "")),
+    el("td", {}, status(p)), el("td", {}, appText(p)), el("td", { class: "muted" }, lock(p))));
+  const online = panels.filter((p) => p.online).length;
+  view.append(el("div", { class: "box" },
+    el("h3", {}, t("Panels")),
+    el("p", { class: "muted" }, panels.length ? t("{0} of {1} panels online. Pick one to design it or change its settings.", online, panels.length)
+      : t("No panel is paired yet. Install the app on a new panel, or set one up over adb.")),
+    panels.length ? el("table", { class: "home" },
+      el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("Status")), el("th", {}, t("App")), el("th", {}, t("Lock"))), rows) : null,
+    S.catalogError ? el("p", { class: "msg error" }, t("Could not read Home Assistant's devices: ") + S.catalogError) : null,
+  ));
+}
+
+// ---------- rendering: one panel ----------
+
+function renderPanel(view) {
+  const pid = S.view.pid;
+  const p = S.overview.panels.find((x) => x.id === pid);
+  const w = W();
+  const tabs = [["design", t("Design")], ["settings", t("Settings")]];
+  view.append(el("div", { class: "titlebar" },
+    el("h2", {}, p.name),
+    el("span", { class: "dot " + (p.online ? "on" : "off") }, p.online ? t("● Online") : t("○ Offline")),
+    connectionNote(p),
+    p.app_too_old ? el("span", { class: "msg warn" }, APP_TOO_OLD()) : null,
+    el("div", { class: "tabs" }, tabs.map(([id, label]) =>
+      el("button", { class: S.view.tab === id ? "active" : "", onclick: () => { S.view.tab = id; render(); } }, label))),
+    el("span", { class: "spacer" }),
+    S.view.tab === "design" ? el("div", { class: "tools" },
+      el("button", { disabled: !w?.undo.length, onclick: undo, title: "Ctrl+Z" }, "↶"),
+      el("button", { disabled: !w?.redo.length, onclick: redo, title: "Ctrl+Y" }, "↷"),
+      el("button", { class: "danger", disabled: !w?.unsent, onclick: () => discard() }, t("Discard")),
+      el("button", { class: w?.unsent ? "solid" : "primary", onclick: () => send(false) }, w?.unsent ? t("Send to panel ✱") : t("Send to panel")),
+    ) : null,
+  ));
+  if (S.view.tab === "design") renderDesign(view);
+  else renderSettings(view, p);
+}
+
+// ---------- my dashboard (S.page === DASH) ----------
+
+const DASH = -1;
+
+// Until it is customized, as the panel shows it: the clock, then the rooms' scenes (copies).
+function defaultDashboard(l) {
+  const seen = new Set();
+  const scenes = l.pages.flatMap((p) => p.cards)
+    .filter((c) => kindOfCard(c.card) === "scene" && !seen.has(c.entities.join()) && seen.add(c.entities.join()))
+    .map((c) => { const copy = JSON.parse(JSON.stringify(c)); copy.id = "dash_" + c.id; delete copy.pos; return copy; });
+  return [{ id: "dash_clock", card: "widget.clock", entities: [], size: "4x4" }, ...scenes];
+}
+
+// The open room, or my dashboard as a page.
+function curPage(l) {
+  if (S.page !== DASH) return l.pages[S.page];
+  return { id: "__dashboard", title: t("My dashboard"), icon: "mdi:view-dashboard-outline", cards: l.dashboard ? l.dashboard.cards : defaultDashboard(l) };
+}
+
+// The cards a change edits: my dashboard is saved the first time it is changed.
+function pageCards(l) {
+  if (S.page !== DASH) return l.pages[S.page].cards;
+  if (!l.dashboard) l.dashboard = { cards: defaultDashboard(l) };
+  return l.dashboard.cards;
+}
+
+function ensureDashboard() {
+  if (S.page === DASH && !L().dashboard) change((l) => { l.dashboard = { cards: defaultDashboard(l) }; });
+}
+
+function renderDesign(view) {
+  const layout = L();
+  if (!layout) return;
+  if (S.catalogError) view.append(el("p", { class: "msg error" }, t("Could not read Home Assistant's devices: ") + S.catalogError));
+  const eff = S.configs[S.view.pid]?.effective || {};
+  const rtl = eff.lang === "ar";
+  if (S.page !== DASH) S.page = Math.min(S.page, Math.max(0, layout.pages.length - 1));
+  // No room yet: the rooms menu, where rooms are added.
+  if (!layout.pages.length && S.page !== DASH) S.menu = true;
+  const page = curPage(layout);
+
+  // Top bar, as on the panel: the page's name with ▾ opens the rooms menu; ⌂ my dashboard.
+  const now = new Date();
+  const title = S.menu ? t("Rooms") : page?.title || "";
+  const top = el("div", { class: "dtop" },
+    el("span", { class: "dtitle", title: t("Rooms menu"), onclick: () => { S.menu = !S.menu; S.sel = null; render(); } },
+      S.menu ? null : icon(page?.icon || "mdi:home-outline", { style: { fontSize: "20px" } }),
+      el("span", {}, title), icon(S.menu ? "mdi:chevron-up" : "mdi:chevron-down", { style: { fontSize: "20px" } })),
+    el("span", { class: "clock" }, `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`),
+    S.page !== DASH || S.menu
+      ? el("span", { class: "dhome", title: t("My dashboard"), onclick: () => { S.page = DASH; S.menu = false; S.sel = null; render(); } }, icon("mdi:home-outline"))
+      : null);
+
+  const main = el("div", { class: "dmain" }, top);
+  if (S.menu) {
+    renderRoomsMenu(main);
+  } else {
+    const screensBox = el("div", { class: "screens", "data-scroll": `screens:${S.view.pid}:${S.page}` });
+    const { placed, screens, grids } = pack(page.cards);
+    for (let s = 0; s < screens; s++) {
+      const grid = el("div", { class: "screen" });
+      grid.style.height = "100%";
+      if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1} (swipe)", s + 1, screens)));
+      for (const pl of placed.filter((x) => x.screen === s)) grid.append(cardCell(pl, page));
+      emptyBlocks(grids[s], (c, r, block) => grid.append(emptyCell(s, c, r, block)));
+      screensBox.append(grid);
+    }
+    // Room for one more screen after the last, as on the panel in edit mode.
+    const grid = el("div", { class: "screen" });
+    grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new, kept once a card is added)", screens + 1)));
+    emptyBlocks(null, (c, r, block) => grid.append(emptyCell(screens, c, r, block)));
+    screensBox.append(grid);
+    main.append(screensBox);
+  }
+  const device = el("div", { class: "device" + (eff.theme === "dark" ? " dark" : ""), dir: rtl ? "rtl" : "ltr" }, main);
+  view.append(S.menu ? device : el("div", { class: "stage" }, device, addPalette()));
+  view.append(el("p", { class: "muted" }, S.menu
+    ? t("Floors are tabs: the pencil for name, icon and deleting, + to add a floor. Drag a room to any cell, or onto another to swap them; + in an empty cell adds a room. A room's pencil sets its name, shape and size; tapping it opens it.")
+    : t("Tap the page's name for the rooms menu. Tap + to add a device, an app or a widget, and a card to change its shape, size and name. Drag a card to any empty cell to put it there, or onto another to swap them.")));
+  const issues = problems(layout);
+  for (const m of issues) view.append(el("div", { class: "msg error" }, m));
+}
+
+let dragFrom = null;
+
+function cardCell(pl, page) {
+  const c = pl.card;
+  const index = page.cards.indexOf(c);
+  const known = !S.catalog.entities.length || c.entities.every((id) => entities()[id]);
+  // As the panel draws it at this size: large a dial, wide a bar across, tall a bar up.
+  const single = c.entities.length === 1;
+  const dial = pl.w >= 4 && pl.h >= 4 && (c.card === "climate" || (single && ["light", "cover"].includes(c.card)));
+  const wide = pl.h <= 2 && pl.w >= 4, tall = pl.w <= 2 && pl.h >= 4;
+  const barred = single && ((c.card === "light" && lightCardModes(c).includes("brightness")) || c.card === "cover");
+  // A light (but the dial): its pad, the power button and the name, laid out as on the panel.
+  const lamp = c.card === "light" && !dial && pl.w >= 2 && pl.h >= 2;
+  const padded = lightCardModes(c).length > 0;
+  // One cell high or wide: a small icon and the name, side by side when it is two cells wide.
+  const tiny = pl.w < 2 || pl.h < 2;
+  // One unit high (two cells): no room for the kind tag above the content.
+  const small = pl.h <= 2;
+  const cls = ["cell", "card", lamp ? "lamp" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
+    tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
+  const body = lamp
+    ? [el("span", { class: "pad" }, padded ? el("span", { class: "fill" }) : cardGlyph(c)),
+       el("span", { class: "pwr" }, icon("mdi:power")), el("span", { class: "lbl" }, cardLabel(c))]
+    : dial
+    ? [el("div", { class: "ring" }, icon(cardIcon(c)), el("span", { class: "lbl" }, cardLabel(c)))]
+    : wide
+      ? [cardGlyph(c, { style: { fontSize: "32px" } }), el("span", { class: "lbl" }, cardLabel(c)), barred ? el("span", { class: "bar" }) : null]
+      : tall
+        ? [cardGlyph(c), el("span", { class: "lbl" }, cardLabel(c)), barred ? el("span", { class: "vbar" }) : null]
+        : [cardGlyph(c), el("span", { class: "lbl" }, cardLabel(c))];
+  let roomCls = "", roomBg = "";
+  if (kindOfCard(c.card) === "room") {
+    const room = L().pages.find((p) => p.id === c.options?.page);
+    const a = room && S.catalog.areas.find((x) => x.id === room.id);
+    const picture = c.card === "room.card" && a?.picture;
+    body.splice(0, body.length,
+      picture ? null : icon(cardIcon(c), { class: "ricon" }),
+      el("div", { class: "rname" }, el("b", {}, cardLabel(c)), el("span", {}, c.card === "room.summary" && room ? t("{0} cards", room.cards.length) : "")));
+    roomCls = " rtile" + (picture ? " pic" : "");
+    roomBg = picture ? `url("api/editor/area_picture/${enc(room.id)}?v=${enc(a.picture)}")` : "";
+  }
+  if (kindOfCard(c.card) === "camera" && known && c.entities[0]) {
+    // The camera's picture now, as the panel shows it; again at most once a minute.
+    body.splice(0, body.length, el("div", { class: "rname" }, el("b", {}, cardLabel(c)), el("span", {}, c.options?.live ? t("Live") : "")));
+    roomCls = " rtile pic";
+    roomBg = `url("api/editor/camera/${enc(c.entities[0])}?m=${Math.floor(Date.now() / 60000)}"), linear-gradient(#3a3f44, #3a3f44)`;
+  }
+  const node = el("div", {
+    class: cls + roomCls, draggable: "true", title: known ? (small || lamp ? SHAPES[c.card] || "" : "") : t("Device not in Home Assistant"),
+    style: { gridColumn: `${pl.col + 1} / span ${pl.w}`, gridRow: `${pl.row + 1} / span ${pl.h}`, backgroundImage: roomBg },
+    onclick: () => { S.sel = index; render(); cardSheet(index); },
+    ondragstart: (ev) => { dragFrom = index; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", c.id); node.classList.add("dragging"); },
+    ondragend: () => { dragFrom = null; node.classList.remove("dragging"); },
+    ondragover: (ev) => { if (dragFrom !== null && dragFrom !== index) { ev.preventDefault(); node.classList.add("over"); } },
+    ondragleave: () => node.classList.remove("over"),
+    ondrop: (ev) => {
+      ev.preventDefault();
+      const from = dragFrom;
+      if (from === null || from === index) return;
+      // Dropped on a card: the two swap places.
+      change((l) => {
+        const cards = pageCards(l);
+        const moved = cards[from];
+        if (placeCard(cards, from, pl.screen, pl.col, pl.row)) S.sel = cards.indexOf(moved);
+      });
+    },
+  }, el("span", { class: "kind" }, SHAPES[c.card] || ""), ...body);
+  return node;
+}
+
+// The free cells of a screen ([taken]: its grid, null when all free), as the panel's edit mode
+// shows them: a 2x2 block with all four free is one cell with +; the free cells of a block a
+// card takes part of are each a cell of their own, taking drops only.
+function emptyBlocks(taken, fn) {
+  const free = (c, r) => !taken || !taken[r][c];
+  for (let r = 0; r < ROWS; r += 2) for (let c = 0; c < COLS; c += 2) {
+    const cells = [[c, r], [c + 1, r], [c, r + 1], [c + 1, r + 1]];
+    if (cells.every(([x, y]) => free(x, y))) fn(c, r, true);
+    else for (const [x, y] of cells) if (free(x, y)) fn(x, y, false);
+  }
+}
+
+// Empty cells take a dragged card (free placement); a 2x2 block ([block]) also a new one (+).
+function emptyCell(screen, col, row, block) {
+  const open = true;
+  const node = el("div", {
+    class: "cell" + (block ? " empty" : " gap"), title: block ? t("Add a card") : "",
+    style: { gridColumn: `${col + 1} / span ${block ? 2 : 1}`, gridRow: `${row + 1} / span ${block ? 2 : 1}` },
+    onclick: () => { if (block) addSheet(screen, col, row); },
+    ondragover: (ev) => { if ((dragFrom !== null || paletteMake) && open) { ev.preventDefault(); node.classList.add("over"); } },
+    ondragleave: () => node.classList.remove("over"),
+    ondrop: (ev) => {
+      ev.preventDefault();
+      // A new card from the palette: in this cell, settings left for later.
+      if (paletteMake) {
+        const make = paletteMake;
+        paletteMake = null;
+        addCards(make, screen, col, row);
+        return;
+      }
+      const from = dragFrom;
+      if (from === null) return;
+      change((l) => {
+        const cards = pageCards(l);
+        const moved = cards[from];
+        if (placeCard(cards, from, screen, col, row)) S.sel = cards.indexOf(moved);
+      });
+    },
+  }, block ? "+" : "");
+  return node;
+}
+
+// ---------- the panel's app and its update (docs/distribution-plan.md, D4) ----------
+
+const stateLine = (color, text) => el("div", { class: "row", style: { gap: "8px", marginTop: "8px" } }, el("span", { style: { color } }, "●"), el("span", {}, text));
+
+// Whether the full lock can apply on [p] (docs/kiosk-plan.md, K3): known once the panel reported.
+function ownerLine(p) {
+  if (!p.app?.version_name) return null;
+  return p.app.device_owner
+    ? stateLine("var(--ok)", t("Android device owner: the full lock applies here"))
+    : el("div", { class: "row", style: { justifyContent: "space-between", marginBottom: "8px" } },
+      stateLine("var(--muted)", t("Not the Android device owner: the basic lock only")),
+      el("button", { onclick: () => provisionSheet({ name: p.name }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")));
+}
+
+function appBox(p) {
+  const app = p.app || {};
+  const carried = S.overview.app || {};
+  const line = stateLine;
+  let state;
+  const u = app.update;
+  if (u?.state === "failed") {
+    const why = u.detail === "not_allowed" ? t("updates from the hub are not allowed on this panel. Turn them on in its settings, apps page.")
+      : u.detail === "remote" ? t("the panel is connected from outside the local network.")
+      : u.detail === "busy" ? t("the panel was busy (a call or an edit). Try again.")
+      : (u.detail || "");
+    state = line("var(--danger)", t("Not updated: {0}", why));
+  } else if (u?.state === "downloading") state = line("var(--accent)", t("Downloading on the panel…"));
+  else if (u?.state === "confirm") state = line("var(--accent)", t("Waiting for a tap on the panel to install"));
+  else if (u?.state === "waiting") state = line("var(--accent)", t("Waiting for the panel to be free (a call or an edit)"));
+  else if (u) state = line("var(--accent)", p.online ? t("Sent to the panel") : t("Sent when the panel connects"));
+  else if (app.android_too_old) state = line("var(--danger)", t("This panel's Android is too old for the app this add-on carries: it needs Android 9 or later."));
+  else if (app.version_name && !app.needs_update) state = line("var(--ok)", t("Up to date ({0})", app.version_name));
+  const version = app.version_name ? t("Version {0} on this panel", app.version_name) : t("Version not known yet: the panel says it when it connects.");
+  return el("div", { class: "box", id: "appbox" }, el("h3", {}, t("Panel app")),
+    el("div", { class: "row", style: { justifyContent: "space-between" } },
+      el("div", {}, version, carried.version_name ? el("div", { class: "muted" }, t("This add-on carries {0}", carried.version_name)) : null),
+      app.needs_update && (!u || u.state === "failed") ? el("button", { class: "primary", onclick: async () => {
+        await post(`api/panels/${enc(p.id)}/update`);
+        await refresh();
+      } }, icon("mdi:update"), " ", t("Update")) : null),
+    state);
+}
+
+// ---------- install on a new panel (docs/distribution-plan.md, D3) ----------
+
+// The temporary local link the new panel's browser opens, for the app this add-on carries.
+async function installSheet() {
+  const r = await api("api/app");
+  const st = r.body || {};
+  if (!st.app?.available) return showInstall(st);
+  if (st.link) return showInstall(st);
+  const opened = await post("api/app/link");
+  showInstall(opened.ok ? opened.body : st);
+}
+
+function showInstall(st) {
+  const app = st.app || {};
+  const end = (...buttons) => el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px" } }, ...buttons);
+  if (!app.available) {
+    return sheet(el("h3", {}, t("Install on a new panel")),
+      el("p", { class: "muted" }, t("The panel app is not in this add-on: it was not downloaded when the add-on was installed. Update or reinstall the add-on.")),
+      end(el("button", { onclick: closeSheet }, t("Close"))));
+  }
+  const link = st.link;
+  const left = el("div", { class: "muted" });
+  let s = link?.seconds_left || 0;
+  const tick = () => {
+    // The sheet closed, or the link's time is up: the clock stops.
+    if (!left.isConnected && s !== link?.seconds_left) return clearInterval(timer);
+    if (s <= 0) { clearInterval(timer); left.textContent = t("The link is closed."); return; }
+    left.textContent = t("Open for {0} more · this network only", `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`);
+    s--;
+  };
+  const timer = setInterval(tick, 1000);
+  tick();
+  sheet(el("h3", {}, t("Install on a new panel")),
+    el("div", { class: "muted" }, t("Wall Panel app {0} · {1} MB", app.version_name, Math.round((app.size || 0) / 1e6))),
+    el("div", { class: "muted", style: { marginTop: "14px" } }, t("On the new panel, open the browser and type:")),
+    el("div", { class: "install-link", dir: "ltr" }, link?.url || ""),
+    left,
+    el("ol", { class: "install-steps" },
+      el("li", {}, t("Tap Download, then Install. Android asks once to allow the browser to install apps.")),
+      el("li", {}, t("Open Wall Panel. It finds this hub by itself.")),
+      el("li", {}, t("Its code shows here under \"Panels asking to pair\": Set up."))),
+    end(
+      el("button", { onclick: async () => { clearInterval(timer); await api("api/app/link", { method: "DELETE" }); closeSheet(); toast(t("The link is closed.")); } }, t("Close the link")),
+      el("button", { onclick: () => { clearInterval(timer); closeSheet(); } }, t("Done"))));
+}
+
+// ---------- set up a panel over adb (docs/kiosk-plan.md, K4) ----------
+
+const PROVISION_STEPS = [
+  ["connect", () => t("Connect to the panel")],
+  ["read", () => t("Read the panel")],
+  ["install", () => t("Install the app")],
+  ["grant", () => t("Permissions, and the app as Android's home")],
+  ["owner", () => t("Android device owner")],
+  ["compile", () => t("Compile for this device")],
+  ["pair", () => t("Start and pair")],
+];
+
+// What a step's code means, for the installer (provision.py says the codes).
+function provisionWhy(s) {
+  const d = s.detail || "";
+  return ({
+    allow_on_panel: t("Tap Allow on the panel, to allow debugging from this hub."),
+    unreachable: t("Not reached. Is adb on, on port 5555 or with wireless debugging? {0}", d),
+    not_allowed: t("The panel did not allow this hub."),
+    pair_refused: t("The pairing code was refused: {0}", d),
+    no_adb: t("adb is not in this add-on."),
+    timeout: t("The panel did not answer in time."),
+    up_to_date: t("Installed already, this version or newer."),
+    no_app: t("The panel app is not in this add-on: update or reinstall the add-on."),
+    android_too_old: t("The panel app needs Android 9 or later; this panel has Android {0}.", d),
+    signed_differently: t("Another build of the app is installed, signed with another key. Removing it deletes its settings on the panel."),
+    not_removed: t("The old app was not removed: {0}", d),
+    install_failed: t("Not installed: {0}", d),
+    partly: t("Done in part: {0}", d),
+    not_asked: t("Not asked: the basic lock applies."),
+    already: t("The device owner already."),
+    accounts: t("Accounts on the panel ({0}): remove them in Android's settings, then set up again. The basic lock applies.", d),
+    other_owner: t("Another app is the device owner. The basic lock applies."),
+    users: t("The panel has more than one user. The basic lock applies."),
+    no_feature: t("This panel's Android has no device owner. The basic lock applies."),
+    refused: t("Android refused: {0}. The basic lock applies.", d),
+    kept: t("Paired with a hub already: kept as it is."),
+    no_answer: t("The app did not answer. Is it this add-on's version?"),
+    not_paired: t("The panel did not pair in time."),
+  })[s.code] ?? d;
+}
+
+async function provisionSheet(prefill = {}) {
+  const st = (await api("api/provision")).body || {};
+  const end = (...buttons) => el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } }, ...buttons);
+  if (!st.available) {
+    return sheet(el("h3", {}, t("Set up a panel over adb")), el("p", { class: "muted" }, t("adb is not in this add-on.")),
+      end(el("button", { onclick: closeSheet }, t("Close"))));
+  }
+  const addr = el("input", { dir: "ltr", placeholder: "192.168.1.30" });
+  const pairAddr = el("input", { dir: "ltr", placeholder: "192.168.1.30:37123" });
+  const pairCode = el("input", { dir: "ltr", inputmode: "numeric", maxlength: 6, placeholder: "123456" });
+  const owner = el("input", { type: "checkbox", checked: true });
+  const found = el("div", { class: "row", style: { flexWrap: "wrap", gap: "6px" } });
+  const error = el("div", { style: { color: "var(--danger)", marginTop: "8px" } });
+  const search = el("button", { onclick: async () => {
+    search.disabled = true;
+    found.replaceChildren(el("span", { class: "muted" }, t("Searching…")));
+    const r = await post("api/provision/scan");
+    search.disabled = false;
+    const list = r.body?.found || [];
+    found.replaceChildren(...(list.length ? list.map((a) => el("button", { dir: "ltr", onclick: () => { addr.value = a; } }, a))
+      : [el("span", { class: "muted" }, t("No panel with adb open on port 5555 on this network."))]));
+  } }, icon("mdi:magnify"), " ", t("Search"));
+  const go = async (replace = false) => {
+    const body = { address: addr.value, owner: owner.checked, replace, name: prefill.name || "" };
+    if (pairCode.value.trim()) Object.assign(body, { pair_address: pairAddr.value, pair_code: pairCode.value.trim() });
+    const r = await post("api/provision", body);
+    if (!r.ok) { error.textContent = r.body?.error || String(r.status); return; }
+    provisionProgress(r.body, () => go(true));
+  };
+  sheet(el("h3", {}, t("Set up a panel over adb")),
+    el("p", { class: "muted" }, t("The hub installs the app, makes it the device owner where Android allows it, and pairs it, with no touch on the panel.")),
+    el("ol", { class: "install-steps" },
+      el("li", {}, t("For the full lock: remove every account from the panel (Android's settings, Accounts).")),
+      el("li", {}, t("Turn adb on, on the panel: network adb on port 5555, or Wireless debugging on Android 11 and later."))),
+    field(t("Panel address"), el("div", { class: "row", style: { gap: "6px" } }, addr, search)),
+    found,
+    el("details", { style: { marginTop: "10px" } }, el("summary", {}, t("Wireless debugging (Android 11 and later): pair with a code")),
+      el("p", { class: "muted" }, t("On the panel: Wireless debugging, then Pair device with pairing code. Type the address and port shown with the code here, and the address on the Wireless debugging page above.")),
+      field(t("Pairing address and port"), pairAddr), field(t("Pairing code"), pairCode)),
+    el("label", { class: "row", style: { gap: "8px", marginTop: "10px" } }, owner, t("Make the app the Android device owner (full lock)")),
+    error,
+    end(el("button", { onclick: closeSheet }, t("Cancel")), el("button", { class: "primary", onclick: () => go() }, t("Set up"))));
+}
+
+// The setup's steps as they go; [again]: the same setup, removing an app signed with another key.
+function provisionProgress(job, again) {
+  const list = el("div", {});
+  const foot = el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } });
+  const MARK = { done: ["mdi:check-circle", "var(--ok)"], skipped: ["mdi:minus-circle-outline", "var(--muted)"],
+    failed: ["mdi:alert-circle", "var(--danger)"], running: ["mdi:progress-clock", "var(--accent)"], pending: ["mdi:circle-outline", "var(--muted)"] };
+  const draw = (j) => {
+    list.replaceChildren(...PROVISION_STEPS.map(([key, label]) => {
+      const s = j.steps[key] || { state: "pending" };
+      const why = s.code || s.detail ? provisionWhy(s) : "";
+      return el("div", { class: "row", style: { gap: "8px", alignItems: "flex-start", marginTop: "8px" } },
+        icon(MARK[s.state][0], { style: { color: MARK[s.state][1] } }),
+        el("div", {}, label(), why ? el("div", { class: "muted" }, why) : null));
+    }));
+    foot.replaceChildren();
+    if (j.state === "running") return foot.append(el("button", { onclick: closeSheet }, t("Hide (it goes on)")));
+    if (j.steps.install?.code === "signed_differently") {
+      foot.append(el("button", { class: "danger", onclick: () => {
+        if (confirm(t("Remove the installed app and its settings from the panel, then install this add-on's?"))) again();
+      } }, t("Remove and install")));
+    }
+    if (j.panel_id) {
+      foot.append(el("button", { class: "primary", onclick: async () => {
+        closeSheet(); await refresh(); wizard({ panel_id: j.panel_id, name: j.name }, 2);
+      } }, t("Next: name and rooms")));
+    }
+    foot.append(el("button", { onclick: () => { closeSheet(); refresh(); } }, t("Close")));
+  };
+  draw(job);
+  sheet(el("h3", {}, t("Setting up {0}", job.address)), list, foot);
+  const timer = setInterval(async () => {
+    if (!list.isConnected) return clearInterval(timer);
+    const r = await api(`api/provision/${enc(job.id)}`);
+    if (!r.ok) return clearInterval(timer);
+    draw(r.body);
+    if (r.body.state !== "running") clearInterval(timer);
+  }, 1000);
+}
+
+// ---------- sheets ----------
+
+function sheet(...content) {
+  const veil = $("veil");
+  veil.replaceChildren(el("div", { class: "sheet", onclick: (ev) => ev.stopPropagation() }, ...content));
+  veil.hidden = false;
+  veil.onclick = closeSheet;
+}
+function closeSheet() { $("veil").hidden = true; $("veil").replaceChildren(); }
+function field(label, input) { return el("div", { class: "field" }, el("label", {}, label), input); }
+// On or off, as the panel's switch.
+function toggle(on, onChange) {
+  return el("button", { class: "switch" + (on ? " on" : ""), role: "switch", "aria-checked": String(on), onclick: () => onChange(!on) });
+}
+// A setting as a row, as on the panel: its name (and a note) on one side, its control on the other.
+function optionRow(label, note, control) {
+  return el("div", { class: "optrow" }, el("div", { class: "lbl" }, label, note ? el("div", { class: "note" }, note) : null), control);
+}
+function valueChip(v, on, disabled, onClick) {
+  const [name, ic] = OPTION_VALUES[v] || [v];
+  return el("span", { class: "chip" + (on ? " on" : "") + (disabled ? " off" : ""), onclick: () => { if (!disabled) onClick(); } }, ic ? icon(ic) : null, name);
+}
+function chips(options, value, onPick) {
+  return el("div", { class: "chips" }, options.map(([v, label, disabled]) =>
+    el("span", { class: "chip" + (v === value ? " on" : "") + (disabled ? " off" : ""), onclick: () => { if (!disabled) onPick(v); } }, label)));
+}
+// An icon: shown, with its name, and chosen in the icon picker. [placeholder]: the one shown
+// when none is set; [onCommit] gets "mdi:name", or "" for that default.
+function iconInput(value, placeholder, onCommit) {
+  const shown = value && validIcon(value) ? value : placeholder;
+  return el("div", { class: "row", style: { flexWrap: "nowrap" } },
+    icon(shown, { class: "icon-preview" }),
+    el("span", { class: "muted", dir: "ltr", style: { fontSize: "13px" } }, shown),
+    el("span", { class: "spacer" }),
+    el("button", { type: "button", onclick: () => iconPicker(value, onCommit) }, t("Choose icon")),
+    value ? el("button", { type: "button", title: t("Back to the default icon"), onclick: () => onCommit("") }, t("Default")) : null);
+}
+
+// The icon picker, over the page or a sheet: common home icons first (the registry's
+// common_icons, the same the panel shows), a search over every icon.
+function iconPicker(current, onPick) {
+  const common = (R.common_icons || []).filter((n) => CODEPOINTS[n] !== undefined);
+  const all = Object.keys(CODEPOINTS).sort();
+  const grid = el("div", { class: "icongrid" });
+  const search = el("input", { placeholder: t("Search icons (light, fan…)"), dir: "ltr", oninput: () => fill() });
+  const close = () => layer.remove();
+  const fill = () => {
+    const q = search.value.trim().toLowerCase().replace(/^mdi:/, "");
+    const names = !q ? common : all.filter((n) => n.includes(q)).sort((a, b) => (a.startsWith(q) ? 0 : 1) - (b.startsWith(q) ? 0 : 1)).slice(0, 240);
+    grid.replaceChildren(...(names.length ? names.map((n) => el("button", { type: "button", class: "mdi:" + n === current ? "on" : "", title: n,
+      onclick: () => { close(); onPick("mdi:" + n); } }, icon("mdi:" + n), el("span", {}, n))) : [el("p", { class: "muted" }, t("No icon found."))]));
+  };
+  const layer = el("div", { class: "iconlayer", onclick: (e) => { if (e.target === layer) close(); },
+    onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
+    el("div", { class: "iconbox" },
+      el("div", { class: "row", style: { flexWrap: "nowrap" } }, el("h3", { style: { margin: 0 } }, t("Choose an icon")), el("span", { class: "spacer" }),
+        el("button", { type: "button", onclick: close }, t("Cancel"))),
+      search, grid));
+  fill();
+  document.body.append(layer);
+  search.focus();
+}
+
+// A free size: width and height in cells, each up to the grid's.
+// Width and height in cells, any up to the grid, none below the card's minimum ([min], e.g. "2x1").
+function freeSizeFields(size, set, min = "1x1") {
+  const [w, h] = spanOf(size);
+  const [mw, mh] = spanOf(min);
+  const n = (count, least) => Array.from({ length: count }, (_, i) => [String(i + 1), String(i + 1), i + 1 < least]);
+  return el("div", {},
+    field(t("Width"), chips(n(COLS, mw), String(w), (v) => set(`${v}x${h}`))),
+    field(t("Height"), chips(n(ROWS, mh), String(h), (v) => set(`${w}x${v}`))));
+}
+
+// A card: shape, size, name, icon, confirmation, options, remove.
+let sheetAsked = 0;
+// Card settings few need, folded under More options; kept open while the sheet redraws.
+const MORE_OPTIONS = new Set(["start_mode", "long_press"]);
+let moreOpen = false;
+async function cardSheet(index) {
+  ensureDashboard();
+  const page = curPage(L());
+  const c = page.cards[index];
+  if (!c) return;
+  // What its settings offer is the hub's to say, as it is for the panel: asked again after each change.
+  const asked = ++sheetAsked;
+  const r = await api("api/editor/card_options", { method: "POST", body: JSON.stringify({ card: c }) });
+  if (asked !== sheetAsked) return;
+  const offered = r.ok ? r.body : {};
+  if (!r.ok) toast(t("Could not read this card's settings"));
+  const spec = R.cards[c.card] || { sizes: [], options: {} };
+  const d = c.entities[0] ? device(c.entities[0]) : null;
+  const redraw = () => cardSheet(page.cards.indexOf(c));
+  const edit = (fn) => { change(() => fn()); redraw(); };
+  const variants = variantsFor(c);
+  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered);
+  const optionField = ([key, opt]) => {
+    const value = c.options?.[key];
+    const set = (v) => edit(() => {
+      if (v === undefined) { if (c.options) delete c.options[key]; if (c.options && !Object.keys(c.options).length) delete c.options; }
+      else c.options = { ...(c.options || {}), [key]: v };
+    });
+    const label = OPTION_NAMES[key] || key;
+    const note = OPTION_NOTES[key];
+    // On or off, the default shown; the default is left out of the layout.
+    if (opt.type === "bool") return optionRow(label, note, toggle(value ?? opt.default ?? false, (on) => set(on === opt.default ? undefined : on)));
+    // Some of the values (all those the device can use when none is set: left out of the layout).
+    if (opt.type === "set") {
+      const fit = offered[key].values;
+      const now = value ?? fit;
+      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => valueChip(v, now.includes(v), false, () => {
+        const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
+        set(next.length === fit.length ? undefined : next);
+      }))));
+    }
+    // One of the values; drawn from a set ("of"): only those chosen there.
+    if (opt.type === "enum" && opt.of) {
+      const { values: fit, enabled: among } = offered[key];
+      const now = value ?? opt.default;
+      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) =>
+        valueChip(v, v === now, !among.includes(v), () => set(v === opt.default ? undefined : v)))));
+    }
+    if (opt.type === "enum") return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...opt.values.map((v) => [v, (OPTION_VALUES[v] || [v])[0]])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
+    if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
+      onchange: (e) => set(e.target.value === "" ? undefined : Number(e.target.value)) }));
+    if (opt.type === "entity") {
+      const s = el("select", { onchange: (e) => set(e.target.value || undefined) },
+        el("option", { value: "" }, t("— None —")),
+        S.catalog.entities.filter((e) => opt.domains.includes(domainOf(e.entity_id))).map((e) =>
+          el("option", { value: e.entity_id, selected: e.entity_id === value }, device(e.entity_id).name)));
+      return field(label, s);
+    }
+    return field(label, el("input", { value: value ?? "", dir: "ltr", onchange: (e) => set(e.target.value.trim() || undefined) }));
+  };
+  const optionFields = optionEntries.filter(([key]) => !MORE_OPTIONS.has(key)).map(optionField);
+  const moreFields = optionEntries.filter(([key]) => MORE_OPTIONS.has(key)).map(optionField);
+  const more = moreFields.length ? el("details", { class: "more" }, el("summary", {}, t("More options")), ...moreFields) : null;
+  if (more) {
+    more.open = moreOpen;
+    more.addEventListener("toggle", () => { moreOpen = more.open; });
+  }
+  sheet(
+    el("h3", {}, cardLabel(c)),
+    el("p", { class: "muted" }, d ? `${KIND_NAMES[kindOfCard(c.card)] || ""} · ${S.catalog.areas.find((a) => a.id === d.area)?.name || t("No room")}` : SHAPES[c.card]),
+    // Widgets are each their own thing: no shape to switch to.
+    variants.length > 1 && kindOfCard(c.card) !== "widget" ? field(t("Shape"), chips(variants.map((v) => [v, SHAPES[v] || v]), c.card, (v) => edit(() => setCardType(c, v)))) : null,
+    spec.free_size ? freeSizeFields(sizeOf(c), (v) => edit(() => { c.size = v; }), spec.min_size)
+      : field(t("Size"), chips(R.sizes.map((v) => [v, SIZES[v], !spec.sizes.includes(v)]), sizeOf(c), (v) => edit(() => { c.size = v; }))),
+    field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
+      onchange: (e) => edit(() => { const v = e.target.value.trim(); v ? c.label = v : delete c.label; }) })),
+    field(t("Icon"), iconInput(c.icon, cardIcon({ ...c, icon: undefined }), (v) => edit(() => { v && validIcon(v) ? c.icon = v : delete c.icon; }))),
+    // A camera does nothing to confirm.
+    kindOfCard(c.card) === "camera" ? null : field(t("Ask before acting"), chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
+      (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
+    ...optionFields,
+    more,
+    // A device's card to another room, as on the panel: in its first free cell there.
+    S.page !== DASH && !["app", "widget", "room"].includes(kindOfCard(c.card)) && L().pages.length > 1 ? field(t("Move to another room"), (() => {
+      const sel = selectEl([["", t("— Choose —")], ...L().pages.map((p, i) => [String(i), p.title]).filter(([i]) => Number(i) !== S.page)], "");
+      sel.onchange = () => {
+        if (!sel.value) return;
+        const to = Number(sel.value);
+        change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); delete c.pos; l.pages[to].cards.push(c); S.sel = null; });
+        closeSheet();
+      };
+      return sel;
+    })()) : null,
+    el("div", { class: "actions" },
+      el("button", { class: "primary", onclick: () => { closeSheet(); S.sel = null; render(); } }, t("Done")),
+      el("span", { class: "spacer" }),
+      el("button", { class: "danger", onclick: () => { change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); S.sel = null; }); closeSheet(); } }, t("Delete card"))),
+  );
+}
+
+// ---------- adding a card: one window, a list per kind (rooms, devices, apps, widgets) ----------
+
+const ADD_TABS = [
+  ["rooms", t("Rooms"), "mdi:floor-plan"],
+  ["devices", t("Devices"), "mdi:lightbulb-group-outline"],
+  ["apps", t("Apps"), "mdi:apps"],
+  ["widgets", t("Widgets"), "mdi:widgets-outline"],
+];
+ADD_TABS.splice(2, 0, ["roomcards", t("Room cards"), "mdi:image-multiple-outline"]);
+// The window remembers where it was between openings.
+const addState = { tab: "rooms", room: null, kind: "", area: "", control: true, wkind: "" };
+
+// An allowed app's name: as set in the add-on, else as the panel reported it.
+function appName(pkg) {
+  const cfg = S.configs[S.view.pid];
+  return (cfg?.effective.apps || []).find((a) => a.package === pkg)?.label
+    || (cfg?.installed_apps || []).find((a) => a.package === pkg)?.label || pkg;
+}
+
+// New cards made by [make] into the cell (screen, col, row), the next ones in the first free
+// spots after; without a cell, in the first free spots. True when it made one card.
+function addCards(make, screen, col, row) {
+  let single = false;
+  change((l) => {
+    const cards = pageCards(l);
+    let last = null;
+    const made = [].concat(make(l, cards));
+    single = made.length === 1;
+    for (const m of made) {
+      // Added by hand: its smallest size, so it stays in the cell chosen.
+      m.size = smallestSize(m.card);
+      cards.push(m);
+      if (screen !== null) placeCard(cards, cards.length - 1, screen, col, row);
+      last = m;
+    }
+    S.sel = last ? cards.indexOf(last) : null;
+  });
+  return single;
+}
+
+// What is being dragged from the side palette: how to make its card(s), else null.
+let paletteMake = null;
+
+// + in a cell: the add lists in a window; a pick goes in that cell, then its settings.
+function addSheet(screen, col, row) {
+  const browser = addBrowser({
+    pick: (make) => {
+      const single = addCards(make, screen, col, row);
+      closeSheet();
+      // One card: its settings next, as on the panel.
+      if (single && S.sel !== null) cardSheet(S.sel);
+    },
+  });
+  sheet(el("div", { class: "addwin" },
+    el("div", { class: "addtop" }, el("h3", {}, t("Add a card")), browser.search),
+    browser.main,
+    el("div", { class: "actions" }, el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Close")))));
+  $("veil").firstChild.classList.add("wide");
+  browser.search.focus();
+}
+
+// Beside the panel: the same lists, each row dragged onto an empty cell (or tapped: the
+// first free one). Speeds up setting up a page; settings are changed after, by a tap.
+function addPalette() {
+  const browser = addBrowser({
+    docked: true,
+    pick: (make) => addCards(make, null),
+  });
+  return el("aside", { class: "palette addwin" },
+    el("div", { class: "addtop" }, el("h3", {}, t("Add")), browser.search),
+    browser.main,
+    el("p", { class: "muted small" }, t("Drag onto an empty cell, or tap to add in the first free one.")));
+}
+
+// The add lists (rooms, devices, room cards, apps, widgets) with their search and filters.
+function addBrowser({ pick, docked = false }) {
+  const page = curPage(L());
+  const cfg = S.configs[S.view.pid];
+  if (!cfg) loadConfig(S.view.pid).then(() => draw());
+  const areaName = Object.fromEntries(S.catalog.areas.map((a) => [a.id, a.name]));
+  if (addState.room === null || !areaName[addState.room]) addState.room = areaName[page.id] ? page.id : (S.catalog.areas[0]?.id || "");
+  // Docked, the search outlives the page being drawn again after each change.
+  const search = el("input", { placeholder: "", value: docked ? addState.q || "" : "", oninput: () => { if (docked) addState.q = search.value; fillList(); } });
+  const nav = el("ul", { class: "addnav" });
+  const filters = el("div", { class: "addfilters" });
+  const body = el("div", { class: "addbody", "data-scroll": docked ? "palette" : null });
+
+  const add = (make) => pick(make);
+  // A row that adds a card: tapped, or dragged from the palette onto a cell.
+  const drag = (make) => docked ? {
+    draggable: "true",
+    ondragstart: (ev) => { paletteMake = make; ev.dataTransfer.effectAllowed = "copy"; ev.dataTransfer.setData("text/plain", "new"); },
+    ondragend: () => { paletteMake = null; },
+  } : {};
+  const entityCard = (e) => (l, cards) => newCard(l, e.entity_id, cards);
+  const onPage = () => new Set(page.cards.flatMap((c) => c.entities));
+  const q = () => search.value.trim().toLowerCase();
+  const hits = (...texts) => !q() || texts.some((t) => (t || "").toLowerCase().includes(q()));
+
+  const row_ = (iconName, name, note, make, off) => el("li", { class: off ? "off" : "", onclick: off || !make ? null : () => add(make), ...(off || !make ? {} : drag(make)) },
+    icon(iconName), el("span", { class: "grow" }, name), el("span", { class: "muted" }, note || ""));
+  const listOf = (items, empty) => items.length ? el("ul", { class: "picklist" }, items) : el("p", { class: "muted" }, q() ? t("No results.") : empty);
+  const entityRow = (e, note) => row_(cardIcon({ card: R.kinds[kindOf(e.entity_id)].default, entities: [e.entity_id] }),
+    device(e.entity_id).name, note, entityCard(e));
+  const kinds = (list) => {
+    const n = {};
+    for (const e of list) { const k = kindOf(e.entity_id); n[k] = (n[k] || 0) + 1; }
+    return Object.keys(KIND_NAMES).filter((k) => n[k]).map((k) => [k, `${KIND_NAMES[k]} ${n[k]}`]);
+  };
+  const kindChips = (list, onPick) => chips([["", t("All {0}", list.length)], ...kinds(list)], addState.kind, (v) => { addState.kind = v; onPick(); });
+
+  // The entities that can still go on this page.
+  const free = () => { const have = onPage(); return S.catalog.entities.filter((e) => kindOf(e.entity_id) && kindOf(e.entity_id) !== "widget" && !have.has(e.entity_id)); };
+  const androids = () => {
+    const c = S.configs[S.view.pid];
+    const allowed = new Set((c?.effective.apps || []).map((a) => a.package));
+    return (c?.installed_widgets || []).filter((w) => allowed.has(w.provider.split("/")[0]) && !page.cards.some((x) => x.options?.provider === w.provider));
+  };
+  const apps = () => (S.configs[S.view.pid]?.effective.apps || []);
+  const builtins = () => WIDGETS.filter((w) => !page.cards.some((c) => c.card === w.card));
+  const counts = {
+    rooms: () => S.catalog.areas.length,
+    devices: () => free().filter((e) => !addState.control || e.controllable).length,
+    apps: () => apps().filter((a) => !page.cards.some((c) => c.options?.package === a.package)).length,
+    roomcards: () => L().pages.filter((p) => p.id !== page.id).length,
+    widgets: () => builtins().length + androids().length,
+  };
+
+  function draw() {
+    nav.replaceChildren(...ADD_TABS.map(([id, label, ic]) => el("li", { class: addState.tab === id ? "on" : "", onclick: () => { addState.tab = id; search.value = ""; draw(); } },
+      icon(ic), el("span", { class: "grow" }, label), el("span", { class: "n" }, String(counts[id]())))));
+    search.placeholder = { rooms: t("Search by room or device"), devices: t("Search by device"), roomcards: t("Search by room"), apps: t("Search by app"), widgets: t("Search by widget") }[addState.tab];
+    fillList();
+  }
+
+  function fillList() {
+    const tab = addState.tab;
+    filters.replaceChildren();
+    if (tab === "rooms") {
+      // Rooms on one side, the chosen room's devices on the other.
+      const ents = free();
+      const inRoom = (id) => ents.filter((e) => e.area_id === id);
+      const rooms = S.catalog.areas.filter((a) => hits(a.name) || inRoom(a.id).some((e) => hits(device(e.entity_id).name)));
+      if (rooms.length && !rooms.some((a) => a.id === addState.room)) addState.room = rooms[0].id;
+      const roomList = el("ul", { class: "picklist rooms", "data-scroll": docked ? "palette-rooms" : null }, rooms.map((a) => el("li", { class: a.id === addState.room ? "on" : "", onclick: () => { addState.room = a.id; addState.kind = ""; fillList(); } },
+        icon(/^mdi:[a-z0-9-]+$/.test(a.icon || "") ? a.icon : "mdi:floor-plan"), el("span", { class: "grow" }, a.name),
+        el("span", { class: "muted" }, a.id === page.id ? t("This room") : String(inRoom(a.id).filter((e) => !addState.control || e.controllable).length)))));
+      const all = inRoom(addState.room).filter((e) => !addState.control || e.controllable);
+      const shown = all.filter((e) => (!addState.kind || kindOf(e.entity_id) === addState.kind) && (hits(device(e.entity_id).name, e.entity_id) || hits(areaName[addState.room])));
+      filters.append(kindChips(all, fillList), controlToggle());
+      const addAll = shown.length > 1 ? el("button", { onclick: () => add((l, cards) => {
+        const out = [];
+        for (const e of shown) out.push(newCard(l, e.entity_id, [...cards, ...out]));
+        return out;
+      }) }, t("Add all ({0})", shown.length)) : null;
+      body.replaceChildren(el("div", { class: "addsplit" },
+        rooms.length ? roomList : el("p", { class: "muted" }, t("No rooms.")),
+        el("div", {}, el("div", { class: "addhead" }, el("h4", {}, areaName[addState.room] || ""), addAll),
+          listOf([...shown.map((e) => entityRow(e)), ...soon((e) => e.area_id === addState.room)], t("All this room's devices are on the page.")))));
+    } else if (tab === "devices") {
+      const sel = el("select", { onchange: (ev) => { addState.area = ev.target.value; fillList(); } },
+        [["", t("All rooms")], ["-", t("No room")], ...S.catalog.areas.map((a) => [a.id, a.name])].map(([v, l]) => el("option", { value: v, selected: v === addState.area }, l)));
+      const inArea = free().filter((e) => (!addState.control || e.controllable) &&
+        (!addState.area || (addState.area === "-" ? !e.area_id : e.area_id === addState.area)));
+      const shown = inArea.filter((e) => (!addState.kind || kindOf(e.entity_id) === addState.kind) && hits(device(e.entity_id).name, e.entity_id, areaName[e.area_id]))
+        // This room's first.
+        .sort((x, y) => (y.area_id === page.id) - (x.area_id === page.id));
+      filters.append(kindChips(inArea, fillList), el("div", { class: "row" }, sel, controlToggle()));
+      body.replaceChildren(listOf([...shown.slice(0, 300).map((e) => entityRow(e, areaName[e.area_id] || t("No room"))),
+        ...soon((e) => !addState.area || (addState.area === "-" ? !e.area_id : e.area_id === addState.area))], t("No other devices.")));
+    } else if (tab === "roomcards") {
+      // The panel's rooms, as a card here: its picture, or its details.
+      const rooms = L().pages.filter((p) => p.id !== page.id && hits(p.title));
+      const roomCard = (p, type) => (l) => ({ id: nextCardId(l), card: type, entities: [], options: { page: p.id } });
+      body.replaceChildren(listOf(rooms.map((p) => el("li", {},
+        icon(p.icon || "mdi:floor-plan"), el("span", { class: "grow" }, p.title),
+        el("button", { onclick: () => add(roomCard(p, "room.card")), ...drag(roomCard(p, "room.card")) }, t("Room picture")),
+        el("button", { onclick: () => add(roomCard(p, "room.summary")), ...drag(roomCard(p, "room.summary")) }, t("Details")))), t("No other rooms on this panel.")));
+    } else if (tab === "apps") {
+      const list = apps().filter((a) => hits(appName(a.package), a.package));
+      body.replaceChildren(
+        listOf(list.map((a) => {
+          const there = page.cards.some((c) => c.options?.package === a.package);
+          return row_("mdi:apps", appName(a.package), there ? t("On the page") : "", (l) => (
+            { id: nextCardId(l), card: "app.launch", entities: [], size: "2x2", options: { package: a.package } }), there);
+        }), t("No apps allowed on this panel.")),
+        el("p", { class: "muted small" }, t("Allowed apps are set in the panel's settings.")));
+    } else {
+      filters.append(chips([["", t("All")], ["builtin", t("Panel widgets")], ["android", t("Android widgets")]], addState.wkind, (v) => { addState.wkind = v; fillList(); }));
+      const items = [];
+      if (addState.wkind !== "android") {
+        for (const w of builtins().filter((w) => hits(SHAPES[w.card]))) {
+          const src = w.source ? sources()[w.source] : null;
+          const missing = w.source && !src;
+          items.push(row_(w.icon, SHAPES[w.card], missing ? t("Set its source in Project → Widgets") : src ? device(src).name : "",
+            (l) => ({ id: nextCardId(l), card: w.card, entities: src ? [src] : [], size: w.size }), missing));
+        }
+      }
+      if (addState.wkind !== "builtin") {
+        for (const w of androids().filter((w) => hits(w.label, w.provider))) {
+          items.push(row_("mdi:widgets-outline", w.label || w.provider, t("Bound on the panel"),
+            (l) => ({ id: nextCardId(l), card: "widget.android", entities: [], size: "4x4", options: { provider: w.provider } })));
+        }
+      }
+      body.replaceChildren(listOf(items, t("No widgets available. Android widgets come from the allowed apps.")));
+    }
+  }
+
+  // Devices the panels have no card for yet: shown greyed, not added.
+  function soon(where) {
+    return (S.catalog.upcoming || []).filter((e) => where(e) && hits(e.name, e.entity_id))
+      .map((e) => row_("mdi:clock-outline", e.name, t("Coming soon"), null, true));
+  }
+
+  function controlToggle() {
+    return chips([["1", t("Controls")], ["0", t("With sensors")]], addState.control ? "1" : "0", (v) => { addState.control = v === "1"; addState.kind = ""; draw(); });
+  }
+
+  draw();
+  return { search, main: el("div", { class: "addmain" }, nav, el("div", { class: "addpane" }, filters, body)) };
+}
+
+// ---------- the rooms menu, as on the panel: floors as tabs, rooms as cards ----------
+
+// The panel's floors: HA's under the names given to them, then those added on the panels.
+function effFloors() {
+  const f = S.configs[S.view.pid]?.effective?.floors;
+  if (f) return f;
+  return S.catalog.floors.map((x) => ({ ...x, areas: S.catalog.areas.filter((a) => a.floor_id === x.id).map((a) => a.id) }));
+}
+
+// The tabs (as RoomGroups on the panel): a floor's rooms, its own or shown there too (also),
+// the floors shown empty (layout floors), then the rooms on no floor.
+function roomGroups(l) {
+  const floors = effFloors();
+  const ids = new Set(floors.map((f) => f.id));
+  const own = (p) => (p.floor && ids.has(p.floor) ? p.floor : floors.find((f) => (f.areas || []).includes(p.id))?.id) || null;
+  const shown = l.floors || [];
+  const groups = [];
+  for (const f of floors) {
+    const pages = [], also = new Set();
+    l.pages.forEach((p, i) => {
+      if (own(p) === f.id) pages.push(i);
+      else if ((p.also || []).some((a) => a.floor === f.id)) { pages.push(i); also.add(i); }
+    });
+    if (pages.length || shown.includes(f.id)) groups.push({ id: f.id, name: f.name, icon: f.icon, pages, also });
+  }
+  const rest = l.pages.map((_, i) => i).filter((i) => own(l.pages[i]) === null);
+  if (rest.length || !groups.length) groups.push({ id: null, name: groups.length ? t("Other") : t("Rooms"), pages: rest, also: new Set() });
+  return groups;
+}
+
+// What holds a room's card on a floor: the room itself, or its "shown here too" entry.
+function tileHolder(l, g, i) {
+  const p = l.pages[i];
+  return g.also.has(i) ? p.also.find((a) => a.floor === g.id) : p;
+}
+
+// A room as a card of the menu's grid: its shape, size and place on that floor (picture, 2x1).
+function menuCard(l, g, i) {
+  const tile = tileHolder(l, g, i)?.tile || {};
+  return { id: l.pages[i].id, card: tile.card || "room.card", size: tile.size || "4x2", pos: tile.pos, entities: [], _i: i };
+}
+
+function setTile(l, g, i, values) {
+  const h = tileHolder(l, g, i);
+  h.tile = { card: "room.card", size: "4x2", ...(h.tile || {}), ...values };
+  if (!h.tile.pos) delete h.tile.pos;
+  // On its own floor the default (picture at 2x1, in order) is left out, as the panel does.
+  if (h === l.pages[i] && h.tile.card === "room.card" && h.tile.size === "4x2" && !h.tile.pos) delete h.tile;
+}
+
+// Every room of the tab fixed where it shows, so what is added or moved moves no other.
+function pinGroup(l, g) {
+  const { placed } = pack(g.pages.map((i) => menuCard(l, g, i)));
+  for (const pl of placed) if (!pl.card.pos) setTile(l, g, pl.card._i, { pos: { screen: pl.screen, col: pl.col, row: pl.row } });
+}
+
+function currentGroup(l) {
+  const groups = roomGroups(l);
+  return { groups, g: groups.find((x) => (x.id || "") === S.floorTab) || groups[0] };
+}
+
+let roomDrag = null;
+
+function renderRoomsMenu(main) {
+  const l = L();
+  const { groups, g } = currentGroup(l);
+  S.floorTab = g.id || "";
+  main.append(el("div", { class: "ftabs" },
+    groups.map((x) => el("div", { class: "ftab" + (x === g ? " on" : ""), onclick: () => { S.floorTab = x.id || ""; render(); } },
+      x.icon ? icon(x.icon) : null, el("span", { class: "fname" }, x.name),
+      x.id ? el("span", { class: "fedit", title: t("The floor's name and icon, or delete it"), onclick: (ev) => { ev.stopPropagation(); floorSheet(x.id, x.name, x.icon, false); } }, icon("mdi:pencil-outline")) : null)),
+    el("div", { class: "ftab add", title: t("Add a floor"), onclick: addFloorSheet }, icon("mdi:plus"))));
+
+  const cards = g.pages.map((i) => menuCard(l, g, i));
+  const { placed, screens, grids } = pack(cards);
+  const box = el("div", { class: "screens" });
+  for (let s = 0; s <= screens; s++) {
+    const grid = el("div", { class: "screen" });
+    if (s === screens) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new)", screens + 1)));
+    else if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1}", s + 1, screens)));
+    for (const pl of placed.filter((x) => x.screen === s)) grid.append(roomTile(pl, g));
+    emptyBlocks(s < screens ? grids[s] : null, (c, r, block) => grid.append(roomCell(g, placed, s, c, r, block)));
+    box.append(grid);
+  }
+  main.append(box);
+}
+
+function roomTile(pl, g) {
+  const l = L();
+  const i = pl.card._i;
+  const p = l.pages[i];
+  const a = S.catalog.areas.find((x) => x.id === p.id);
+  const picture = pl.card.card === "room.card" && a?.picture;
+  const devices = p.cards.filter((c) => kindOfCard(c.card) !== "app" && kindOfCard(c.card) !== "widget").length;
+  const node = el("div", {
+    class: ["cell", "rtile", picture ? "pic" : "", g.also.has(i) ? "also" : "", i === S.page ? "current" : ""].join(" "),
+    draggable: "true",
+    title: g.also.has(i) ? t("Shown here too") : "",
+    style: {
+      gridColumn: `${pl.col + 1} / span ${pl.w}`, gridRow: `${pl.row + 1} / span ${pl.h}`,
+      backgroundImage: picture ? `url("api/editor/area_picture/${enc(p.id)}?v=${enc(a.picture)}")` : "",
+    },
+    onclick: () => { S.page = i; S.menu = false; S.sel = null; render(); },
+    ondragstart: (ev) => { roomDrag = p.id; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", p.id); node.classList.add("dragging"); },
+    ondragend: () => { roomDrag = null; node.classList.remove("dragging"); },
+    ondragover: (ev) => { if (roomDrag && roomDrag !== p.id) { ev.preventDefault(); node.classList.add("over"); } },
+    ondragleave: () => node.classList.remove("over"),
+    ondrop: (ev) => { ev.preventDefault(); moveRoom(g, roomDrag, pl.screen, pl.col, pl.row); },
+  },
+  picture ? null : icon(p.icon || "mdi:floor-plan", { class: "ricon" }),
+  el("div", { class: "rname" }, el("b", {}, p.title),
+    el("span", {}, pl.card.card === "room.summary" || !picture ? t("{0} devices", devices) : "")),
+  el("span", { class: "redit", title: t("Edit room"), onclick: (ev) => { ev.stopPropagation(); roomTileSheet(i, g.id); } }, icon("mdi:pencil-outline")));
+  return node;
+}
+
+// An empty cell of the menu: a dragged room goes there; a 2x2 block's + adds a room there.
+function roomCell(g, placed, screen, col, row, block) {
+  const node = el("div", {
+    class: "cell" + (block ? " empty" : " gap"), title: block ? t("Add a room here") : "",
+    style: { gridColumn: `${col + 1} / span ${block ? 2 : 1}`, gridRow: `${row + 1} / span ${block ? 2 : 1}` },
+    onclick: () => { if (block) roomAddSheet(g, placed, screen, col, row); },
+    ondragover: (ev) => { if (roomDrag) { ev.preventDefault(); node.classList.add("over"); } },
+    ondragleave: () => node.classList.remove("over"),
+    ondrop: (ev) => { ev.preventDefault(); moveRoom(g, roomDrag, screen, col, row); },
+  }, block ? "+" : "");
+  return node;
+}
+
+// Onto a room the two swap places; onto empty cells it goes there (as cards do).
+function moveRoom(g, id, screen, col, row) {
+  if (!id) return;
+  const l = L();
+  const cards = g.pages.map((i) => menuCard(l, g, i));
+  const index = cards.findIndex((c) => c.id === id);
+  if (index < 0 || !placeCard(cards, index, screen, col, row)) return;
+  change((lay) => { for (const c of cards) setTile(lay, g, c._i, { pos: c.pos }); });
+}
+
+// + in an empty cell: a room of this panel on another floor (shown here too), one of HA's,
+// a whole floor of HA's, or an empty one. One room goes in the cell touched: its picture at
+// 4x2, or 2x2 where 4x2 does not fit.
+function roomAddSheet(g, placed, screen, col, row) {
+  const fits = (size) => {
+    const [w, h] = spanOf(size);
+    return col + w <= COLS && row + h <= ROWS && !placed.some((p) =>
+      p.screen === screen && p.col < col + w && col < p.col + p.w && p.row < row + h && row < p.row + p.h);
+  };
+  const size = fits("4x2") ? "4x2" : "2x2";
+  const spot = { card: "room.card", size, pos: { screen, col, row } };
+  const l = L();
+  const have = new Set(l.pages.map((p) => p.id));
+  const list = el("ul", { class: "picklist" });
+
+  // The panel's rooms on other floors: the same room, shown on this floor too.
+  if (g.id) {
+    const here = new Set(g.pages);
+    const others = roomGroups(l).filter((x) => x.id !== g.id)
+      .map((x) => [x.name, x.pages.filter((i) => !here.has(i) && !x.also.has(i))]).filter(([, ps]) => ps.length);
+    if (others.length) list.append(el("div", { class: "floorhead" }, el("h4", { class: "grow" }, t("This panel's rooms on other floors (shown here too)"))));
+    for (const [name, ps] of others) {
+      list.append(el("div", { class: "muted", style: { margin: "6px 4px 2px" } }, name));
+      for (const i of ps) {
+        const p = l.pages[i];
+        list.append(el("li", { onclick: () => {
+          change((lay) => { pinGroup(lay, g); (lay.pages[i].also ||= []).push({ floor: g.id, tile: spot }); });
+          closeSheet();
+        } }, icon(p.icon || "mdi:floor-plan"), el("span", { class: "grow" }, p.title), icon("mdi:layers-plus")));
+      }
+    }
+  }
+
+  // HA's rooms not on the panel, by floor: one, or a whole floor.
+  const addAreas = (ids, one) => {
+    change((lay) => {
+      pinGroup(lay, g);
+      const at = lay.pages.length;
+      addRoomPages(lay, ids);
+      for (const p of lay.pages.slice(at)) if (g.id) p.floor = g.id;
+      if (one && lay.pages.length > at) lay.pages[at].tile = spot;
+    });
+    closeSheet();
+    if (one) roomTileSheet(L().pages.length - 1, g.id);
+  };
+  const floors = [...S.catalog.floors, { id: null, name: t("No floor") }];
+  let haRooms = 0;
+  for (const f of floors) {
+    const areas = S.catalog.areas.filter((a) => (a.floor_id || null) === f.id && !have.has(a.id));
+    if (!areas.length) continue;
+    haRooms += areas.length;
+    list.append(el("div", { class: "floorhead" }, el("h4", { class: "grow" }, `Home Assistant · ${f.name}`),
+      areas.length > 1 ? el("button", { onclick: () => addAreas(areas.map((a) => a.id), false) }, t("+ Whole floor ({0})", areas.length)) : null));
+    for (const a of areas) {
+      list.append(el("li", { onclick: () => addAreas([a.id], true) },
+        icon(a.icon || "mdi:floor-plan"), el("span", { class: "grow" }, a.name), el("span", { class: "muted" }, t("{0} devices", controlsIn(a.id).length))));
+    }
+  }
+  sheet(
+    el("h3", {}, t("Add a room · {0}", g.name)),
+    el("p", { class: "muted" }, t("A room of Home Assistant's comes with all its devices, in the cell you tapped.")),
+    list.children.length ? list : null,
+    !haRooms ? el("p", { class: "muted" }, t("All of Home Assistant's rooms are added.")) : null,
+    el("div", { class: "actions" },
+      el("button", { onclick: () => {
+        change((lay) => {
+          pinGroup(lay, g);
+          const page = { id: pageId("room", new Set(lay.pages.map((p) => p.id))), title: t("New room"), cards: [], tile: spot };
+          if (g.id) page.floor = g.id;
+          lay.pages.push(page);
+        });
+        closeSheet();
+        roomTileSheet(L().pages.length - 1, g.id);
+      } }, t("+ Empty room")),
+      el("span", { class: "spacer" }),
+      el("button", { onclick: closeSheet }, t("Close"))),
+  );
+}
+
+// A room's pencil, on a floor: name, icon, its card there (shape, size), its own floor, or
+// taking it off a floor it is shown on too; deleting it.
+function roomTileSheet(i, floorId) {
+  const l = L();
+  const p = l.pages[i];
+  if (!p) return;
+  const g = roomGroups(l).find((x) => x.id === floorId && x.pages.includes(i)) || { id: null, also: new Set(), pages: [i] };
+  const isAlso = g.also.has(i);
+  const tile = tileHolder(l, g, i)?.tile || {};
+  const shape = tile.card || "room.card", size = tile.size || "4x2";
+  const edit = (fn) => { change((lay) => fn(lay)); roomTileSheet(i, floorId); };
+  const sizes = shape === "room.summary" ? ["2x2", "4x2"] : ["2x2", "4x2", "4x4"];
+  const ownFloor = roomGroups(l).find((x) => x.pages.includes(i) && !x.also.has(i))?.name;
+  sheet(
+    el("h3", {}, p.title),
+    isAlso ? el("p", { class: "muted" }, t("Shown here too. Its floor: {0}", ownFloor || "—")) : null,
+    field(t("Name"), el("input", { value: p.title, onchange: (e) => { const v = e.target.value.trim(); if (v) edit((lay) => { lay.pages[i].title = v; }); } })),
+    field(t("Icon"), iconInput(p.icon, "mdi:floor-plan", (v) => edit((lay) => { v && validIcon(v) ? lay.pages[i].icon = v : delete lay.pages[i].icon; }))),
+    field(t("Its card in the rooms menu"), chips([["room.card", t("Room picture")], ["room.summary", t("Details")]], shape,
+      (v) => edit((lay) => setTile(lay, g, i, { card: v, size: v === "room.summary" && !["2x2", "4x2"].includes(size) ? "4x2" : size })))),
+    shape === "room.card" ? freeSizeFields(size, (v) => edit((lay) => setTile(lay, g, i, { size: v })), R.cards["room.card"]?.min_size)
+      : field(t("Size"), chips(sizes.map((v) => [v, SIZES[v] || v]), size, (v) => edit((lay) => setTile(lay, g, i, { size: v })))),
+    !isAlso && effFloors().length ? field(t("Floor on this panel"), (() => {
+      const haFloor = effFloors().find((f) => (f.areas || []).includes(p.id))?.name;
+      const s = selectEl([["", t("From HA ({0})", haFloor || t("No floor"))], ...effFloors().map((f) => [f.id, f.name])], p.floor || "");
+      s.onchange = () => { change((lay) => { s.value ? lay.pages[i].floor = s.value : delete lay.pages[i].floor; }); closeSheet(); };
+      return s;
+    })()) : null,
+    el("div", { class: "actions" },
+      el("button", { class: "primary", onclick: closeSheet }, t("Done")),
+      el("button", { onclick: () => { closeSheet(); S.page = i; S.menu = false; S.sel = null; render(); } }, t("Open room")),
+      el("span", { class: "spacer" }),
+      isAlso ? el("button", { onclick: () => {
+        change((lay) => { lay.pages[i].also = lay.pages[i].also.filter((a) => a.floor !== g.id); if (!lay.pages[i].also.length) delete lay.pages[i].also; });
+        closeSheet();
+      } }, t("Remove from this floor")) : null,
+      el("button", { class: "danger", onclick: () => {
+        if (!confirm(t("Delete the room \"{0}\" and all its cards from this panel?", p.title))) return;
+        change((lay) => { lay.pages.splice(i, 1); dropLostRooms(lay); S.page = DASH; S.sel = null; });
+        closeSheet();
+      } }, t("Delete room"))),
+  );
+}
+
+// A floor's name and icon, saved at once for this panel or for all panels (as on the panel);
+// a new floor (not in HA) shows on this panel once named. Deleting it takes its rooms off
+// this panel; a room shown on another floor too stays there.
+function floorSheet(id, name, iconName, isNew) {
+  const pid = S.view.pid;
+  let text = isNew ? "" : name, chosen = iconName || "";
+  const msg = el("div", { class: "msg error" });
+  const save = async (all) => {
+    if (isNew && !text.trim()) { msg.textContent = t("Enter the floor's name."); return; }
+    const r = await post(`api/panels/${enc(pid)}/floor`, { floor_id: id, name: text.trim(), icon: chosen || null, all });
+    if (!r.ok) { msg.textContent = t("Not saved: ") + (r.body?.error || r.status); return; }
+    await loadConfig(pid);
+    if (isNew) { S.floorTab = id; change((l) => { l.floors = [...new Set([...(l.floors || []), id])]; }); }
+    closeSheet();
+    render();
+  };
+  const g = roomGroups(L()).find((x) => x.id === id);
+  sheet(
+    el("h3", {}, isNew ? t("New floor") : name),
+    field(t("Floor name"), el("input", { value: text, placeholder: isNew ? t("Garden") : t("Blank: Home Assistant's name"), oninput: (e) => { text = e.target.value; } })),
+    field(t("Icon"), iconInput(chosen, "mdi:home-floor-l", (v) => { chosen = v && validIcon(v) ? v : ""; })),
+    msg,
+    el("div", { class: "actions" },
+      el("button", { class: "solid", onclick: () => save(false) }, t("This panel")),
+      el("button", { onclick: () => save(true) }, t("Copy to all panels")),
+      el("span", { class: "spacer" }),
+      !isNew ? el("button", { class: "danger", onclick: () => {
+        const n = g ? g.pages.length : 0;
+        if (!confirm(t("Delete the floor from this panel with its rooms ({0}) and all their cards?", n))) return;
+        change((l) => deleteFloor(l, id));
+        S.floorTab = "";
+        closeSheet();
+      } }, t("Delete floor")) : null,
+      el("button", { onclick: closeSheet }, t("Cancel"))),
+  );
+}
+
+function deleteFloor(l, id) {
+  const g = roomGroups(l).find((x) => x.id === id);
+  const rooms = new Set(g ? g.pages : []);
+  const also = g ? g.also : new Set();
+  const out = [];
+  l.pages.forEach((p, i) => {
+    const rest = (p.also || []).filter((a) => a.floor !== id);
+    if (!rooms.has(i) || also.has(i)) { out.push(Object.assign(p, { also: rest })); }
+    else if (rest.length) {
+      // Its own floor goes: it stays on the next floor it shows on.
+      const [next, ...more] = rest;
+      p.floor = next.floor;
+      if (next.tile) p.tile = next.tile; else delete p.tile;
+      out.push(Object.assign(p, { also: more }));
+    }
+  });
+  for (const p of out) if (!p.also?.length) delete p.also;
+  l.pages = out;
+  l.floors = (l.floors || []).filter((f) => f !== id);
+  if (!l.floors.length) delete l.floors;
+  S.page = DASH;
+}
+
+// + after the floor tabs: one of the floors not shown yet, empty or with its rooms of HA's,
+// or a new floor.
+function addFloorSheet() {
+  const l = L();
+  const shown = new Set(roomGroups(l).map((x) => x.id).filter(Boolean));
+  const have = new Set(l.pages.map((p) => p.id));
+  const list = el("ul", { class: "picklist" });
+  for (const f of effFloors().filter((x) => !shown.has(x.id))) {
+    const fresh = (f.areas || []).filter((a) => !have.has(a) && S.catalog.areas.some((x) => x.id === a));
+    list.append(el("li", {}, icon(f.icon || "mdi:home-floor-l"), el("span", { class: "grow" }, f.name),
+      // The floor added is the tab shown.
+      el("button", { onclick: () => { S.floorTab = f.id; change((lay) => { lay.floors = [...new Set([...(lay.floors || []), f.id])]; }); closeSheet(); } }, t("Empty")),
+      fresh.length ? el("button", { class: "solid", onclick: () => {
+        S.floorTab = f.id;
+        change((lay) => {
+          lay.floors = [...new Set([...(lay.floors || []), f.id])];
+          const at = lay.pages.length;
+          addRoomPages(lay, fresh);
+          for (const p of lay.pages.slice(at)) p.floor = f.id;
+        });
+        closeSheet();
+      } }, t("With its rooms ({0})", fresh.length)) : null));
+  }
+  sheet(
+    el("h3", {}, t("Add a floor")),
+    list.children.length ? list : el("p", { class: "muted" }, t("All floors are shown.")),
+    el("div", { class: "actions" },
+      el("button", { class: "solid", onclick: () => floorSheet("wp_" + Math.random().toString(36).slice(2, 10), "", null, true) }, t("+ New floor")),
+      el("span", { class: "spacer" }),
+      el("button", { onclick: closeSheet }, t("Close"))),
+  );
+}
+
+// ---------- settings and permissions ----------
+
+// The panel app's languages, each in its own name.
+const PANEL_LANGS = [["en", "English"], ["ar", "العربية"], ["fr", "Français"], ["es", "Español"]];
+const THEMES = [["light", t("Light")], ["dark", t("Dark")]];
+const ROLES = [["guest", t("No PIN")], ["user", t("User PIN")], ["installer", t("Installer PIN")]];
+const CAPS = [["control", t("Control")], ["apps", t("Apps")], ["edit_cards", t("Edit cards")], ["reorder", t("Rearrange")], ["dashboard", t("Customise my dashboard")], ["add_widgets", t("Add apps and widgets")],
+  ["connection", t("Connection page")], ["display", t("Display page")], ["brightness", t("Brightness")], ["system", t("System buttons")],
+  ["rooms", t("Rooms")], ["devices", t("Devices")], ["panel", t("Panel settings")], ["project", t("Project")]];
+// Pages of the panel's settings screen: the guest never opens it.
+const PAGE_CAPS = new Set(["connection", "display", "brightness", "system"]);
+const BUILT_IN = { lang: "en", theme: "light", screensaver: { idle_seconds: 60, dim_brightness: 10 }, app_return_seconds: 300,
+  kiosk_lock: true, maintenance_minutes: 10, adb_open: false, home_title: "" };
+const LOCKS = [["on", t("Locked")], ["off", t("Not locked")]];
+const ADBS = [["closed", t("Closed")], ["open", t("Open")]];
+
+// A choice, as on the panel: a few in a joined bar; more folded to the chosen one, opening
+// to a list with a search when long. Read and set as a <select> is: .value and "change".
+function selectEl(options, value) {
+  const box = el("div", { class: options.length > 4 ? "fold" : "seg" });
+  let current = value;
+  let open = false;
+  Object.defineProperty(box, "value", { get: () => current, set: (v) => { current = v; draw(); } });
+  const choose = (v) => {
+    open = false;
+    if (v !== current) { current = v; box.dispatchEvent(new Event("change")); }
+    draw();
+  };
+  function draw() {
+    if (box.className === "seg") {
+      box.replaceChildren(...options.map(([v, label, note]) => el("button", { type: "button", class: v === current ? "on" : "", title: note || "", onclick: () => choose(v) }, label, note ? el("small", {}, note) : null)));
+      return;
+    }
+    const chosen = options.find(([v]) => v === current) || options[0];
+    const head = el("div", { class: "foldhead", onclick: () => { open = !open; draw(); } },
+      el("span", { class: "grow" + (current ? " on" : "") }, chosen ? chosen[1] : "", chosen?.[2] ? el("small", {}, chosen[2]) : null),
+      icon(open ? "mdi:chevron-up" : "mdi:chevron-down"));
+    if (!open) { box.replaceChildren(head); return; }
+    const list = el("ul", { class: "foldlist" });
+    const search = options.length > 8 ? el("input", { placeholder: t("Search {0}", options.length), oninput: () => fill() }) : null;
+    const fill = () => {
+      const q = (search?.value || "").trim().toLowerCase();
+      const shown = options.filter(([, label, note]) => !q || `${label} ${note || ""}`.toLowerCase().includes(q));
+      list.replaceChildren(...(shown.length ? shown.map(([v, label, note]) => el("li", { class: v === current ? "on" : "", onclick: () => choose(v) },
+        icon(v === current ? "mdi:check" : "mdi:circle-small"), el("span", {}, label, note ? el("small", {}, note) : null))) : [el("li", { class: "off" }, t("No results."))]));
+    };
+    fill();
+    box.replaceChildren(head, search, list);
+    search?.focus();
+  }
+  draw();
+  return box;
+}
+
+// ---------- settings: one row per setting, in sections (docs/ui-plan.md §5.4) ----------
+
+// Every setting a panel takes from the project unless it has its own, in its section: one list
+// for the panel's page and the project's. A [key] may be nested ("screensaver.idle_seconds").
+const SETTING_FIELDS = [
+  { section: "display", key: "home_title", label: () => t("Home page title"), text: 40, empty: () => t("My dashboard") },
+  { section: "display", key: "lang", label: () => t("Language"), options: () => PANEL_LANGS },
+  { section: "display", key: "theme", label: () => t("Theme"), options: () => THEMES },
+  { section: "display", key: "screensaver.idle_seconds", label: () => t("Screensaver after (seconds)"), min: 10 },
+  { section: "display", key: "screensaver.dim_brightness", label: () => t("Dimmed brightness (%)"), min: 0, max: 100 },
+  { section: "display", key: "app_return_seconds", label: () => t("Back to the dashboard after (seconds)"), min: 30, max: 3600 },
+  // The full lock, where the panel's app is the Android device owner (docs/kiosk-plan.md, K3).
+  { section: "lock", key: "kiosk_lock", label: () => t("Full lock (device owner panels)"), options: () => LOCKS, yes: "on" },
+  { section: "lock", key: "maintenance_minutes", label: () => t("Maintenance lifts the lock for (minutes)"), min: 1, max: 120 },
+  // adb after a device owner panel's setup (docs/kiosk-plan.md, K4): maintenance opens it.
+  { section: "lock", key: "adb_open", label: () => t("adb on device owner panels"), options: () => ADBS, yes: "open" },
+];
+const valueAt = (obj, key) => key.split(".").reduce((o, k) => o?.[k], obj);
+function putAt(obj, key, value) {
+  const keys = key.split(".");
+  let o = obj;
+  for (const k of keys.slice(0, -1)) o = o[k] ??= {};
+  o[keys[keys.length - 1]] = value;
+}
+const sectionFields = (section) => SETTING_FIELDS.filter((f) => f.section === section);
+// How many settings of [section] [values] holds: a panel's own, shown beside the section.
+const ownCount = (values, section) => sectionFields(section).filter((f) => valueAt(values, f.key) !== undefined).length;
+
+// [all] (a panel's overrides, or the project's defaults) with [section]'s settings from [own]:
+// the other sections' stay as they are.
+function withSection(all, section, own) {
+  const out = { ...(all || {}) };
+  for (const f of sectionFields(section)) delete out[f.key.split(".")[0]];
+  return { ...out, ...own };
+}
+
+// [section]'s settings as rows. Blank means [inherited]'s, named [inheritLabel]; [marked]: each
+// row says whether it is this panel's own, with a way back to the project's.
+function settingRows(section, values, inherited, inheritLabel, marked) {
+  const rows = el("div", { class: "fields" });
+  const reads = [];
+  for (const f of sectionFields(section)) {
+    const v = valueAt(values, f.key);
+    const inh = valueAt(inherited, f.key);
+    let ctl, read;
+    if (f.options) {
+      const opts = f.options();
+      const no = opts.find(([k]) => k !== f.yes)?.[0];
+      const asChoice = (x) => (f.yes ? (x ? f.yes : no) : x);
+      const name = (x) => opts.find(([k]) => k === x)?.[1] ?? x;
+      ctl = selectEl([["", `${inheritLabel} (${name(asChoice(inh))})`], ...opts], v === undefined ? "" : asChoice(v));
+      read = () => (ctl.value === "" ? undefined : f.yes ? ctl.value === f.yes : ctl.value);
+    } else if (f.text) {
+      ctl = el("input", { maxlength: f.text, value: v ?? "", placeholder: inh || f.empty?.() || "" });
+      read = () => ctl.value.trim() || undefined;
+    } else {
+      ctl = el("input", { type: "number", min: f.min, max: f.max, value: v ?? "", placeholder: inh });
+      read = () => (ctl.value === "" ? undefined : Number(ctl.value));
+    }
+    reads.push([f.key, read]);
+    const mark = el("span");
+    const draw = () => mark.replaceChildren(read() === undefined
+      ? el("span", { class: "from" }, t("From the project"))
+      : el("span", { class: "own" }, "● " + t("This panel"),
+        el("button", { type: "button", onclick: () => { ctl.value = ""; draw(); } }, icon("mdi:undo-variant"), " ", t("Use the project's"))));
+    if (marked) {
+      ctl.addEventListener("input", draw);
+      ctl.addEventListener("change", draw);
+      draw();
+    }
+    rows.append(el("div", { class: "fld" }, el("label", {}, f.label()), ctl, marked ? mark : null));
+  }
+  return {
+    rows,
+    read: () => {
+      const out = {};
+      for (const [key, read] of reads) { const x = read(); if (x !== undefined) putAt(out, key, x); }
+      return out;
+    },
+  };
+}
+
+// Guidance only, nothing refused: a panel keeps the PIN's hash to work offline, so a long PIN of this
+// project alone is what keeps it from being guessed (docs/audit-9-security.md, item 5).
+const pinHint = () => el("p", { class: "muted" }, t("4 to 8 digits. Tip: for the installer PIN, 6 or more is safer, and not the PIN of another project."));
+
+function pinRow(label, isSet, setText, onSet, onRemove, removeLabel) {
+  const input = el("input", { type: "password", inputmode: "numeric", maxlength: 8, placeholder: t("4 to 8 digits"), autocomplete: "new-password", style: { width: "140px" } });
+  return el("div", { class: "row", style: { margin: "6px 0" } },
+    el("span", { style: { minWidth: "130px" } }, label),
+    el("span", { class: isSet ? "dot on" : "dot off", style: { minWidth: "110px", fontSize: "13px" } }, setText),
+    input,
+    el("button", { class: "primary", onclick: async () => {
+      if (!/^[0-9]{4,8}$/.test(input.value)) { alert(t("The PIN has 4 to 8 digits.")); return; }
+      await onSet(input.value); input.value = "";
+    } }, isSet ? t("Change") : t("Set")),
+    isSet ? el("button", { class: "danger", onclick: onRemove }, removeLabel) : null,
+  );
+}
+
+function inheritedDisplay() {
+  const d = S.site?.defaults || {};
+  return {
+    lang: d.lang || BUILT_IN.lang, theme: d.theme || BUILT_IN.theme,
+    screensaver: { ...BUILT_IN.screensaver, ...(d.screensaver || {}) },
+    app_return_seconds: d.app_return_seconds ?? BUILT_IN.app_return_seconds,
+    kiosk_lock: d.kiosk_lock ?? BUILT_IN.kiosk_lock,
+    maintenance_minutes: d.maintenance_minutes ?? BUILT_IN.maintenance_minutes,
+    adb_open: d.adb_open ?? BUILT_IN.adb_open,
+    home_title: d.home_title ?? BUILT_IN.home_title,
+  };
+}
+
+// A page's sections in a list beside it, as on the panel's own settings. [groups]: [title, items]
+// (a blank title for none). Returns where the open section is drawn.
+function sectionPage(view, groups, current, open) {
+  const nav = el("div", { class: "secnav" });
+  for (const [title, items] of groups) {
+    if (title) nav.append(el("h4", {}, title));
+    for (const s of items) {
+      nav.append(el("div", { class: "secitem" + (s.id === current ? " on" : ""), onclick: () => open(s.id) },
+        icon(s.icon), el("span", { class: "grow" }, s.label), s.badge ? el("span", { class: "badge" }, s.badge) : null));
+    }
+  }
+  const body = el("div", { class: "secbody" });
+  view.append(el("div", { class: "sections" }, nav, body));
+  return body;
+}
+
+const SECTION_TITLES = () => ({ display: t("Display"), apps: t("Apps"), lock: t("Panel lock") });
+
+// ---------- one panel's settings ----------
+
+const PANEL_SECTIONS = () => [
+  { id: "panel", icon: "mdi:tablet-dashboard", label: t("Panel") },
+  { id: "display", icon: "mdi:monitor", label: t("Display") },
+  { id: "apps", icon: "mdi:apps", label: t("Apps") },
+  { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
+  { id: "security", icon: "mdi:shield-lock", label: t("PINs and permissions") },
+];
+
+function renderSettings(view, p) {
+  const cfg = S.configs[p.id];
+  if (!cfg) { loadConfig(p.id).then(render); return; }
+  const own = cfg.config.overrides || {};
+  const current = S.view.section || "panel";
+  const ownPins = [cfg.config.installer_pin_set, cfg.config.user_pin_set].filter(Boolean).length;
+  const count = (id) => (id === "security" ? ownPins : ownCount(own, id));
+  const items = PANEL_SECTIONS().map((s) => ({ ...s, badge: count(s.id) ? t("{0} own", count(s.id)) : "" }));
+  const body = sectionPage(view, [["", items]], current, (id) => { S.view.section = id; render(); });
+  if (current === "panel") panelSection(body, p);
+  else if (current === "security") securitySection(body, p, cfg);
+  else body.append(panelSettingsBox(p, cfg, current));
+}
+
+const savedToast = (p) => toast(p.online ? t("Saved and on the panel.") : t("Saved. The panel gets it when it connects."));
+
+// Its name, where it is, its app; and unpairing.
+function panelSection(body, p) {
+  const pid = p.id;
+  const msg = el("div", { class: "msg" });
+  const name = el("input", { value: p.name });
+  const place = selectEl([["", t("— None —")], ...S.catalog.areas.map((a) => [a.id, a.name])], S.editor[pid]?.area_id || "");
+  body.append(
+    el("div", { class: "box" }, el("h3", {}, t("Panel")),
+      el("div", { class: "form" }, el("label", {}, t("Panel name")), name, el("label", {}, t("Where it is mounted")), place,
+        el("label", {}, t("Device type")), el("div", { class: "muted" }, `${TYPES[p.type] || PLATFORMS[p.platform || "android"] || p.platform}${p.model ? " · " + p.model : ""}`)),
+      el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
+        const newName = name.value.trim();
+        if (newName && newName !== p.name) await post(`api/panels/${enc(pid)}/rename`, { name: newName });
+        if ((S.editor[pid]?.area_id || "") !== place.value) {
+          const r = await post(`api/panels/${enc(pid)}/area`, { area_id: place.value || null });
+          if (!r.ok) { msg.className = "msg error"; msg.textContent = t("Not saved: ") + (r.body?.error || r.status); return; }
+          if (S.editor[pid]) S.editor[pid].area_id = place.value || null;
+        }
+        await refresh();
+        savedToast(p);
+        render();
+      } }, t("Save"))), msg),
+    appBox(p),
+    el("div", { class: "box" }, el("h3", {}, t("Unpair")),
+      el("p", { class: "muted" }, t("The panel is cut off from Home Assistant at once and must be paired again.")),
+      el("button", { class: "danger", onclick: async () => {
+        if (!confirm(t("Unpair \"{0}\"?", p.name))) return;
+        await post(`api/panels/${enc(pid)}/revoke`);
+        S.view = { kind: "home" };
+        await refresh();
+      } }, t("Unpair the panel"))),
+  );
+}
+
+const PANEL_NOTES = () => ({
+  display: t("What the panel shows, and when it dims. A blank setting takes the project's."),
+  apps: t("The apps on this panel, and those it may open."),
+  lock: t("Where the panel's app is Android's device owner: the panel stays in front, and Android's bars and other apps are closed."),
+});
+
+// A section of a panel's own settings: the project's unless set here. Its save leaves the
+// other sections as they are.
+function panelSettingsBox(p, cfg, section) {
+  const pid = p.id;
+  const msg = el("div", { class: "msg" });
+  const fail = (r) => { msg.className = "msg error"; msg.textContent = t("Not saved: ") + (r.body?.error || r.status); };
+  const fields = settingRows(section, cfg.config.overrides || {}, inheritedDisplay(), t("From the project"), true);
+  const apps = section === "apps" ? panelApps(p, cfg) : null;
+  const save = async () => {
+    const changes = { overrides: withSection(cfg.config.overrides, section, fields.read()) };
+    if (apps) changes.apps = apps.value();
+    const r = await putSettings(`api/panels/${enc(pid)}/config`, changes, cfg.config, () => loadConfig(pid));
+    if (!r.ok) { if (refused(r)) fail(r); return; }
+    if (apps && !(await apps.saveLibrary())) return;
+    await refresh(); await loadConfig(pid);
+    savedToast(p);
+    render();
+  };
+  const toProject = async () => {
+    const own = fields.read();
+    if (!Object.keys(own).length) { alert(t("This panel has no settings of its own to copy.")); return; }
+    if (!confirm(t("These become the project's settings, replacing every panel's own. Continue?"))) return;
+    const r = await post("api/site/display_all", { display: own });
+    if (!r.ok) { fail(r); return; }
+    await loadSite(); await loadConfig(pid);
+    toast(r.body.replaced ? t("Copied to all panels; {0} panels' own settings replaced.", r.body.replaced) : t("Copied to all panels."));
+    render();
+  };
+  return el("div", { class: "box" }, el("h3", {}, SECTION_TITLES()[section]),
+    el("p", { class: "muted" }, PANEL_NOTES()[section]),
+    section === "lock" ? ownerLine(p) : null,
+    fields.rows,
+    apps ? apps.node : null,
+    el("div", { class: "row", style: { marginTop: "14px" } },
+      el("button", { class: "solid", onclick: save }, t("Save")),
+      el("span", { class: "spacer" }),
+      sectionFields(section).length ? el("button", { onclick: toProject }, t("Make these the project's")) : null),
+    msg);
+}
+
+// The apps of one panel, one row each: from the project's app library, those installed on
+// it (it reports them when it connects), or typed by package name. Two lists stay apart:
+// "Installed" is the library's (which panels get an app), "Allowed to open" the panel's own
+// apps list, saved with its section. An app not in the library has no Installed switch.
+function panelApps(p, cfg) {
+  const pid = p.id;
+  const apps = (cfg.config.apps || []).map((a) => ({ ...a }));
+  const installed = cfg.installed_apps || [];
+  const lib = (S.packages?.apps || []).filter((a) => !a.remove);
+  const targets = (a) => (a.panels === null ? S.overview.panels.map((x) => x.id) : a.panels);
+  // What Installed will be on Save, by package: only those changed here.
+  const want = {};
+  const nameOf = (pkg) => apps.find((a) => a.package === pkg)?.label || S.packages?.names?.[pkg] || installed.find((a) => a.package === pkg)?.label || pkg;
+  const rowsOf = () => {
+    const seen = new Set();
+    const out = [];
+    for (const a of lib) { seen.add(a.package); out.push({ pkg: a.package, lib: a }); }
+    for (const a of installed) if (!seen.has(a.package)) { seen.add(a.package); out.push({ pkg: a.package }); }
+    for (const a of apps) if (!seen.has(a.package)) { seen.add(a.package); out.push({ pkg: a.package }); }
+    return out.sort((x, y) => nameOf(x.pkg).localeCompare(nameOf(y.pkg)));
+  };
+  const list = el("div");
+  const search = el("input", { placeholder: t("Search apps"), oninput: () => draw() });
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const rows = rowsOf().filter((r) => !q || nameOf(r.pkg).toLowerCase().includes(q) || r.pkg.toLowerCase().includes(q));
+    list.replaceChildren(...(rows.length ? rows.map((r) => {
+      const allowed = apps.find((a) => a.package === r.pkg);
+      const isOn = r.lib ? (want[r.pkg] ?? targets(r.lib).includes(pid)) : false;
+      const state = r.lib && r.lib.on?.[pid] && want[r.pkg] === undefined ? pkgStateText(r.lib, r.lib.on[pid], p) : null;
+      return el("div", { class: "approw" },
+        el("div", { class: "grow", style: { minWidth: "160px" } },
+          el("div", { style: { fontWeight: "600" } }, nameOf(r.pkg)),
+          el("div", { class: "pkg", dir: "ltr" }, r.pkg),
+          state ? stateLine(state.color, state.text) : null),
+        r.lib ? el("label", { class: "row" }, el("span", { class: "muted" }, r.lib.managed_only ? t("Managed") : t("Installed")),
+          toggle(isOn, (v) => { want[r.pkg] = v; draw(); })) : null,
+        el("label", { class: "row" }, el("span", { class: "muted" }, t("Allowed to open")),
+          toggle(!!allowed, (v) => { if (v) apps.push({ package: r.pkg }); else apps.splice(apps.indexOf(allowed), 1); draw(); })),
+        allowed ? el("input", { type: "number", min: 30, max: 3600, value: allowed.return_seconds ?? "", placeholder: t("{0} s", cfg.effective.app_return_seconds),
+          style: { width: "110px" }, title: t("Back to the panel after (seconds)"),
+          oninput: (e) => { allowed.return_seconds = e.target.value === "" ? undefined : Number(e.target.value); } }) : null);
+    }) : [el("p", { class: "muted" }, installed.length || lib.length ? t("No app found.") : t("No apps yet: the panel sends its apps when it connects."))]));
+  };
+  if (!S.packages) loadPackages().then(draw);
+  draw();
+  const typed = el("input", { placeholder: t("Another app: its package name, com.example.app"), style: { width: "280px", direction: "ltr" } });
+  const add = () => {
+    const pkg = typed.value.trim();
+    if (!pkg) return;
+    if (!/^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(pkg)) { alert(t("Not a valid package name.")); return; }
+    if (!apps.some((a) => a.package === pkg)) apps.push({ package: pkg });
+    typed.value = "";
+    draw();
+  };
+  const node = el("div", {},
+    el("p", { class: "muted" }, t("Installed: the app from the project's library goes on this panel. Allowed to open: it shows on the panel's apps page, and its widgets are added from +. A blank time takes the one on the Display page.")),
+    search, list,
+    el("div", { class: "row", style: { marginTop: "10px" } }, typed, el("button", { onclick: add }, t("Add"))));
+  const value = () => apps.map((a) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== "")));
+  // The library's side, after the panel's own list is saved: each app changed here.
+  const saveLibrary = async () => {
+    for (const [pkg, on] of Object.entries(want)) {
+      const a = lib.find((x) => x.package === pkg);
+      const now = targets(a);
+      if (on === now.includes(pid)) continue;
+      const panels = on ? [...now, pid] : now.filter((x) => x !== pid);
+      const r = await put(`api/packages/${enc(pkg)}`, { panels });
+      if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return false; }
+    }
+    await loadPackages();
+    return true;
+  };
+  return { node, value, saveLibrary };
+}
+
+// One of a panel's PINs: the project's until one is set here. The field shows only when
+// one is being set.
+function panelPinRow(label, isSet, onSet, onRemove) {
+  const input = el("input", { type: "password", inputmode: "numeric", maxlength: 8, placeholder: t("4 to 8 digits"), autocomplete: "new-password", style: { width: "140px" } });
+  const editor = el("div", { class: "row", style: { margin: "4px 0 6px", display: "none" } }, input,
+    el("button", { class: "primary", onclick: async () => {
+      if (!/^[0-9]{4,8}$/.test(input.value)) { alert(t("The PIN has 4 to 8 digits.")); return; }
+      await onSet(input.value); input.value = "";
+    } }, t("Set")),
+    el("button", { onclick: () => { input.value = ""; editor.style.display = "none"; } }, t("Cancel")));
+  const open = () => { editor.style.display = ""; input.focus(); };
+  return el("div", {},
+    el("div", { class: "row", style: { margin: "6px 0" } },
+      el("span", { style: { minWidth: "130px" } }, label),
+      el("span", { class: isSet ? "dot on" : "muted", style: { fontSize: "13px" } }, isSet ? t("● This panel only") : t("Uses the project PIN")),
+      el("span", { class: "spacer" }),
+      isSet ? [el("button", { onclick: open }, t("Change")), el("button", { onclick: onRemove }, t("Use the project PIN"))]
+        : el("button", { onclick: open }, icon("mdi:lock-plus-outline"), " ", t("Set a PIN for this panel only"))),
+    editor);
+}
+
+// The panel's own PINs, and what each PIN allows on it.
+function securitySection(body, p, cfg) {
+  const pid = p.id;
+  const reload = async () => { await loadConfig(pid); render(); };
+  const setPin = (role) => async (pin) => { await post(`api/panels/${enc(pid)}/pin`, { role, pin }); reload(); };
+  const dropPin = (role) => async () => { await post(`api/panels/${enc(pid)}/pin`, { role, pin: null }); reload(); };
+  body.append(
+    el("div", { class: "box" }, el("h3", {}, t("PINs")),
+      el("p", { class: "muted" }, t("Without its own PIN the panel uses the project's.")),
+      pinHint(),
+      panelPinRow(t("Installer PIN"), cfg.config.installer_pin_set, setPin("installer"), dropPin("installer")),
+      panelPinRow(t("User PIN"), cfg.config.user_pin_set, setPin("user"), dropPin("user"))),
+    accessBox(p, cfg));
+}
+
+// Presets for a PIN's permissions, each the hub's default for one role (access_presets).
+const PRESETS = [["guest", () => t("Guest")], ["user", () => t("Family")], ["installer", () => t("Installer")]];
+let accessTable = false;
+
+function accessBox(p, cfg) {
+  const pid = p.id;
+  const presets = cfg.access_presets || {};
+  const table = el("table", { class: "access" });
+  table.append(el("tr", {}, el("th", {}, ""), ...CAPS.map(([, label]) => el("th", {}, label))));
+  const boxes = {};
+  const allowedFor = (role, cap) => cap === "control" || !(role === "guest" && PAGE_CAPS.has(cap));
+  // Which preset a PIN's boxes match, if any.
+  const presetOf = (role) => PRESETS.find(([k]) => presets[k] && CAPS.every(([cap]) =>
+    !allowedFor(role, cap) || boxes[role + ":" + cap].checked === (cap === "control" || presets[k].includes(cap))))?.[0] || "";
+  const chipRows = {};
+  const drawChips = (role) => chipRows[role].replaceChildren(...PRESETS.map(([k, name]) =>
+    el("span", { class: "chip" + (presetOf(role) === k ? " on" : ""), onclick: () => {
+      for (const [cap] of CAPS) if (allowedFor(role, cap) && cap !== "control") boxes[role + ":" + cap].checked = presets[k].includes(cap);
+      drawChips(role);
+    } }, name())),
+    ...(presetOf(role) ? [] : [el("span", { class: "chip on" }, t("Custom"))]));
+  for (const [role, label] of ROLES) {
+    const tr = el("tr", {}, el("td", {}, label));
+    for (const [cap] of CAPS) {
+      const guestPage = role === "guest" && PAGE_CAPS.has(cap);
+      const cb = el("input", { type: "checkbox", checked: !guestPage && cfg.effective.access[role].includes(cap),
+                               disabled: cap === "control" || guestPage, onchange: () => drawChips(role) });
+      boxes[role + ":" + cap] = cb;
+      tr.append(el("td", {}, cb));
+    }
+    table.append(tr);
+  }
+  const levels = el("div", {}, ROLES.map(([role, label]) => {
+    chipRows[role] = el("div", { class: "chips" });
+    drawChips(role);
+    return el("div", { class: "row", style: { justifyContent: "space-between", padding: "8px 0", borderTop: "1px solid var(--line)" } },
+      el("strong", {}, label), chipRows[role]);
+  }));
+  const wrap = el("div", { class: "tablewrap", style: { display: accessTable ? "" : "none" } }, table);
+  const toggle = el("button", { type: "button", onclick: () => {
+    accessTable = !accessTable;
+    wrap.style.display = accessTable ? "" : "none";
+    toggle.textContent = accessTable ? t("Hide the table") : t("Show every permission");
+  } }, accessTable ? t("Hide the table") : t("Show every permission"));
+  return el("div", { class: "box" },
+    el("h3", {}, t("What is allowed on this panel")),
+    el("p", { class: "muted" }, t("Pick a preset for each PIN; the table is for anything special. Control is always allowed.")),
+    levels,
+    el("div", { style: { marginTop: "10px" } }, toggle),
+    wrap,
+    el("p", { class: "muted" }, t("The panel's settings pages follow these permissions; the security page always shows. Without a PIN the settings do not open.")),
+    el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
+      const access = {};
+      for (const [role] of ROLES) access[role] = CAPS.map(([c]) => c).filter((c) => boxes[role + ":" + c].checked);
+      const r = await putSettings(`api/panels/${enc(pid)}/config`, { access, access_known: CAPS.map(([c]) => c) }, S.configs[pid]?.config, () => loadConfig(pid));
+      if (!r.ok) { if (refused(r)) alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+      await loadConfig(pid);
+      savedToast(p);
+    } }, t("Save"))));
+}
+
+// ---------- project ----------
+
+const PROJECT_SECTIONS = () => [
+  ["", [{ id: "general", icon: "mdi:information-outline", label: t("General") }]],
+  [t("Every panel"), [
+    { id: "display", icon: "mdi:monitor", label: t("Display") },
+    { id: "apps", icon: "mdi:apps", label: t("Apps") },
+    { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
+    { id: "pins", icon: "mdi:key-variant", label: t("PINs") }]],
+  ["Home Assistant", [
+    { id: "devices", icon: "mdi:devices", label: t("Device types") },
+    { id: "widgets", icon: "mdi:widgets", label: t("Widget sources") }]],
+  [t("Sound and calls"), [
+    { id: "intercom", icon: "mdi:doorbell-video", label: t("Intercom") },
+    { id: "airplay", icon: "mdi:cast-audio", label: "AirPlay" }]],
+];
+
+function renderProject(view) {
+  view.append(el("div", { class: "titlebar" }, el("h2", {}, S.site?.name || t("Project"))));
+  if (!S.site) { loadSite().then(render); return; }
+  const current = S.view.tab || "general";
+  const body = sectionPage(view, PROJECT_SECTIONS(), current, (id) => { S.view.tab = id; render(); });
+  if (current === "general") return projectGeneral(body);
+  if (current === "pins") return body.append(projectPins());
+  if (current === "devices") return renderDevices(body);
+  if (current === "widgets") return renderSources(body);
+  if (current === "intercom") return renderIntercom(body);
+  if (current === "airplay") return renderAirPlay(body);
+  if (current === "apps") return managedApps(body);
+  body.append(projectSettingsBox(current));
+}
+
+// ---------- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----------
+
+const PKG_OPTIONS = () => [
+  ["block_uninstall", t("Block removal"), t("No one can uninstall it from the panel.")],
+  ["grant", t("Grant its permissions"), t("Camera, microphone… granted with no question on the panel. Off: Android asks.")],
+  ["hidden", t("Hidden"), t("As if not installed. Its data stays.")],
+  ["suspended", t("Suspended"), t("Shown, but it does not open.")],
+];
+const PKG_WAY = ["pending", "downloading", "installing", "waiting", "confirm", "updating", "removing"];
+const PKG_NOT = ["failed", "old_app", "not_owner", "not_allowed"];
+const mb = (n) => (n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB");
+
+// How an app is on a panel, from what the panel said (or what the hub knows without it).
+function pkgState(a, on) {
+  if (a.remove) return on.state === "absent" ? "absent" : "removing";
+  if (on.state === "installed" && a.version_code && (on.version_code || 0) < a.version_code) return "updating";
+  return on.state;
+}
+function pkgStateText(a, on, p) {
+  const st = pkgState(a, on);
+  const details = { signature: t("signed with another key"), android: t("needs a newer Android"), download: t("not downloaded"),
+    install: t("Android refused it"), not_owner: t("not the Android device owner"),
+    not_allowed: t("the panel app may not install apps"), cancelled: t("declined on the panel. Turn Installed off and on to ask again") };
+  const text = {
+    installed: t("Installed, {0}", on.version_name || ""),
+    updating: t("Installed {0}: the new version is on its way", on.version_name || ""),
+    absent: a.remove ? t("Removed") : t("Not on this panel"),
+    removing: p?.online ? t("Being removed") : t("Removed when the panel connects"),
+    pending: p?.online ? t("Being installed") : t("Installed when the panel connects"),
+    downloading: t("Downloading"),
+    installing: t("Installing"),
+    waiting: on.detail === "remote" ? t("Waits for the local network") : t("Waits until the panel is free"),
+    confirm: t("Waiting for a tap on the panel"),
+    failed: t("Not installed: {0}", details[on.detail] || on.detail || "?"),
+    old_app: t("Update the panel app first"),
+    not_owner: t("Not the Android device owner: not installed"),
+    not_allowed: t("Not installed: allow Install unknown apps for the panel app"),
+  }[st] || st;
+  const color = st === "installed" || st === "absent" ? "var(--ok)" : PKG_NOT.includes(st) ? "var(--danger)" : "var(--accent)";
+  return { st, text, color };
+}
+
+async function loadPackages() {
+  const r = await api("api/packages");
+  if (r.ok) S.packages = r.body;
+  return r.ok;
+}
+
+function managedApps(body) {
+  if (!S.packages) { loadPackages().then(render); return; }
+  S.openPkg = S.openPkg || new Set();
+  const list = el("div");
+  const search = el("input", { placeholder: t("Search apps"), value: S.pkgQuery || "", style: { width: "100%", marginBottom: "10px" },
+    oninput: () => { S.pkgQuery = search.value; draw(); } });
+  const draw = () => {
+    const q = (S.pkgQuery || "").trim().toLowerCase();
+    const shown = S.packages.apps.filter((a) => !q || a.package.toLowerCase().includes(q) || (S.packages.names[a.package] || "").toLowerCase().includes(q));
+    list.replaceChildren(...(shown.length || !q ? shown.map(packageBox) : [el("p", { class: "muted" }, t("No app found."))]));
+  };
+  body.append(addAppBox(), S.packages.apps.length ? search : null, list);
+  draw();
+  // The panels' word comes as they work: the list follows it while it is open.
+  let seen = JSON.stringify(S.packages);
+  const timer = setInterval(async () => {
+    if (!list.isConnected) return clearInterval(timer);
+    if (list.contains(document.activeElement) || !(await loadPackages())) return;
+    const now = JSON.stringify(S.packages);
+    if (now !== seen) { seen = now; draw(); }
+  }, 3000);
+}
+
+function addAppBox() {
+  const msg = el("div", { class: "msg" });
+  const input = el("input", { type: "file", multiple: true, accept: ".apk,.apks,.xapk", hidden: true });
+  const send = (files) => {
+    if (!files.length) return;
+    const form = new FormData();
+    for (const f of files) form.append("file", f, f.name);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "api/packages");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) { msg.className = "msg"; msg.textContent = t("Sending… {0}%", Math.round(100 * e.loaded / e.total)); }
+    };
+    xhr.upload.onload = () => { msg.textContent = t("Reading the app…"); };
+    xhr.onload = async () => {
+      let res = null;
+      try { res = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
+      if (xhr.status !== 200) { msg.className = "msg error"; msg.textContent = t("Not added: ") + (res?.error || xhr.status); return; }
+      S.openPkg.add(res.package);
+      await loadPackages();
+      toast(t("{0} added: its panels get it.", res.package));
+      render();
+    };
+    xhr.onerror = () => { msg.className = "msg error"; msg.textContent = t("Not added: ") + t("the connection was cut"); };
+    xhr.send(form);
+  };
+  input.onchange = () => send([...input.files]);
+  const drop = el("div", {
+    class: "drop",
+    ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
+    ondragleave: () => drop.classList.remove("over"),
+    ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); send([...e.dataTransfer.files]); },
+  },
+  el("span", { class: "big" }, icon("mdi:package-variant")),
+  el("div", { style: { flex: "1", minWidth: "200px" } },
+    el("div", {}, t("Drop an .apk here, several split .apk files of one app, or an .apks / .xapk bundle.")),
+    el("div", { class: "muted", style: { marginTop: "4px" } },
+      t("Up to {0}. A newer version of an app here replaces it, and its panels update. An older one is refused.", mb(S.packages.max_size)))),
+  el("button", { class: "primary", onclick: () => input.click() }, t("Choose files")), input);
+  // An app the panels have already (a vendor's): managed for its options, nothing installed.
+  const managed = new Set(S.packages.apps.map((a) => a.package));
+  const others = Object.entries(S.packages.names).filter(([pkg]) => !managed.has(pkg)).sort((a, b) => a[1].localeCompare(b[1]));
+  const pick = selectEl([["", t("— Choose —")], ...others.map(([pkg, label]) => [pkg, `${label} (${pkg})`])], "");
+  return el("div", { class: "box" }, el("h3", {}, t("Add an app")), drop,
+    el("p", { class: "muted", style: { margin: "10px 0 0" } },
+      t("Installed with no tap on panels where the app is Android's device owner, on the local network. The files stay out of the project's backup.")),
+    msg,
+    others.length ? el("div", { class: "row", style: { marginTop: "12px" } },
+      el("span", { class: "muted" }, t("Or manage an app the panels have already:")), pick,
+      el("button", { onclick: async () => {
+        if (!pick.value) return;
+        const r = await post("api/packages/manage", { package: pick.value });
+        if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+        S.openPkg.add(pick.value);
+        await loadPackages();
+        render();
+      } }, t("Manage"))) : null);
+}
+
+function packageBox(a) {
+  const panels = S.overview.panels;
+  const name = S.packages.names[a.package] || a.package;
+  const open = S.openPkg.has(a.package);
+  const states = Object.entries(a.on).map(([pid, on]) => pkgStateText(a, on, panels.find((p) => p.id === pid)));
+  const count = (pred) => states.filter((s) => pred(s.st)).length;
+  const ok = count((s) => s === "installed");
+  const way = count((s) => PKG_WAY.includes(s));
+  const not = count((s) => PKG_NOT.includes(s));
+  const facts = a.managed_only ? [a.package, t("already on the panels")]
+    : [a.package, a.version_name && `${a.version_name} (${a.version_code})`, a.files && t("{0} files", a.files), a.size && mb(a.size),
+      a.min_sdk && t("Android API {0}+", a.min_sdk)];
+  const head = el("div", { class: "app-head", style: { cursor: "pointer" }, onclick: () => {
+    if (open) S.openPkg.delete(a.package); else S.openPkg.add(a.package);
+    render();
+  } },
+  el("div", { class: "app-icon" }, icon(a.remove ? "mdi:delete-clock-outline" : "mdi:android")),
+  el("div", { style: { flex: "1", minWidth: "0" } }, el("div", { style: { fontWeight: "600" } }, name),
+    el("div", { class: "pkg" }, facts.filter(Boolean).join(" · "))),
+  el("div", { class: "sum" },
+    a.missing ? el("span", { style: { color: "var(--danger)" } }, "● ", t("The file is not here: send it again")) : null,
+    ok ? el("span", { style: { color: "var(--ok)" } }, "● ", t("{0} installed", ok)) : null,
+    way ? el("span", { style: { color: "var(--accent)" } }, "● ", a.remove ? t("Being removed") : t("{0} on its way", way)) : null,
+    not ? el("span", { style: { color: "var(--danger)" } }, "● ", t("{0} not possible", not)) : null),
+  icon(open ? "mdi:chevron-up" : "mdi:chevron-down", { class: "foldicon" }));
+  if (!open) return el("div", { class: "box" }, head);
+
+  // Its panels: all (those added later too), or chosen ones.
+  let chosen = a.panels === null ? null : new Set(a.panels);
+  const opts = { ...a.options };
+  const chips = el("div", { class: "chips" });
+  const drawChips = () => chips.replaceChildren(
+    el("span", { class: "chip" + (chosen === null ? " on" : ""), onclick: () => { chosen = chosen === null ? new Set() : null; drawChips(); } }, t("All panels")),
+    ...panels.map((p) => el("span", { class: "chip" + (chosen === null || chosen.has(p.id) ? " on" : ""), onclick: () => {
+      if (chosen === null) chosen = new Set(panels.map((x) => x.id));
+      if (chosen.has(p.id)) chosen.delete(p.id); else chosen.add(p.id);
+      drawChips();
+    } }, p.name)));
+  drawChips();
+  const rows = Object.entries(a.on).map(([pid, on]) => {
+    const p = panels.find((x) => x.id === pid);
+    const s = pkgStateText(a, on, p);
+    return el("tr", {}, el("td", {}, p?.name || pid), el("td", {}, stateLine(s.color, s.text)),
+      el("td", { style: { textAlign: "end" } }, s.st === "not_owner" && p
+        ? el("button", { onclick: () => provisionSheet({ name: p.name }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")) : null));
+  });
+  const optBox = el("div");
+  const drawOpts = () => optBox.replaceChildren(...PKG_OPTIONS().map(([k, label, note]) =>
+    optionRow(label, note, toggle(opts[k], (v) => { opts[k] = v; drawOpts(); }))));
+  drawOpts();
+  const msg = el("div", { class: "msg" });
+  const path = `api/packages/${enc(a.package)}`;
+  const forget = async () => { await api(path, { method: "DELETE" }); await loadPackages(); render(); };
+  const foot = a.remove
+    ? el("div", { class: "row", style: { marginTop: "14px" } },
+      el("span", { class: "muted" }, t("Dropped from this list once each panel says it is gone.")), el("span", { class: "spacer" }),
+      el("button", { onclick: forget }, t("Stop waiting")))
+    : el("div", { class: "row", style: { marginTop: "14px" } },
+      el("button", { class: "solid", onclick: async () => {
+        const r = await put(path, { panels: chosen === null ? null : [...chosen], options: opts });
+        if (!r.ok) { msg.className = "msg error"; msg.textContent = t("Not saved: ") + (r.body?.error || r.status); return; }
+        await loadPackages();
+        toast(t("Saved: its panels get it."));
+        render();
+      } }, t("Save")),
+      el("span", { class: "spacer" }),
+      el("button", { onclick: () => {
+        if (confirm(t("Stop managing {0}? It stays on its panels as it is, and its options there are undone.", name))) forget();
+      } }, t("Stop managing")),
+      a.managed_only ? null : el("button", { class: "danger", onclick: async () => {
+        const names = Object.keys(a.on).map((pid) => panels.find((p) => p.id === pid)?.name || pid).join(", ");
+        if (!confirm(t("Remove {0} from these panels, with its data? {1}", name, names || "—"))) return;
+        await post(`${path}/remove`);
+        await loadPackages();
+        render();
+      } }, icon("mdi:delete-outline"), " ", t("Remove from panels")));
+  return el("div", { class: "box" }, head,
+    a.remove ? null : el("div", { class: "sec" }, t("Panels")),
+    a.remove ? null : chips,
+    a.remove ? null : el("p", { class: "muted", style: { margin: "6px 0 0" } }, t("A panel taken out keeps the app as it is.")),
+    el("div", { class: "sec" }, t("On each panel")),
+    rows.length ? el("table", {}, el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("State")), el("th", {})), ...rows)
+      : el("p", { class: "muted" }, t("On no panel.")),
+    a.remove ? null : el("div", { class: "sec" }, t("On its panels")),
+    a.remove ? null : optBox,
+    foot, msg);
+}
+
+function projectGeneral(body) {
+  const site = S.site;
+  const name = el("input", { value: site.name || "" });
+  body.append(
+    el("div", { class: "box" }, el("h3", {}, t("Project")),
+      el("div", { class: "form" }, el("label", {}, t("Project name")), name),
+      el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
+        const r = await putSettings("api/site", { name: name.value.trim() }, site, loadSite);
+        if (!r.ok) { if (refused(r)) alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+        S.site = r.body; toast(t("Saved, and on every online panel.")); render();
+      } }, t("Save")))),
+    integrationBox(),
+    backupBox(),
+  );
+}
+
+// A section of the settings every panel takes, unless it has its own.
+function projectSettingsBox(section) {
+  const site = S.site;
+  const fields = settingRows(section, site.defaults || {}, BUILT_IN, t("Default"), false);
+  return el("div", { class: "box" }, el("h3", {}, SECTION_TITLES()[section]),
+    el("p", { class: "muted" }, t("For every panel. A panel may have its own, in its settings.")),
+    section === "lock" ? ownersLine() : null,
+    fields.rows,
+    el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
+      // The floors' names and icons are not on this form: the hub keeps them.
+      const r = await putSettings("api/site", { defaults: withSection(site.defaults, section, fields.read()) }, site, loadSite);
+      if (!r.ok) { if (refused(r)) alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+      S.site = r.body; toast(t("Saved, and on every online panel.")); render();
+    } }, t("Save"))));
+}
+
+// How many panels the full lock applies to: those that reported, and are the device owner.
+function ownersLine() {
+  const known = S.overview.panels.filter((p) => p.app?.version_name);
+  if (!known.length) return null;
+  const owners = known.filter((p) => p.app.device_owner).length;
+  return el("div", { class: "row", style: { justifyContent: "space-between", marginBottom: "8px" } },
+    stateLine(owners === known.length ? "var(--ok)" : "var(--muted)",
+      t("{0} of {1} panels are Android's device owner: the full lock applies there.", owners, known.length)),
+    owners < known.length ? el("button", { onclick: () => provisionSheet() }, icon("mdi:usb-port"), " ", t("Set up a panel over adb")) : null);
+}
+
+function projectPins() {
+  const site = S.site;
+  const reload = async () => { await loadSite(); await loadOverview(); render(); };
+  return el("div", { class: "box" }, el("h3", {}, t("PINs")),
+    el("p", { class: "muted" }, t("The installer PIN gives every local permission on a panel; the user PIN gives what each panel's permissions allow. Panels only get them hashed, and they work offline.")),
+    pinHint(),
+    pinRow(t("Installer PIN"), site.installer_pin_set, site.installer_pin_set ? t("● Set") : t("○ Not set"),
+      async (pin) => { await post("api/site/pin", { role: "installer", pin }); reload(); },
+      async () => { if (confirm(t("Remove the installer PIN? The panels' settings become open."))) { await post("api/site/pin", { role: "installer", pin: null }); reload(); } }, t("Remove")),
+    pinRow(t("User PIN"), site.user_pin_set, site.user_pin_set ? t("● Set") : t("○ Not set"),
+      async (pin) => { await post("api/site/pin", { role: "user", pin }); reload(); },
+      async () => { await post("api/site/pin", { role: "user", pin: null }); reload(); }, t("Remove")));
+}
+
+// The project in one file (backup.py): exported, or restored in place of this one.
+function backupBox() {
+  const file = el("input", { type: "file", accept: ".zip,application/zip", style: { display: "none" } });
+  file.onchange = async () => {
+    const chosen = file.files[0];
+    file.value = "";
+    if (!chosen || !confirm(t("Restore {0}? It replaces every panel, layout and setting of this hub. The project here now is kept as before-import.zip.", chosen.name))) return;
+    const r = await api("api/backup", { method: "POST", headers: { "Content-Type": "application/zip" }, body: chosen });
+    if (!r.ok) { alert(t("Not restored: ") + (r.body?.error || r.status)); return; }
+    toast(t("Restored: {0} panels, {1} layouts.", r.body.panels, r.body.layouts));
+    S.site = null;
+    S.editor = {};
+    await loadOverview();
+    render();
+  };
+  return el("div", { class: "box" }, el("h3", {}, t("Backup")),
+    el("p", { class: "muted" }, t("The whole project in one file. Restored here or on a new hub, its panels stay paired. It holds the doors' passwords: keep it safe.")),
+    el("div", { class: "row" },
+      el("button", { onclick: () => { window.location.href = "api/backup"; } }, t("Export the project")),
+      el("button", { onclick: () => file.click() }, t("Import a project…")), file));
+}
+
+// AirPlay: each panel an AirPlay speaker on the home network, named after it (off until turned
+// on), with its own password if wanted; what plays shows on its media_player in HA.
+let airplay = null;
+async function renderAirPlay(view) {
+  if (!airplay) {
+    view.append(el("p", { class: "muted" }, t("Loading…")));
+    const r = await api("api/airplay");
+    airplay = r.ok ? r.body : { error: r.status };
+    render();
+    return;
+  }
+  if (airplay.error) { view.append(el("p", { class: "muted" }, t("Not available"))); return; }
+  const save = async (pid, changes) => {
+    const r = await put(`api/airplay/${enc(pid)}`, changes);
+    if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+    airplay = r.body; render();
+  };
+  const states = { off: t("○ Off"), unavailable: t("○ Not installed in this add-on"), starting: t("… Starting"),
+    ready: t("● Ready"), playing: t("● Playing"), paused: t("● Paused") };
+  const box = el("div", { class: "box" }, el("h3", {}, "AirPlay"),
+    el("p", { class: "muted" }, t("Each panel turned on here is an AirPlay speaker named after it, for iPhones, iPads and Macs on the home network (announced there only). Its sound goes from the add-on to the panel, and its media_player in Home Assistant shows what plays. Home Assistant's own sounds come first.")));
+  if (!airplay.panels.length) box.append(el("p", { class: "muted" }, t("No panels yet.")));
+  for (const p of airplay.panels) {
+    const on = el("input", { type: "checkbox", checked: p.enabled, onchange: () => save(p.id, { enabled: on.checked }) });
+    // Only whether a password is set comes back: a new one is typed after Set or Change.
+    const password = el("input", { type: "password", autocomplete: "new-password" });
+    const editor = el("div", { class: "row", style: { marginTop: "6px", display: "none" } },
+      el("label", {}, t("AirPlay password")), password,
+      el("button", { class: "solid", onclick: () => { if (password.value) save(p.id, { password: password.value }); } }, t("Save")),
+      el("button", { onclick: () => { password.value = ""; editor.style.display = "none"; } }, t("Cancel")));
+    box.append(el("div", { class: "request" },
+      el("div", { class: "row" }, el("label", { class: "row grow" }, on, el("strong", {}, p.name)), el("span", { class: "muted" }, states[p.state] || p.state)),
+      el("div", { class: "row", style: { marginTop: "6px" } },
+        el("span", { class: "muted grow" }, p.password_set ? t("Password set") : t("No password")),
+        el("button", { onclick: () => { editor.style.display = ""; password.focus(); } }, p.password_set ? t("Change password") : t("Set password")),
+        p.password_set ? el("button", { onclick: () => save(p.id, { password: "" }) }, t("Remove password")) : null),
+      editor));
+  }
+  box.append(el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: () => { airplay = null; render(); } }, t("Refresh"))));
+  view.append(box);
+}
+
+// The intercom: doors (SIP door stations, or a phone for a test) register with the add-on's
+// Asterisk under the accounts made here.
+let intercom = null;
+async function loadIntercom() {
+  const r = await api("api/intercom");
+  intercom = r.ok ? r.body : { error: r.status };
+}
+
+// Doors, servers and devices folded to one line; those opened stay open (after a save, and
+// in this browser).
+const icOpen = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem("wallpanel_intercom_open") || "[]")); } catch (_) { return new Set(); }
+})();
+function fold(key, summary, ...body) {
+  const d = el("details", { class: "request fold" }, el("summary", { class: "row" }, ...summary), ...body);
+  d.open = icOpen.has(key);
+  d.addEventListener("toggle", () => {
+    if (d.open) icOpen.add(key); else icOpen.delete(key);
+    try { localStorage.setItem("wallpanel_intercom_open", JSON.stringify([...icOpen])); } catch (_) { /* no storage */ }
+  });
+  return d;
+}
+
+// A door's or device's camera and how it opens, edited the same way for both.
+function cameraSelect(value) {
+  const cams = (S.catalog?.entities || []).filter((e) => domainOf(e.entity_id) === "camera");
+  return selectEl([["", t("— None —")], ...cams.map((e) => [e.entity_id, `${e.name} (${e.entity_id})`])], value || "");
+}
+
+function openFields(o) {
+  o = o || { kind: "none" };
+  const kind = selectEl([["none", t("Does not open from the panels")], ["dtmf", t("A code sent during the call (DTMF)")],
+    ["http", t("The door's own address (Dahua, Akuvox…)")], ["entity", t("A device of Home Assistant's")]], o.kind || "none");
+  const code = el("input", { value: o.code || "", placeholder: "#", dir: "ltr" });
+  const url = el("input", { value: o.url || "", dir: "ltr", placeholder: "http://192.168.1.108/cgi-bin/accessControl.cgi?action=openDoor&channel=1&UserID=101&Type=Remote" });
+  const user = el("input", { value: o.user || "", placeholder: "admin", dir: "ltr" });
+  const password = el("input", { type: "password", autocomplete: "new-password", placeholder: o.password_set ? t("(unchanged)") : "" });
+  const openers = (S.catalog?.entities || []).filter((e) => ["lock", "switch", "input_boolean", "script", "button", "input_button", "cover"].includes(domainOf(e.entity_id)));
+  const entity = selectEl([["", t("— None —")], ...openers.map((e) => [e.entity_id, `${e.name} (${e.entity_id})`])], o.entity || "");
+  const rows = el("div", { class: "form" });
+  const show = () => {
+    rows.replaceChildren(el("label", {}, t("Opens")), kind);
+    if (kind.value === "dtmf") rows.append(el("label", {}, t("Code")), code);
+    if (kind.value === "http") rows.append(el("label", {}, t("Address")), url, el("label", {}, t("User name")), user, el("label", {}, t("Password")), password);
+    if (kind.value === "entity") rows.append(el("label", {}, t("Device")), entity);
+  };
+  kind.onchange = show;
+  show();
+  // What is saved: the password only when typed (else the add-on keeps it).
+  const value = () => {
+    const v = { kind: kind.value };
+    if (v.kind === "dtmf") v.code = code.value.trim();
+    if (v.kind === "http") { v.url = url.value.trim(); v.user = user.value.trim(); if (password.value) v.password = password.value; }
+    if (v.kind === "entity") v.entity = entity.value;
+    return v;
+  };
+  return { rows, value };
+}
+
+function renderIntercom(view) {
+  if (!intercom) { view.append(el("p", { class: "muted" }, t("Loading…"))); loadIntercom().then(render); return; }
+  if (!S.catalog) { view.append(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); loadCatalog().then(render); return; }
+  if (intercom.error) { view.append(el("p", { class: "muted" }, t("Not available"))); return; }
+  const ic = intercom;
+  const save = async (changes) => {
+    const r = await put("api/intercom", changes);
+    if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+    intercom = r.body; render();
+  };
+  // What is sent back for each door: the secret only when typed (else the add-on keeps it).
+  const keepOpen = (o) => { const v = { ...(o || { kind: "none" }) }; delete v.password_set; return v; };
+  const doors = () => ic.doors.map((d) => ({ id: d.id, name: d.name, panels: d.panels, camera: d.camera || null, open: keepOpen(d.open) }));
+  const serverList = () => (ic.servers || []).map((s) => ({ id: s.id, name: s.name, server: s.server, user: s.user }));
+  const devices = () => (ic.contacts || []).map((c) => ({ ...c, open: keepOpen(c.open) }));
+  const change = (id, fields) => save({ doors: doors().map((x) => (x.id === id ? { ...x, ...fields } : x)) });
+  const status = !ic.enabled ? t("Off") : !ic.installed ? t("Asterisk is not installed in this add-on") : ic.running ? t("● Running") : t("Starting…");
+  const enabled = el("input", { type: "checkbox", checked: ic.enabled, onchange: () => save({ enabled: enabled.checked }) });
+  view.append(el("div", { class: "box" }, el("h3", {}, t("Intercom")),
+    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under External SIP servers.")),
+    el("div", { class: "form" },
+      el("label", {}, t("On")), el("div", { class: "row" }, enabled, el("span", { class: "muted" }, status)),
+      el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
+      el("label", {}, t("Test")), el("span", { class: "muted" }, t("Call {0} from a door: what you say comes back (echo), to check the sound's way.", ic.echo)),
+      el("label", {}, t("SIP log")), el("label", { class: "row" },
+        el("input", { type: "checkbox", checked: !!ic.sip_log, onchange: (e) => save({ sip_log: e.target.checked }) }),
+        el("span", { class: "muted" }, t("Every SIP message in the add-on's log, to find why a call fails. Leave it off otherwise."))))));
+  // Which panels ring: all (also those paired later), or those ticked. [onChange] saves at
+  // once; else value() is read when saved.
+  const ringsField = (panels, onChange) => {
+    let now = panels == null ? null : [...panels];
+    const all = el("input", { type: "checkbox", checked: now == null });
+    const ticks = ic.panels.map((p) => el("input", { type: "checkbox", checked: now == null || now.includes(p.id), disabled: now == null,
+      onchange: () => { now = ic.panels.filter((q, i) => ticks[i].checked).map((q) => q.id); if (onChange) onChange(now); } }));
+    all.onchange = () => {
+      now = all.checked ? null : ic.panels.map((p) => p.id);
+      ticks.forEach((b) => { b.disabled = all.checked; b.checked = true; });
+      if (onChange) onChange(now);
+    };
+    const rows = el("div", { class: "form", style: { marginTop: "6px" } },
+      el("label", {}, t("Rings")), el("div", {}, el("label", { class: "row" }, all, t("All panels")),
+        ...ic.panels.map((p, i) => el("label", { class: "row" }, ticks[i], p.name))));
+    return { rows, value: () => now };
+  };
+  const servers = ic.servers || [];
+  // The add-on's own server: doors that register with it.
+  const box = el("div", { class: "box" }, el("h3", {}, t("This add-on's SIP server")),
+    el("p", { class: "muted" }, t("A door station (or a phone, for a test) registers here with the account made for it.")));
+  if (!ic.doors.length) box.append(el("p", { class: "muted" }, t("No doors yet.")));
+  for (const d of ic.doors) {
+    const state = d.registered ? t("● Registered from {0}", d.registered) : t("○ Not registered");
+    const card = fold(`door:${d.id}`, [el("strong", { class: "grow" }, d.name), el("span", { class: "muted" }, state)],
+      el("div", { class: "form", style: { marginTop: "6px" } },
+        el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
+        el("label", {}, t("Password")), hiddenValue(async () => d.password)),
+      ringsField(d.panels, (panels) => change(d.id, { panels })).rows);
+    // Its camera, shown on the panel while it rings, and how it opens.
+    const cam = cameraSelect(d.camera);
+    const sub = cameraSelect(d.camera_sub);
+    const opening = openFields(d.open);
+    card.append(el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam,
+      el("label", {}, t("Sub stream (shown first)")), sub), opening.rows,
+      el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () =>
+        change(d.id, { camera: cam.value || null, camera_sub: sub.value || null, open: opening.value() }) }, t("Save camera and opening"))));
+    card.append(el("div", { class: "row", style: { marginTop: "6px" } },
+      el("button", { onclick: async () => {
+        if (!confirm(t("Make a new password? The door must be set up again with it."))) return;
+        const r = await post(`api/intercom/doors/${enc(d.id)}/password`);
+        if (r.ok) { intercom = r.body; render(); }
+      } }, t("New password")),
+      el("button", { onclick: () => { if (confirm(t("Remove {0}?", d.name))) save({ doors: doors().filter((x) => x.id !== d.id) }); } }, t("Remove"))));
+    box.append(card);
+  }
+  box.append(el("div", { class: "row", style: { marginTop: "8px" } },
+    el("button", { class: "solid", onclick: () => addDoorSheet(ic, doors) }, "+ " + t("Add door"))));
+  view.append(box);
+  // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
+  // their devices are set up under each by number: called by name from the panels, named
+  // (with their camera) when they call.
+  const kinds = [["door", t("Door station / doorbell")], ["panel", t("Monitor")], ["phone", t("Phone")]];
+  const saveDevices = (list) => save({ contacts: list });
+  const deviceForm = (c, onSave, label) => {
+    const name = el("input", { value: c.name || "", placeholder: t("Front door") });
+    const number = el("input", { value: c.number || "", placeholder: "8001", dir: "ltr" });
+    const kind = selectEl(kinds, c.kind || "door");
+    const cam = cameraSelect(c.camera);
+    const sub = cameraSelect(c.camera_sub);
+    const opening = openFields(c.open);
+    const rings = ringsField(c.panels);
+    return el("div", { style: { marginTop: "6px" } },
+      el("div", { class: "form" }, el("label", {}, t("Name")), name, el("label", {}, t("Number")), number,
+        el("label", {}, t("Kind")), kind, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
+      opening.rows, rings.rows,
+      el("div", { class: "row", style: { marginTop: "6px" } },
+        el("button", { class: "solid", onclick: () => onSave({ ...c, name: name.value.trim(), number: number.value.trim(), kind: kind.value,
+          camera: cam.value || null, camera_sub: sub.value || null, open: opening.value(), panels: rings.value() }) }, label),
+        c.id ? el("button", { onclick: () => { if (confirm(t("Remove {0}?", c.name))) saveDevices(devices().filter((x) => x.id !== c.id)); } }, t("Remove")) : null));
+  };
+  const serverFields = (s) => {
+    const name = el("input", { value: s.name || "", placeholder: "Dahua VTO" });
+    const server = el("input", { value: s.server || "", placeholder: "192.168.1.108", dir: "ltr" });
+    const user = el("input", { value: s.user || "", placeholder: "9901", dir: "ltr" });
+    const secret = el("input", { type: "password", autocomplete: "new-password", placeholder: s.secret_set ? t("(unchanged)") : "" });
+    // A PBX with outside lines: its devices only, so no panel calls out.
+    const numbers = selectEl([["any", t("Allowed")], ["devices", t("Its devices only")]], s.numbers || "any");
+    const rows = el("div", { class: "form" }, el("label", {}, t("Name")), name, el("label", {}, t("Server's address")), server,
+      el("label", {}, t("Account on the server")), user, el("label", {}, t("Password")), secret,
+      el("label", {}, t("Numbers typed on panels")), numbers);
+    const value = () => {
+      const v = { ...(s.id ? { id: s.id } : {}), name: name.value.trim(), server: server.value.trim(), user: user.value.trim(),
+        numbers: numbers.value };
+      if (secret.value) v.secret = secret.value;
+      return v;
+    };
+    return { rows, value };
+  };
+  const ext = el("div", { class: "box" }, el("h3", {}, t("External SIP servers")),
+    el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add the server's devices with their numbers.")));
+  for (const s of servers) {
+    const state = s.registration === "Registered" ? t("● Linked to {0}", s.server) : t("○ Not linked") + (s.registration ? ` (${s.registration})` : "");
+    const fields = serverFields(s);
+    const mine = devices().filter((c) => c.via === s.id);
+    const card = fold(`server:${s.id}`, [el("strong", { class: "grow" }, s.name),
+      el("span", { class: "muted" }, t("{0} devices", mine.length) + " · " + state)],
+      fields.rows,
+      el("div", { class: "row", style: { marginTop: "6px" } },
+        el("button", { class: "solid", onclick: () => save({ servers: serverList().map((x) => (x.id === s.id ? fields.value() : x)) }) }, t("Save")),
+        el("button", { onclick: () => { if (confirm(t("Remove {0} and its devices?", s.name))) save({ servers: serverList().filter((x) => x.id !== s.id) }); } }, t("Remove"))),
+      el("h4", {}, t("Its devices")));
+    if (!mine.length) card.append(el("p", { class: "muted" }, t("No devices yet.")));
+    const kindName = Object.fromEntries(kinds);
+    for (const c of mine) {
+      card.append(fold(`device:${c.id}`, [el("strong", { class: "grow" }, c.name), el("span", { class: "muted" }, `${c.number} · ${kindName[c.kind] || ""}`)],
+        deviceForm(c, (v) => saveDevices(devices().map((x) => (x.id === c.id ? v : x))), t("Save"))));
+    }
+    card.append(fold(`add:device:${s.id}`, [el("strong", {}, "+ " + t("Add a device"))],
+      deviceForm({ via: s.id }, (v) => saveDevices([...devices(), v]), t("Add"))));
+    ext.append(card);
+  }
+  // Numbers typed on a panel: through one server, when there are several.
+  if (servers.length > 1) {
+    const via = selectEl(servers.map((s) => [s.id, s.name]), ic.numbers_via || servers[0].id);
+    via.onchange = () => save({ numbers_via: via.value });
+    ext.append(el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Numbers typed go through")), via));
+  }
+  const fresh = serverFields(serverDraft || {});
+  serverDraft = null;
+  ext.id = "extServers";
+  ext.append(fold("add:server", [el("strong", {}, "+ " + t("Add a server"))], el("div", { style: { marginTop: "6px" } }, fresh.rows),
+    el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () => save({ servers: [...serverList(), fresh.value()] }) }, t("Add server")))),
+    el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: async () => { await loadIntercom(); render(); } }, t("Refresh"))));
+  view.append(ext);
+  // Panels: ready once connected with the intercom on (their account is made then).
+  view.append(el("div", { class: "box" }, el("h3", {}, t("Panels")),
+    ...(ic.panels.length ? ic.panels.map((p) => el("div", { class: "row" }, el("span", { class: "grow" }, p.name),
+      el("span", { class: "muted" }, p.registered ? t("● Ready to ring") : t("○ Not connected to the intercom"))))
+      : [el("p", { class: "muted" }, t("No panels paired."))])));
+}
+
+// A door's brand: defaults for the add-door sheet only (how it opens, what its server is called).
+// Nothing of it is stored: the door keeps what the installer saves. Setting a door up by
+// itself comes later, once tried on a real Dahua door.
+const DOOR_BRANDS = () => [
+  { id: "dahua", name: "Dahua", server: "Dahua VTO",
+    open: { kind: "http", url: "http://192.168.1.108/cgi-bin/accessControl.cgi?action=openDoor&channel=1&UserID=101&Type=Remote", user: "admin" },
+    tip: t("On the door's page, Network › SIP Server: server type Others, then this address, the user name and the password.") },
+  { id: "akuvox", name: "Akuvox", server: "Akuvox", open: { kind: "dtmf", code: "#" },
+    tip: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password.") },
+  { id: "other", name: t("Other"), server: "", open: { kind: "none" },
+    tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
+];
+// The add-on's external server form, started from a brand when the add-door sheet sends the installer there.
+let serverDraft = null;
+
+function addDoorSheet(ic, doors) {
+  let brand = DOOR_BRANDS()[0];
+  let own = true;
+  const name = el("input", { placeholder: t("Front door") });
+  const chips = el("div", { class: "chips" });
+  const where = selectEl([["here", t("This add-on's SIP server")], ["server", t("A server of its own")]], "here");
+  const body = el("div");
+  const draw = () => {
+    chips.replaceChildren(...DOOR_BRANDS().map((b) => el("span", { class: "chip" + (b.id === brand.id ? " on" : ""), onclick: () => { brand = b; draw(); } }, b.name)));
+    if (!own) {
+      body.replaceChildren(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under External SIP servers.")),
+        el("div", { class: "row" }, el("button", { class: "solid", onclick: () => {
+          serverDraft = { name: brand.server };
+          icOpen.add("add:server");
+          closeSheet();
+          render();
+          $("extServers")?.scrollIntoView({ behavior: "smooth" });
+        } }, t("Go to External SIP servers")), el("button", { onclick: closeSheet }, t("Cancel"))));
+      return;
+    }
+    const opening = openFields(brand.open);
+    body.replaceChildren(el("p", { class: "muted" }, t("How it opens, as {0} doors usually do: check it before saving.", brand.name)), opening.rows,
+      el("div", { class: "row", style: { marginTop: "12px" } },
+        el("button", { class: "solid", onclick: async () => {
+          const n = name.value.trim();
+          if (!n) { name.focus(); return; }
+          const before = new Set(ic.doors.map((x) => x.id));
+          const r = await put("api/intercom", { doors: [...doors(), { name: n, open: opening.value() }] });
+          if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+          intercom = r.body;
+          const added = intercom.doors.find((x) => !before.has(x.id));
+          if (added) icOpen.add(`door:${added.id}`);
+          render();
+          if (added) doorReady(intercom, added, brand);
+        } }, t("Add door")), el("button", { onclick: closeSheet }, t("Cancel"))));
+  };
+  where.onchange = () => { own = where.value === "here"; draw(); };
+  draw();
+  sheet(el("h3", {}, t("Add door")),
+    el("div", { class: "form" }, el("label", {}, t("Brand")), chips, el("label", {}, t("Name")), name, el("label", {}, t("Registers with")), where),
+    body);
+  name.focus();
+}
+
+// The new door's account, and what to enter on the door.
+function doorReady(ic, door, brand) {
+  sheet(el("h3", {}, t("{0} added", door.name)),
+    el("p", { class: "muted" }, brand.tip),
+    el("div", { class: "form" },
+      el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
+      el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, door.username),
+      el("label", {}, t("Password")), hiddenValue(async () => door.password)),
+    el("div", { class: "row", style: { marginTop: "12px" } }, el("button", { class: "solid", onclick: closeSheet }, t("Done"))));
+}
+
+// A secret shown as dots until Show, and hidden again by Hide. [read] gives it (null: not
+// available), asked once.
+function hiddenValue(read) {
+  const dots = "••••••••";
+  const value = el("code", { style: { userSelect: "all", wordBreak: "break-all" } }, dots);
+  let known = null;
+  const button = el("button", { onclick: async () => {
+    if (value.textContent !== dots) { value.textContent = dots; button.textContent = t("Show"); return; }
+    known ??= await read();
+    if (known == null) { alert(t("Not available")); return; }
+    value.textContent = known;
+    button.textContent = t("Hide");
+  } }, t("Show"));
+  return el("span", { class: "row" }, value, button);
+}
+
+// The integration's secret, hidden until asked: Home Assistant gets it on its own, this is
+// for setting the integration up by hand.
+function integrationBox() {
+  const read = async () => { const r = await api("api/integration/secret"); return r.ok && r.body?.secret ? r.body.secret : null; };
+  return el("div", { class: "box" }, el("h3", {}, t("Home Assistant integration")),
+    el("p", { class: "muted" }, t("Home Assistant gets this secret from the add-on on its own: enter it only when adding the Wall Panel Hub integration by hand. With it, the integration brings the panels and doors into Home Assistant as devices: speaker, output, calls, doorbell and the Open button. The panels themselves do not use it. If the two no longer match, those devices go unavailable until the integration is set up again.")),
+    el("div", { class: "row" }, el("label", {}, t("Secret")), hiddenValue(read)));
+}
+
+// Where the built-in widgets read from: set once, every panel's widgets use it.
+function renderSources(view) {
+  if (!S.catalog) { view.append(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); loadCatalog().then(render); return; }
+  const chosen = { ...sources() };
+  const rows = WIDGETS.filter((w) => w.source).map((w) => {
+    // Only sensors of the right kind (a temperature, a power in W or kW); the one chosen stays listed.
+    const fits = (e) => !w.units || e.device_class === w.deviceClass || w.units.includes(e.unit);
+    const options = S.catalog.entities
+      .filter((e) => domainOf(e.entity_id) === w.domain && (fits(e) || e.entity_id === chosen[w.source]))
+      .sort((a, b) => device(a.entity_id).name.localeCompare(device(b.entity_id).name));
+    const reading = (e) => e.unit ? ` · ${e.state} ${e.unit}` : "";
+    const sel = selectEl([["", t("— None —")], ...options.map((e) => [e.entity_id, `${device(e.entity_id).name}${reading(e)}`, e.entity_id])], chosen[w.source] || "");
+    sel.onchange = () => { if (sel.value) chosen[w.source] = sel.value; else delete chosen[w.source]; };
+    return [el("label", {}, icon(w.icon), " ", SHAPES[w.card]), sel];
+  });
+  view.append(el("div", { class: "box" }, el("h3", {}, t("Widget sources")),
+    el("p", { class: "muted" }, t("Set once for the project. A widget added on a panel or in the designer reads from here, so it adds no device to the panel. A widget with no source is not offered in +.")),
+    el("div", { class: "form" }, rows.flat()),
+    el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
+      const r = await putSettings("api/site", { sources: chosen }, S.site, loadSite);
+      if (!r.ok) { if (refused(r)) alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+      S.site = r.body; toast(t("Saved, and on every online panel.")); render();
+    } }, t("Save")))));
+}
+
+// Device types: set once, used by every panel (icons, names; special cards later).
+let devFilter = "cover";
+function renderDevices(view) {
+  const list = { ...devices() };
+  const areaName = Object.fromEntries(S.catalog.areas.map((a) => [a.id, a.name]));
+  const domains = [["cover", t("Covers and doors")], ["switch", t("Switches and outlets")], ["light", t("Lights")], ["binary_sensor", t("Sensors")], ["climate", t("Climate")]];
+  const rows = S.catalog.entities.filter((e) => domainOf(e.entity_id) === devFilter);
+  const dirty = { value: false };
+  const save = el("button", { class: "solid", onclick: async () => {
+    const r = await putSettings("api/site", { devices: list }, S.site, loadSite);
+    if (!r.ok) { if (refused(r)) alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+    S.site = r.body; dirty.value = false; toast(t("Saved, and on every panel.")); render();
+  } }, t("Save"));
+  const setField = (id, key, value) => {
+    const d = { ...(list[id] || {}) };
+    if (value) d[key] = value; else delete d[key];
+    if (Object.keys(d).length) list[id] = d; else delete list[id];
+    dirty.value = true;
+  };
+  const table = el("table", { class: "devtable" },
+    el("tr", {}, el("th", {}, ""), el("th", {}, t("Device in HA")), el("th", {}, t("Room")), DEVICE_TYPES[devFilter] ? el("th", {}, t("Type")) : null, el("th", {}, t("Name on the panels")), el("th", {}, t("Icon"))));
+  for (const e of rows) {
+    const d = list[e.entity_id] || {};
+    const types = DEVICE_TYPES[devFilter];
+    const haType = types?.find(([v]) => v === e.device_class)?.[1] || e.device_class || t("General");
+    const probe = () => ({ card: R.kinds[kindOf(e.entity_id)]?.default || "sensor", entities: [e.entity_id] });
+    const preview = icon(cardIcon(probe()), { style: { fontSize: "22px" } });
+    const refreshIcon = () => preview.replaceWith(Object.assign(icon(cardIcon(probe()), { style: { fontSize: "22px" } })));
+    table.append(el("tr", {},
+      el("td", {}, preview),
+      el("td", {}, e.name),
+      el("td", { class: "muted" }, areaName[e.area_id] || "—"),
+      types ? el("td", {}, (() => {
+        const s = selectEl([["", t("From HA ({0})", haType)], ...types], d.type || "");
+        s.onchange = () => { setField(e.entity_id, "type", s.value); S.site.devices = list; };
+        return s;
+      })()) : null,
+      el("td", {}, el("input", { value: d.name || "", placeholder: e.name, onchange: (ev) => { setField(e.entity_id, "name", ev.target.value.trim()); S.site.devices = list; } })),
+      el("td", {}, el("button", { type: "button", class: "iconbtn", title: t("Choose icon"),
+        onclick: () => iconPicker(d.icon, (v) => { setField(e.entity_id, "icon", v); S.site.devices = list; render(); }) },
+        icon(d.icon && validIcon(d.icon) ? d.icon : cardIcon(probe())))),
+    ));
+  }
+  view.append(el("div", { class: "box", style: { maxWidth: "1100px" } },
+    el("h3", {}, t("Device types")),
+    el("p", { class: "muted" }, t("Set each device's type and name once, and every panel shows it with the same icon and name. A blank field takes Home Assistant's.")),
+    chips(domains.map(([v, l]) => [v, l]), devFilter, (v) => { devFilter = v; render(); }),
+    el("div", { style: { marginTop: "12px" } }, rows.length ? table : el("p", { class: "muted" }, t("No devices of this kind."))),
+    el("div", { class: "row", style: { marginTop: "14px" } }, save)));
+}
+
+// A panel whose app reads a layout format this add-on no longer serves (docs/audit-10-compat.md, item 2).
+const APP_TOO_OLD = () => t("Its app is too old for this add-on: it keeps its last layout and saves nothing until its app is updated.");
+
+// How the panel reaches the hub: through Home Assistant's address, or on the LAN in clear until its app
+// moves it to the encrypted port (docs/lan-tls-plan.md, 6). Encrypted needs no word.
+function connectionNote(p) {
+  if (p.via_ha) return el("span", { class: "muted" }, t("Through Home Assistant's address"));
+  if (!p.tls) return el("span", { class: "muted", title: t("Nothing to do: it moves by itself.") },
+    t("Not encrypted: it moves by itself when the panel takes app {0}", "0.83.0"));
+  return null;
+}
+
+// ---------- new panel setup: approve, rooms, send ----------
+
+// What the installer should know before approving: it came from the internet through Home Assistant's
+// address, or it takes the place of a paired panel (docs/audit-9-security.md, items 3 and 7).
+function requestNotes(r) {
+  const notes = [];
+  if (r.via_ha) notes.push(el("div", { class: "muted" }, t("Through Home Assistant's address")));
+  if (r.replaces) notes.push(el("div", { class: "msg warn" }, t("Replaces the pairing of {0}: that panel stops working until it pairs again.", r.replaces)));
+  return notes.length ? el("div", { style: { marginTop: "4px" } }, notes) : null;
+}
+
+// [start] 2: a panel paired already (set up over adb), from its name and rooms.
+function wizard(req, start = 1) {
+  const st = { step: start, pid: req.panel_id, name: req.name || t("Panel"), area: "", rooms: new Set() };
+  const bar = () => el("div", { class: "steps" }, [1, 2, 3].map((n) => el("span", { class: n <= st.step ? "done" : "" })));
+  function show() {
+    if (st.step === 1) {
+      sheet(bar(), el("h3", {}, t("1. Approve")),
+        el("p", { class: "muted" }, t("Approve only if this code is the one on the panel.")),
+        el("div", { class: "bigcode" }, req.code),
+        el("p", { class: "muted", style: { textAlign: "center" } }, `${req.name || ""} ${req.model ? "· " + req.model : ""}`),
+        requestNotes(req),
+        el("div", { class: "actions" },
+          el("button", { class: "solid", onclick: async () => {
+            const r = await post(`api/pending/${enc(req.request_id)}/approve`);
+            if (r.status === 409) { alert(t("Waiting for the panel…")); return; }
+            if (!r.ok) { alert(t("The request expired. The panel will ask to pair again.")); closeSheet(); refresh(); return; }
+            st.pid = r.body.panel_id || st.pid;
+            st.step = 2; show(); refresh();
+          } }, t("Code matches, approve")),
+          el("button", { onclick: async () => { await post(`api/pending/${enc(req.request_id)}/reject`); closeSheet(); refresh(); } }, t("Reject")),
+          el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Later"))));
+      return;
+    }
+    if (st.step === 2) {
+      const name = el("input", { value: st.name, oninput: (e) => { st.name = e.target.value; } });
+      const place = selectEl([["", t("— Choose —")], ...S.catalog.areas.map((a) => [a.id, a.name])], st.area);
+      place.onchange = () => { st.area = place.value; if (st.area) st.rooms.add(st.area); show(); };
+      const floors = [...S.catalog.floors, { id: null, name: S.catalog.floors.length ? t("No floor") : t("Rooms") }];
+      const boxes = floors.map((f) => {
+        const areas = S.catalog.areas.filter((a) => (a.floor_id || null) === f.id);
+        if (!areas.length) return null;
+        return el("div", { class: "floorbox" }, el("b", {}, f.name), el("div", { class: "checks" }, areas.map((a) =>
+          el("label", {}, el("input", { type: "checkbox", checked: st.rooms.has(a.id), onchange: (e) => { e.target.checked ? st.rooms.add(a.id) : st.rooms.delete(a.id); } }),
+            a.name, el("span", { class: "muted" }, `(${controlsIn(a.id).length})`)))));
+      });
+      sheet(bar(), el("h3", {}, t("2. Name and rooms")),
+        field(t("Panel name"), name),
+        field(t("Where it is mounted"), place),
+        field(t("Rooms on the panel (each with its devices)"), el("div", {}, boxes)),
+        el("div", { class: "actions" },
+          el("button", { class: "solid", onclick: () => { if (!st.rooms.size) { alert(t("Choose at least one room.")); return; } st.step = 3; show(); } }, t("Next")),
+          el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Later"))));
+      return;
+    }
+    // Step 3: build the layout and send it.
+    const layout = { schema: 5, version: 1, pages: [] };
+    const ordered = S.catalog.areas.map((a) => a.id).filter((id) => st.rooms.has(id));
+    if (st.area && ordered.includes(st.area)) ordered.splice(ordered.indexOf(st.area), 1), ordered.unshift(st.area);
+    addRoomPages(layout, ordered);
+    const count = layout.pages.reduce((n, p) => n + p.cards.length, 0);
+    sheet(bar(), el("h3", {}, t("3. Send")),
+      el("p", {}, t("{0} rooms, {1} cards.", layout.pages.length, count)),
+      el("ul", {}, layout.pages.map((p) => el("li", {}, `${p.title}: ${p.cards.length}`))),
+      el("p", { class: "muted" }, t("You can change everything afterwards in Design.")),
+      el("div", { class: "actions" },
+        el("button", { class: "solid", onclick: async () => {
+          const pid = st.pid;
+          if (st.name.trim()) await post(`api/panels/${enc(pid)}/rename`, { name: st.name.trim() });
+          if (st.area) await post(`api/panels/${enc(pid)}/area`, { area_id: st.area });
+          await put(`api/editor/panels/${enc(pid)}/draft`, { layout, base_version: null });
+          const r = await post(`api/editor/panels/${enc(pid)}/send`, { force: true });
+          closeSheet();
+          await refresh(); await loadEditor();
+          if (!r.ok) { alert(t("Not sent: ") + (r.body?.error || r.status)); }
+          else toast(r.body.online ? t("The panel is ready.") : t("Sent. The panel gets it when it connects."));
+          openPanel(pid);
+        } }, t("Send to panel")),
+        el("button", { onclick: () => { st.step = 2; show(); } }, t("Back"))));
+  }
+  show();
+}
+
+// ---------- wiring ----------
+
+let lastNav = "";
+async function refresh() {
+  await loadOverview();
+  // Panels approved elsewhere or removed.
+  if (S.overview.panels.some((p) => !S.editor[p.id])) await loadEditor();
+  // Redraw only on a change: a redraw under the pointer can swallow a click.
+  const key = JSON.stringify([S.overview, Object.values(S.work).map((w) => w.unsent)]);
+  if (key !== lastNav) {
+    lastNav = key;
+    renderNav();
+    const box = $("appbox");
+    const p = S.overview.panels.find((x) => x.id === S.view.pid);
+    if (box && p) box.replaceWith(appBox(p));
+    // The home page shows every panel's state: drawn again with it.
+    if (S.view.kind === "home" && $("veil").hidden) renderView();
+  }
+  if (S.view.kind === "panel" && !S.overview.panels.some((p) => p.id === S.view.pid)) { S.view = { kind: "home" }; renderView(); }
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!$("veil").hidden || S.view.kind !== "panel" || S.view.tab !== "design") return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); redo(); }
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("veil").hidden) closeSheet(); });
+
+$("menuBtn").onclick = () => document.body.classList.toggle("navopen");
+$("navveil").onclick = () => document.body.classList.remove("navopen");
+$("nav").addEventListener("click", (e) => { if (e.target.closest(".navitem, button")) document.body.classList.remove("navopen"); });
+for (const id of ["pinWarning", "setAside", "integrationWarning"]) {
+  $(id).addEventListener("click", (e) => { if (!e.target.closest("button")) $(id).classList.toggle("open"); });
+}
+
+(async () => {
+  const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
+  FIXTURES = await fetch(ASSETS + "fixtures.json").then((r) => r.json()).catch(() => null);
+  CODEPOINTS = cp;
+  const reg = await api("api/editor/cards");
+  if (reg.ok) R = reg.body;
+  await Promise.all([loadOverview(), loadEditor(), loadCatalog(false), loadSite()]);
+  // The home page first: every panel's state.
+  render();
+  setInterval(refresh, 4000);
+})();
