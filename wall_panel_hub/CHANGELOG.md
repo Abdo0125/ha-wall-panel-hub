@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.75.0
+
+The management page in its new look.
+
+- Its own fonts, carried in the add-on and never loaded from the internet: Red Hat Display for
+  titles, Red Hat Text for the rest, and IBM Plex Sans Arabic for Arabic, still right to left.
+- A top bar with the logo, the version, the project, and a bell that counts the warnings and
+  lists them, each with its action. The side menu in groups: Overview (Home, Panels and each
+  panel), Add a panel (Pair a panel, Install the app, Set up over adb), and the project's pages
+  (Project, Home Assistant, Sound and calls), each a page of its own.
+- Home: a greeting with the project and whether Home Assistant is connected, the installer-PIN
+  warning, the first pairing request with its code, a Services card (Home Assistant's devices and
+  rooms, the intercom's doors, AirPlay), and each panel as a card. With no panel yet, Home shows
+  the first panel in three steps.
+- A Panels page with each panel's own settings, and pairing on a page of its own, in three named
+  steps (Approve, Name and rooms, Send).
+- A panel's page: its state, device and app under its name, Design and Settings as a switch,
+  settings sections as chips across the top, and each setting marked From the project or Own
+  setting. A card's settings open in a drawer at the side, the panel still in view.
+- Add door in four steps: the brand (Dahua, Akuvox, Hikvision or other SIP), where it registers,
+  which panels ring with its camera and how it opens, then the account to enter on the door and
+  whether it has registered. A form only: nothing is set up on the door by itself.
+- States as coloured pills throughout (panels, doors, servers, AirPlay).
+- The integration's secret hint names Dar Hub in Arabic, French and Spanish too.
+- Carries the panel app 0.86.0.
+
 ## 0.74.0
 
 The Dar names and icons.
