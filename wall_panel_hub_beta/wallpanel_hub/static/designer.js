@@ -18,7 +18,7 @@ function el(tag, attrs = {}, ...children) {
     else if (k === "style" && typeof v === "object") Object.assign(e.style, v);
     else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : String(c));
   if (tag === "input" && attrs.type === "number") numberField(e);
   return e;
 }
@@ -267,7 +267,7 @@ const S = {
   editor: {},          // pid -> { sent, draft, area_id, online }
   work: {},            // pid -> { layout, base, unsent, undo, redo }
   configs: {},         // pid -> { config, effective }
-  view: { kind: "home" },  // home | panel {pid, tab} | project {tab}
+  view: { kind: "home" },  // home | panels | pair | panel {pid, tab} | project {tab}
   page: -1,            // my dashboard (DASH), as the panel opens
   menu: false,         // the rooms menu open (over the page), as on the panel
   floorTab: "",        // its floor tab, by floor id ("" for the rooms on no floor)
@@ -391,15 +391,30 @@ async function loadOverview() {
   S.overview = r.body;
   $("version").textContent = "v" + r.body.version;
   const open = r.body.open_panels || [];
-  $("pinWarning").hidden = !open.length;
-  $("pinWarning").textContent = t("⚠ No installer PIN on {0} of the panels: anyone at them has every permission and can release the full lock. Set it in the project.", open.length);
-  $("pinWarning").title = open.join(", ");
+  const pin = $("pinWarning");
+  pin.hidden = !open.length;
+  const pinText = t("⚠ No installer PIN on {0} of the panels: anyone at them has every permission and can release the full lock. Set it in the project.", open.length);
+  // Drawn again only when it changes: a redraw under the pointer can swallow a click.
+  if (pin.dataset.text !== pinText) {
+    pin.dataset.text = pinText;
+    pin.replaceChildren(el("span", {}, pinText), el("button", { class: "sm", onclick: () => { $("notes").hidden = true; openProject("pins"); } }, t("Set the PIN")));
+  }
+  pin.title = open.join(", ");
   renderSetAside(r.body.set_aside);
   // HA runs the integration it loaded at its last start: the one copied since waits for a restart
   // (docs/audit-10-compat.md, item 5).
   const ig = r.body.integration;
   $("integrationWarning").hidden = !ig || ig.running === ig.carried;
   if (ig) $("integrationWarning").textContent = t("⚠ Home Assistant runs the integration {0}; this add-on carries {1}. Restart Home Assistant to load it.", ig.running || t("before 0.8.0"), ig.carried);
+  updateBell();
+}
+
+// The bell in the top bar: how many warnings wait, listed under it.
+function updateBell() {
+  const n = ["pinWarning", "setAside", "integrationWarning"].filter((id) => !$(id).hidden).length;
+  $("bellCount").hidden = !n;
+  $("bellCount").textContent = n;
+  $("notesNone").hidden = !!n;
 }
 
 // Files the hub could not read and moved aside: told until the installer has seen them.
@@ -586,32 +601,23 @@ function render() {
   renderView();
 }
 
+// A menu row: its icon, its name, and what it counts or marks at its end.
+function navItem(label, iconName, on, onclick, ...end) {
+  return el("div", { class: "navitem" + (on ? " active" : ""), onclick }, iconName ? icon(iconName) : null, el("span", { class: "grow" }, label), ...end);
+}
+
 function renderNav() {
   const nav = $("nav");
   nav.replaceChildren();
   const o = S.overview;
-  nav.append(el("div", { class: "navitem" + (S.view.kind === "home" ? " active" : ""), onclick: () => { S.view = { kind: "home" }; render(); } },
-    icon("mdi:view-dashboard-outline", { style: { fontSize: "18px" } }), el("span", { class: "grow" }, t("Home"))));
-  if (o.pending.length) {
-    nav.append(el("h2", {}, t("Panels asking to pair")));
-    for (const r of o.pending) {
-      nav.append(el("div", { class: "request" },
-        // A code bound to the hub's pin comes a moment after the request (docs/lan-tls-plan.md, 5.2).
-        el("div", { class: "row" }, r.code ? el("span", { class: "code" }, r.code) : el("span", { class: "muted" }, t("Waiting for the panel…")),
-          el("span", { class: "muted" }, r.name)),
-        requestNotes(r),
-        el("div", { class: "row", style: { marginTop: "6px" } },
-          el("button", { class: "primary", disabled: !r.code, onclick: () => wizard(r) }, t("Set up")),
-          el("button", { onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject"))),
-      ));
-    }
-  }
-  nav.append(el("h2", {}, t("Panels")));
-  if (!o.panels.length) nav.append(el("p", { class: "muted", style: { margin: "0 6px" } }, t("No panels. Start a new panel on the same network and it shows here, asking to pair.")));
+  const v = S.view;
+  const go = (view) => { S.view = view; render(); };
+  nav.append(el("h2", {}, t("Overview")),
+    navItem(t("Home"), "mdi:view-dashboard-outline", v.kind === "home", () => go({ kind: "home" })),
+    navItem(t("Panels"), "mdi:tablet-dashboard", v.kind === "panels", () => go({ kind: "panels" }), el("span", { class: "n" }, o.panels.length)));
   for (const p of o.panels) {
-    const active = S.view.kind === "panel" && S.view.pid === p.id;
-    nav.append(el("div", { class: "navitem" + (active ? " active" : ""), onclick: () => openPanel(p.id) },
-      el("span", { class: "dot " + (p.online ? "on" : "off") }, p.online ? "●" : "○"),
+    nav.append(el("div", { class: "navitem sub" + (v.kind === "panel" && v.pid === p.id ? " active" : ""), onclick: () => openPanel(p.id) },
+      el("span", { class: "st" + (p.online ? " on" : ""), title: p.online ? t("Online") : t("Offline") }),
       el("span", { class: "grow" }, p.name),
       S.work[p.id]?.unsent ? el("span", { title: t("Unsent changes"), style: { color: "var(--accent)" } }, "✱") : null,
       p.app_too_old ? el("span", { class: "badge", title: APP_TOO_OLD() }, "⚠ " + t("update"))
@@ -619,18 +625,22 @@ function renderNav() {
     ));
   }
   const outdated = o.panels.filter((p) => p.app?.needs_update && !p.app?.update).length;
-  nav.append(el("div", { style: { margin: "8px 6px 0", display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "6px" } },
-    outdated ? el("button", { class: "primary", onclick: async () => { await post("api/app/update_all"); await refresh(); } },
-      icon("mdi:update"), " ", t("Update all ({0})", outdated)) : null,
-    el("button", { class: "primary", onclick: installSheet }, icon("mdi:download"), " ", t("Install on a new panel")),
-    el("button", { onclick: () => provisionSheet() }, icon("mdi:usb-port"), " ", t("Set up a panel over adb"))));
+  nav.append(el("h2", {}, t("Add a panel")),
+    navItem(t("Pair a panel"), "mdi:link-variant", v.kind === "pair", () => go({ kind: "pair" }), o.pending.length ? el("span", { class: "cnt" }, o.pending.length) : null),
+    navItem(t("Install the app"), "mdi:download", false, installSheet),
+    navItem(t("Set up over adb"), "mdi:usb-port", false, () => provisionSheet()),
+    ...(outdated ? [navItem(t("Update all ({0})", outdated), "mdi:update", false, async () => { await post("api/app/update_all"); await refresh(); })] : []));
   if (o.discovered.length) {
     nav.append(el("h2", {}, t("Other panels on the network")));
-    for (const d of o.discovered) nav.append(el("div", { class: "navitem", title: d.address }, el("span", { class: "dot off" }, "○"), el("span", { class: "grow muted" }, d.name)));
+    for (const d of o.discovered) nav.append(el("div", { class: "navitem", title: d.address }, el("span", { class: "st" }), el("span", { class: "grow muted" }, d.name)));
   }
-  nav.append(el("h2", {}, t("Project")));
-  nav.append(el("div", { class: "navitem" + (S.view.kind === "project" ? " active" : ""), onclick: () => openProject("general") },
-    icon("mdi:home-city-outline", { style: { fontSize: "18px" } }), el("span", { class: "grow" }, S.site?.name || t("Project"))));
+  for (const [title, items] of PROJECT_SECTIONS()) {
+    nav.append(el("h2", {}, title));
+    for (const s of items) nav.append(navItem(s.label, s.icon, v.kind === "project" && (v.tab || "general") === s.id, () => openProject(s.id)));
+  }
+  const chip = $("projChip");
+  chip.hidden = !S.site;
+  chip.replaceChildren(icon("mdi:home-city-outline"), el("span", {}, S.site?.name || ""));
 }
 
 async function openPanel(pid, tab = "design") {
@@ -658,7 +668,15 @@ function renderView() {
   });
   if (S.view.kind === "panel" && S.overview.panels.some((p) => p.id === S.view.pid)) return renderPanel(view);
   if (S.view.kind === "project") return renderProject(view);
+  if (S.view.kind === "panels") return renderPanels(view);
+  if (S.view.kind === "pair") return renderPair(view);
   renderHome(view);
+}
+
+// A page's head: its title, a line under it, and its buttons at the end.
+function pageHead(title, sub, ...buttons) {
+  return el("div", { class: "ph" }, el("div", {}, el("h1", {}, title), sub ? el("p", { class: "sub" }, sub) : null),
+    buttons.length ? el("div", { class: "row" }, ...buttons) : null);
 }
 
 // How long ago, in the largest whole unit.
@@ -670,12 +688,204 @@ function sinceText(seconds) {
   return t("{0} days ago", Math.round(s / 86400));
 }
 
-// The home page: every panel, whether it is there, its app and its lock.
-function renderHome(view) {
+// Whether a panel is there, as a pill.
+function statusPill(p) {
+  if (p.online) return el("span", { class: "pill ok" }, t("Online"));
+  return el("span", { class: "pill n" }, p.last_seen ? t("Offline, seen {0}", sinceText(Date.now() / 1000 - p.last_seen)) : t("Offline, not seen yet"));
+}
+
+// Every panel paired here: whether it is there, its app and its lock.
+function renderPanels(view) {
   const panels = S.overview.panels;
-  const now = Date.now() / 1000;
-  const status = (p) => p.online ? stateLine("var(--ok)", t("Online"))
-    : stateLine("var(--muted)", p.last_seen ? t("Offline, seen {0}", sinceText(now - p.last_seen)) : t("Offline, not seen yet"));
+  const online = panels.filter((p) => p.online).length;
+  view.append(pageHead(t("Panels"), panels.length ? t("{0} of {1} panels online. Pick one to design it or change its settings.", online, panels.length) : null,
+    el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app")),
+    el("button", { class: "primary", onclick: () => { S.view = { kind: "pair" }; render(); } }, icon("mdi:link-variant"), t("Pair a panel"))));
+  // Each panel's own settings come with its config: read once for those not read yet.
+  const missing = panels.filter((p) => !S.configs[p.id] && !configsAsked.has(p.id));
+  if (missing.length) {
+    missing.forEach((p) => configsAsked.add(p.id));
+    Promise.all(missing.map((p) => loadConfig(p.id))).then(() => { if (S.view.kind === "panels" && $("veil").hidden) renderView(); });
+  }
+  view.append(el("div", { class: "box" }, panels.length ? panelsTable(panels, true)
+    : el("p", { class: "muted" }, t("No panel is paired yet. Install the app on a new panel, or set one up over adb."))));
+}
+const configsAsked = new Set();
+
+// The sections where a panel has its own settings, each a mark; none: all from the project.
+function ownMarks(p) {
+  const cfg = S.configs[p.id]?.config;
+  if (!cfg) return el("span", { class: "muted" }, "…");
+  const own = cfg.overrides || {};
+  const titles = SECTION_TITLES();
+  const marks = ["display", "lock"].filter((s) => ownCount(own, s)).map((s) => titles[s]);
+  if (cfg.installer_pin_set || cfg.user_pin_set) marks.push(t("PINs"));
+  return marks.length ? el("div", { class: "row" }, marks.map((m) => el("span", { class: "own" }, m)))
+    : el("span", { class: "muted" }, t("All from the project"));
+}
+
+// Panels asking to pair, each with its code; or the steps of the one being set up.
+function renderPair(view) {
+  const o = S.overview;
+  if (S.pairing) return pairSteps(view, S.pairing);
+  view.append(pageHead(t("Pair a panel"), t("A new panel on the same network asks to pair with a code on its screen. Check the code here, then name it and pick its rooms."),
+    el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app"))));
+  if (!o.pending.length) {
+    view.append(el("div", { class: "box" }, el("p", { class: "muted" }, t("No panel is asking to pair. Start the app on a new panel on the same network: it shows here with a code."))));
+    return;
+  }
+  for (const r of o.pending) {
+    view.append(el("div", { class: "box" },
+      // A code bound to the hub's pin comes a moment after the request (docs/lan-tls-plan.md, 5.2).
+      el("h3", {}, r.name),
+      r.code ? el("div", { class: "bigcode" }, r.code) : el("p", { class: "muted" }, t("Waiting for the panel…")),
+      requestNotes(r),
+      el("div", { class: "row", style: { marginTop: "10px" } },
+        el("button", { class: "primary", disabled: !r.code, onclick: () => wizard(r) }, t("Set up")),
+        el("button", { onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject")))));
+  }
+}
+
+// What a panel is, and where it is mounted.
+const deviceLine = (p) => `${TYPES[p.type] || PLATFORMS[p.platform || "android"] || p.platform}${p.model ? " · " + p.model : ""}`;
+const areaName = (pid) => S.catalog?.areas.find((a) => a.id === S.editor[pid]?.area_id)?.name;
+
+// The intercom's and AirPlay's state, for Home: read again when older than 20 s.
+let servicesAt = 0;
+function loadServices() {
+  if (Date.now() - servicesAt < 20000) return;
+  servicesAt = Date.now();
+  Promise.all([loadIntercom(), api("api/airplay").then((r) => { airplay = r.ok ? r.body : { error: r.status }; })])
+    .then(() => { if (S.view.kind === "home" && $("veil").hidden) renderView(); });
+}
+
+// One row of the services card: its icon, name, a line under it and its state.
+function serviceRow(cls, iconName, name, line, pill, onclick) {
+  return el("div", { class: "li", style: onclick ? { cursor: "pointer" } : {}, onclick },
+    el("span", { class: "ico " + cls }, icon(iconName)), el("div", { class: "m" }, el("b", {}, name), el("span", { class: "muted" }, line)), pill);
+}
+
+function servicesCard() {
+  const c = S.catalog;
+  const ha = S.catalogError ? serviceRow("c", "mdi:home-assistant", "Home Assistant", S.catalogError, el("span", { class: "pill b" }, t("Not connected")))
+    : serviceRow("c", "mdi:home-assistant", "Home Assistant", c ? t("{0} devices in {1} rooms", c.entities.length, c.areas.length) : t("Loading…"),
+      c ? el("span", { class: "pill ok" }, t("Connected")) : null, () => openProject("devices"));
+  const ic = intercom && !intercom.error ? intercom : null;
+  const waiting = ic ? ic.doors.filter((d) => !d.registered).length : 0;
+  const icPill = !ic ? null : !ic.enabled ? el("span", { class: "pill n" }, t("Off"))
+    : !ic.installed ? el("span", { class: "pill b" }, t("Not installed")) : waiting ? el("span", { class: "pill w" }, t("Check"))
+    : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
+  const icLine = !ic ? (intercom?.error ? t("Not available") : t("Loading…"))
+    : waiting ? t("{0} doors, {1} not registered yet", ic.doors.length, waiting) : t("{0} doors", ic.doors.length);
+  const ap = airplay && !airplay.error ? airplay : null;
+  const apOn = ap ? ap.panels.filter((p) => p.enabled).length : 0;
+  return el("div", { class: "box" }, el("h3", {}, t("Services")), el("div", { class: "lst" }, ha,
+    serviceRow("v", "mdi:doorbell-video", t("Intercom"), icLine, icPill, () => openProject("intercom")),
+    serviceRow("g", "mdi:cast-audio", "AirPlay", ap ? t("On for {0} of {1} panels", apOn, ap.panels.length) : (airplay?.error ? t("Not available") : t("Loading…")),
+      ap ? el("span", { class: "pill " + (apOn ? "ok" : "n") }, apOn ? t("Running") : t("Off")) : null, () => openProject("airplay"))));
+}
+
+// The first panel asking to pair, with its code to check; or how to start one.
+function pairCard(r) {
+  if (!r) {
+    return el("div", { class: "box" }, el("h3", {}, t("Pair a panel")),
+      el("p", { class: "muted" }, t("No panel is asking to pair. Start the app on a new panel on the same network: it shows here with a code.")),
+      el("div", { class: "row" }, el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app"))));
+  }
+  const more = S.overview.pending.length - 1;
+  return el("div", { class: "box" }, el("h3", {}, t("A panel asks to pair")),
+    el("p", { class: "muted" }, r.name, more > 0 ? " · " + t("{0} more waiting", more) : ""),
+    r.code ? el("div", { class: "bigcode" }, r.code) : el("p", { class: "muted" }, t("Waiting for the panel…")),
+    r.code ? el("p", { class: "muted" }, t("Is it the code on the panel's screen?")) : null,
+    requestNotes(r),
+    el("div", { class: "row" },
+      el("button", { onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject")),
+      el("button", { class: "primary", disabled: !r.code, onclick: () => pairPanel(r) }, icon("mdi:check"), t("Code matches"))));
+}
+
+// The home page: what needs doing, the services, then every panel as a card.
+function renderHome(view) {
+  const o = S.overview;
+  const panels = o.panels;
+  loadServices();
+  const h = new Date().getHours();
+  const hello = h < 12 ? t("Good morning") : h < 18 ? t("Good afternoon") : t("Good evening");
+  const haLine = S.catalogError ? t("Home Assistant not connected") : t("Home Assistant connected");
+  if (!panels.length) return renderWelcome(view, haLine);
+  view.append(pageHead(hello, [S.site?.name || t("Project"), " · ", t("{0} panels", panels.length), " · ", haLine],
+    el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app")),
+    el("button", { class: "primary", onclick: () => { S.view = { kind: "pair" }; render(); } }, icon("mdi:link-variant"), t("Pair a panel"))));
+  const open = o.open_panels || [];
+  if (open.length) {
+    view.append(el("div", { class: "alert" }, icon("mdi:alert-outline"),
+      el("div", { class: "tx" }, t("No installer PIN on {0} of the panels: anyone at them has every permission and can release the full lock.", open.length)),
+      el("button", { class: "sm", onclick: () => openProject("pins") }, t("Set the PIN"))));
+  }
+  view.append(el("div", { class: "grid2" }, pairCard(o.pending[0]), servicesCard()));
+  view.append(el("h2", { style: { fontSize: "20px", margin: "22px 0 12px" } }, t("Panels")));
+  view.append(el("div", { class: "grid3" }, panels.map(panelCard)));
+}
+
+// A panel on Home: its name, what and where it is, and its state as pills.
+function panelCard(p) {
+  const a = p.app || {};
+  const where = areaName(p.id);
+  const app = p.app_too_old ? el("span", { class: "pill w" }, t("Too old for this add-on"))
+    : a.android_too_old ? el("span", { class: "pill b" }, t("Android too old"))
+    : !a.version_name ? null
+    : a.needs_update ? el("span", { class: "pill w" }, t("Update to {0}", S.overview.app?.version_name || ""))
+    : el("span", { class: "pill n" }, t("App {0}", a.version_name));
+  const lock = !a.version_name ? null : a.device_owner ? el("span", { class: "pill bl" }, icon("mdi:lock"), t("Full lock")) : el("span", { class: "pill n" }, t("No full lock"));
+  return el("div", { class: "box pcard", onclick: () => openPanel(p.id) },
+    el("div", { class: "ptop" }, el("span", { class: "pscr" }, icon("mdi:view-dashboard-outline")),
+      el("div", { style: { minWidth: 0 } }, el("b", {}, p.name, S.work[p.id]?.unsent ? el("span", { title: t("Unsent changes"), style: { color: "var(--accent)" } }, " ✱") : null),
+        el("div", { class: "muted" }, deviceLine(p) + (where ? " · " + where : "")))),
+    el("div", { class: "row" }, statusPill(p), app, lock),
+    connectionNote(p) ? el("div", { class: "muted small" }, connectionNote(p)) : null);
+}
+
+// Home with no panel yet: the first panel in three steps, and what can be set before it.
+function renderWelcome(view, haLine) {
+  const o = S.overview;
+  const r = o.pending[0];
+  view.append(pageHead(t("Welcome to Dar Hub"), [S.site?.name || t("Project"), " · ", haLine]));
+  const step = (n, title, line, wait, ...extra) => el("li", { class: wait ? "wait" : "" }, el("b", {}, n),
+    el("div", { class: "tx" }, el("strong", {}, title), el("span", { class: "muted" }, line), ...extra));
+  view.append(el("div", { class: "grid2" },
+    el("div", { class: "box" }, el("h3", {}, t("Your first panel")),
+      el("ol", { class: "firststeps" },
+        step(1, t("Install the app on the panel"), t("Open the link on the panel's browser. For the full lock (kiosk), set it up over adb instead."), false,
+          el("div", { class: "row", style: { marginTop: "8px" } }, el("button", { class: "primary sm", onclick: installSheet }, icon("mdi:download"), t("Install the app")),
+            el("button", { class: "quiet sm", onclick: () => provisionSheet() }, icon("mdi:usb-port"), t("Set up over adb")))),
+        r ? step(2, t("Check its code"), r.name, false, r.code ? el("div", { class: "bigcode", style: { fontSize: "30px", margin: "6px 0" } }, r.code) : el("div", { class: "muted" }, t("Waiting for the panel…")),
+          requestNotes(r),
+          el("div", { class: "row" }, el("button", { class: "sm", onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject")),
+            el("button", { class: "primary sm", disabled: !r.code, onclick: () => pairPanel(r) }, icon("mdi:check"), t("Code matches"))))
+          : step(2, t("Check its code"), t("Waiting for a panel on the network… Its code shows here and on its screen."), true),
+        step(3, t("Name it and pick its rooms"), t("Then send: the panel shows its rooms' pages, ready to change."), true))),
+    servicesCard()));
+  if (o.discovered.length) {
+    view.append(el("div", { class: "box" }, el("h3", {}, t("Other panels on the network")),
+      el("p", { class: "muted" }, t("Panels paired with another hub, seen on this network.")),
+      el("div", { class: "lst" }, o.discovered.map((d) => el("div", { class: "li" }, el("span", { class: "ico" }, icon("mdi:tablet")),
+        el("div", { class: "m" }, el("b", {}, d.name), el("span", { class: "muted" }, d.address)))))));
+  }
+  view.append(el("div", { class: "box" }, el("h3", {}, t("Before the first panel")),
+    el("p", { class: "muted" }, t("These hold for every panel paired later.")),
+    el("div", { class: "row" },
+      el("button", { onclick: () => openProject("pins") }, icon("mdi:key-variant"), t("PINs and permissions")),
+      el("button", { onclick: () => openProject("devices") }, icon("mdi:devices"), t("Device types")),
+      el("button", { onclick: () => openProject("general") }, icon("mdi:information-outline"), t("General")))));
+}
+
+// A request whose code matched: on to naming it and its rooms.
+function pairPanel(r) {
+  wizard(r);
+  approvePairing(S.pairing);
+}
+
+function panelsTable(panels, full = false) {
+  const status = statusPill;
   const appText = (p) => {
     const a = p.app || {};
     if (p.app_too_old) return el("span", { class: "msg warn" }, t("Too old for this add-on"));
@@ -685,17 +895,14 @@ function renderHome(view) {
   };
   const lock = (p) => !p.app?.version_name ? "" : p.app.device_owner ? t("Full lock") : t("No full lock");
   const rows = panels.map((p) => el("tr", { class: "clickable", onclick: () => openPanel(p.id) },
-    el("td", {}, el("strong", {}, p.name), el("div", { class: "muted" }, connectionNote(p) || "")),
-    el("td", {}, status(p)), el("td", {}, appText(p)), el("td", { class: "muted" }, lock(p))));
-  const online = panels.filter((p) => p.online).length;
-  view.append(el("div", { class: "box" },
-    el("h3", {}, t("Panels")),
-    el("p", { class: "muted" }, panels.length ? t("{0} of {1} panels online. Pick one to design it or change its settings.", online, panels.length)
-      : t("No panel is paired yet. Install the app on a new panel, or set one up over adb.")),
-    panels.length ? el("table", { class: "home" },
-      el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("Status")), el("th", {}, t("App")), el("th", {}, t("Lock"))), rows) : null,
-    S.catalogError ? el("p", { class: "msg error" }, t("Could not read Home Assistant's devices: ") + S.catalogError) : null,
-  ));
+    el("td", {}, el("strong", {}, p.name), el("div", { class: "muted" }, [deviceLine(p), areaName(p.id)].filter(Boolean).join(" · ")),
+      connectionNote(p) ? el("div", { class: "muted" }, connectionNote(p)) : null),
+    el("td", {}, status(p)), el("td", {}, appText(p)), el("td", { class: "muted" }, lock(p)),
+    full ? el("td", {}, ownMarks(p)) : null,
+    full ? el("td", {}, el("button", { class: "sm", onclick: (e) => { e.stopPropagation(); openPanel(p.id); } }, t("Open"))) : null));
+  return el("div", { class: "tablewrap" }, el("table", { class: "home stack" },
+    el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("Status")), el("th", {}, t("App")), el("th", {}, t("Lock")),
+      full ? el("th", {}, t("Own settings")) : null, full ? el("th", {}, "") : null), rows));
 }
 
 // ---------- rendering: one panel ----------
@@ -704,22 +911,23 @@ function renderPanel(view) {
   const pid = S.view.pid;
   const p = S.overview.panels.find((x) => x.id === pid);
   const w = W();
-  const tabs = [["design", t("Design")], ["settings", t("Settings")]];
-  view.append(el("div", { class: "titlebar" },
-    el("h2", {}, p.name),
-    el("span", { class: "dot " + (p.online ? "on" : "off") }, p.online ? t("● Online") : t("○ Offline")),
-    connectionNote(p),
-    p.app_too_old ? el("span", { class: "msg warn" }, APP_TOO_OLD()) : null,
-    el("div", { class: "tabs" }, tabs.map(([id, label]) =>
-      el("button", { class: S.view.tab === id ? "active" : "", onclick: () => { S.view.tab = id; render(); } }, label))),
-    el("span", { class: "spacer" }),
-    S.view.tab === "design" ? el("div", { class: "tools" },
-      el("button", { disabled: !w?.undo.length, onclick: undo, title: "Ctrl+Z" }, "↶"),
-      el("button", { disabled: !w?.redo.length, onclick: redo, title: "Ctrl+Y" }, "↷"),
+  const a = p.app || {};
+  const tabs = [["design", t("Design"), "mdi:view-dashboard-edit-outline"], ["settings", t("Settings"), "mdi:cog-outline"]];
+  const note = connectionNote(p);
+  view.append(el("div", { class: "crumb", onclick: () => { S.view = { kind: "panels" }; render(); } }, icon("mdi:chevron-left"), t("Panels")));
+  view.append(pageHead(p.name, [statusPill(p), " · ", deviceLine(p), a.version_name ? " · " + t("App {0}", a.version_name) : "", note ? [" · ", note] : null],
+    el("div", { class: "tabs" }, tabs.map(([id, label, ic]) =>
+      el("button", { class: S.view.tab === id ? "active" : "", onclick: () => { S.view.tab = id; render(); } }, icon(ic), label)))));
+  if (p.app_too_old) view.append(el("div", { class: "alert" }, icon("mdi:alert-outline"), el("div", { class: "tx" }, APP_TOO_OLD())));
+  if (S.view.tab === "design") {
+    view.append(el("div", { class: "dtool" },
+      el("button", { class: "undo", disabled: !w?.undo.length, onclick: undo, title: t("Undo") + " (Ctrl+Z)" }, icon("mdi:undo")),
+      el("button", { class: "undo", disabled: !w?.redo.length, onclick: redo, title: t("Redo") + " (Ctrl+Y)" }, icon("mdi:redo")),
+      el("span", { class: "spacer" }),
+      w?.unsent ? el("span", { class: "pill w" }, t("Unsent changes")) : null,
       el("button", { class: "danger", disabled: !w?.unsent, onclick: () => discard() }, t("Discard")),
-      el("button", { class: w?.unsent ? "solid" : "primary", onclick: () => send(false) }, w?.unsent ? t("Send to panel ✱") : t("Send to panel")),
-    ) : null,
-  ));
+      el("button", { class: "primary", onclick: () => send(false) }, icon("mdi:send"), t("Send to panel"))));
+  }
   if (S.view.tab === "design") renderDesign(view);
   else renderSettings(view, p);
 }
@@ -1137,9 +1345,15 @@ function provisionProgress(job, again) {
 
 function sheet(...content) {
   const veil = $("veil");
+  veil.className = "veil";
   veil.replaceChildren(el("div", { class: "sheet", onclick: (ev) => ev.stopPropagation() }, ...content));
   veil.hidden = false;
   veil.onclick = closeSheet;
+}
+// A sheet at the side of the page, for what is edited on the panel's preview.
+function drawer(...content) {
+  sheet(...content);
+  $("veil").className = "veil drawer";
 }
 function closeSheet() { $("veil").hidden = true; $("veil").replaceChildren(); }
 function field(label, input) { return el("div", { class: "field" }, el("label", {}, label), input); }
@@ -1274,7 +1488,7 @@ async function cardSheet(index) {
     more.open = moreOpen;
     more.addEventListener("toggle", () => { moreOpen = more.open; });
   }
-  sheet(
+  drawer(
     el("h3", {}, cardLabel(c)),
     el("p", { class: "muted" }, d ? `${KIND_NAMES[kindOfCard(c.card)] || ""} · ${S.catalog.areas.find((a) => a.id === d.area)?.name || t("No room")}` : SHAPES[c.card]),
     // Widgets are each their own thing: no shape to switch to.
@@ -1760,7 +1974,7 @@ function roomTileSheet(i, floorId) {
   const edit = (fn) => { change((lay) => fn(lay)); roomTileSheet(i, floorId); };
   const sizes = shape === "room.summary" ? ["2x2", "4x2"] : ["2x2", "4x2", "4x4"];
   const ownFloor = roomGroups(l).find((x) => x.pages.includes(i) && !x.also.has(i))?.name;
-  sheet(
+  drawer(
     el("h3", {}, p.title),
     isAlso ? el("p", { class: "muted" }, t("Shown here too. Its floor: {0}", ownFloor || "—")) : null,
     field(t("Name"), el("input", { value: p.title, onchange: (e) => { const v = e.target.value.trim(); if (v) edit((lay) => { lay.pages[i].title = v; }); } })),
@@ -1999,10 +2213,12 @@ function settingRows(section, values, inherited, inheritLabel, marked) {
     }
     reads.push([f.key, read]);
     const mark = el("span");
+    const shown = f.options ? (() => { const opts = f.options(); const no = opts.find(([k]) => k !== f.yes)?.[0];
+      const x = f.yes ? (inh ? f.yes : no) : inh; return opts.find(([k]) => k === x)?.[1] ?? x; })() : (inh ?? f.empty?.() ?? "");
     const draw = () => mark.replaceChildren(read() === undefined
-      ? el("span", { class: "from" }, t("From the project"))
-      : el("span", { class: "own" }, "● " + t("This panel"),
-        el("button", { type: "button", onclick: () => { ctl.value = ""; draw(); } }, icon("mdi:undo-variant"), " ", t("Use the project's"))));
+      ? el("span", { class: "from", title: String(shown) }, icon("mdi:link-variant"), t("From the project"))
+      : el("span", { class: "own" }, icon("mdi:pencil"), t("Own setting"),
+        el("button", { type: "button", onclick: () => { ctl.value = ""; draw(); } }, t("Use the project value"))));
     if (marked) {
       ctl.addEventListener("input", draw);
       ctl.addEventListener("change", draw);
@@ -2051,19 +2267,19 @@ function inheritedDisplay() {
   };
 }
 
-// A page's sections in a list beside it, as on the panel's own settings. [groups]: [title, items]
-// (a blank title for none). Returns where the open section is drawn.
+// A page's sections as chips across its top, one open at a time (each saved on its own,
+// docs/ui-plan.md 5.4), with how many settings of its own each holds. [groups]: [title, items].
+// Returns where the open section is drawn.
 function sectionPage(view, groups, current, open) {
-  const nav = el("div", { class: "secnav" });
-  for (const [title, items] of groups) {
-    if (title) nav.append(el("h4", {}, title));
+  const bar = el("div", { class: "chips secchips" });
+  for (const [, items] of groups) {
     for (const s of items) {
-      nav.append(el("div", { class: "secitem" + (s.id === current ? " on" : ""), onclick: () => open(s.id) },
-        icon(s.icon), el("span", { class: "grow" }, s.label), s.badge ? el("span", { class: "badge" }, s.badge) : null));
+      bar.append(el("span", { class: "chip" + (s.id === current ? " on" : ""), onclick: () => open(s.id) },
+        icon(s.icon), s.label, s.badge ? el("span", { class: "own" }, s.badge) : null));
     }
   }
   const body = el("div", { class: "secbody" });
-  view.append(el("div", { class: "sections" }, nav, body));
+  view.append(bar, body);
   return body;
 }
 
@@ -2104,7 +2320,7 @@ function panelSection(body, p) {
   body.append(
     el("div", { class: "box" }, el("h3", {}, t("Panel")),
       el("div", { class: "form" }, el("label", {}, t("Panel name")), name, el("label", {}, t("Where it is mounted")), place,
-        el("label", {}, t("Device type")), el("div", { class: "muted" }, `${TYPES[p.type] || PLATFORMS[p.platform || "android"] || p.platform}${p.model ? " · " + p.model : ""}`)),
+        el("label", {}, t("Device type")), el("div", { class: "muted" }, deviceLine(p))),
       el("div", { class: "row", style: { marginTop: "14px" } }, el("button", { class: "solid", onclick: async () => {
         const newName = name.value.trim();
         if (newName && newName !== p.name) await post(`api/panels/${enc(pid)}/rename`, { name: newName });
@@ -2350,13 +2566,14 @@ function accessBox(p, cfg) {
 
 // ---------- project ----------
 
+// The project's pages, in the side menu's groups.
 const PROJECT_SECTIONS = () => [
-  ["", [{ id: "general", icon: "mdi:information-outline", label: t("General") }]],
-  [t("Every panel"), [
+  [t("Project"), [
+    { id: "general", icon: "mdi:information-outline", label: t("General") },
     { id: "display", icon: "mdi:monitor", label: t("Display") },
     { id: "apps", icon: "mdi:apps", label: t("Apps") },
     { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
-    { id: "pins", icon: "mdi:key-variant", label: t("PINs") }]],
+    { id: "pins", icon: "mdi:key-variant", label: t("PINs and permissions") }]],
   ["Home Assistant", [
     { id: "devices", icon: "mdi:devices", label: t("Device types") },
     { id: "widgets", icon: "mdi:widgets", label: t("Widget sources") }]],
@@ -2366,10 +2583,13 @@ const PROJECT_SECTIONS = () => [
 ];
 
 function renderProject(view) {
-  view.append(el("div", { class: "titlebar" }, el("h2", {}, S.site?.name || t("Project"))));
   if (!S.site) { loadSite().then(render); return; }
   const current = S.view.tab || "general";
-  const body = sectionPage(view, PROJECT_SECTIONS(), current, (id) => { S.view.tab = id; render(); });
+  const section = PROJECT_SECTIONS().flatMap(([, items]) => items).find((s) => s.id === current);
+  view.append(pageHead(section?.label || t("Project"), [icon("mdi:home-city-outline"), " ", S.site.name || t("Project"), " · ",
+    ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")]));
+  const body = el("div", {});
+  view.append(body);
   if (current === "general") return projectGeneral(body);
   if (current === "pins") return body.append(projectPins());
   if (current === "devices") return renderDevices(body);
@@ -2679,6 +2899,8 @@ function backupBox() {
 // AirPlay: each panel an AirPlay speaker on the home network, named after it (off until turned
 // on), with its own password if wanted; what plays shows on its media_player in HA.
 let airplay = null;
+// A state's text in a pill: the pill's colour says what the dot did.
+const stateText = (s) => String(s).replace(/^[●○…]\s*/, "");
 async function renderAirPlay(view) {
   if (!airplay) {
     view.append(el("p", { class: "muted" }, t("Loading…")));
@@ -2707,7 +2929,8 @@ async function renderAirPlay(view) {
       el("button", { class: "solid", onclick: () => { if (password.value) save(p.id, { password: password.value }); } }, t("Save")),
       el("button", { onclick: () => { password.value = ""; editor.style.display = "none"; } }, t("Cancel")));
     box.append(el("div", { class: "request" },
-      el("div", { class: "row" }, el("label", { class: "row grow" }, on, el("strong", {}, p.name)), el("span", { class: "muted" }, states[p.state] || p.state)),
+      el("div", { class: "row" }, el("label", { class: "row grow" }, on, el("strong", {}, p.name)),
+        el("span", { class: "pill " + ({ ready: "ok", playing: "ok", paused: "ok", unavailable: "b" }[p.state] || "n") }, stateText(states[p.state] || p.state))),
       el("div", { class: "row", style: { marginTop: "6px" } },
         el("span", { class: "muted grow" }, p.password_set ? t("Password set") : t("No password")),
         el("button", { onclick: () => { editor.style.display = ""; password.focus(); } }, p.password_set ? t("Change password") : t("Set password")),
@@ -2793,42 +3016,27 @@ function renderIntercom(view) {
   const serverList = () => (ic.servers || []).map((s) => ({ id: s.id, name: s.name, server: s.server, user: s.user }));
   const devices = () => (ic.contacts || []).map((c) => ({ ...c, open: keepOpen(c.open) }));
   const change = (id, fields) => save({ doors: doors().map((x) => (x.id === id ? { ...x, ...fields } : x)) });
-  const status = !ic.enabled ? t("Off") : !ic.installed ? t("Asterisk is not installed in this add-on") : ic.running ? t("● Running") : t("Starting…");
+  const status = !ic.enabled ? el("span", { class: "pill n" }, t("Off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
+    : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   const enabled = el("input", { type: "checkbox", checked: ic.enabled, onchange: () => save({ enabled: enabled.checked }) });
   view.append(el("div", { class: "box" }, el("h3", {}, t("Intercom")),
     el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under External SIP servers.")),
     el("div", { class: "form" },
-      el("label", {}, t("On")), el("div", { class: "row" }, enabled, el("span", { class: "muted" }, status)),
+      el("label", {}, t("On")), el("div", { class: "row" }, enabled, status),
       el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
       el("label", {}, t("Test")), el("span", { class: "muted" }, t("Call {0} from a door: what you say comes back (echo), to check the sound's way.", ic.echo)),
       el("label", {}, t("SIP log")), el("label", { class: "row" },
         el("input", { type: "checkbox", checked: !!ic.sip_log, onchange: (e) => save({ sip_log: e.target.checked }) }),
         el("span", { class: "muted" }, t("Every SIP message in the add-on's log, to find why a call fails. Leave it off otherwise."))))));
-  // Which panels ring: all (also those paired later), or those ticked. [onChange] saves at
-  // once; else value() is read when saved.
-  const ringsField = (panels, onChange) => {
-    let now = panels == null ? null : [...panels];
-    const all = el("input", { type: "checkbox", checked: now == null });
-    const ticks = ic.panels.map((p) => el("input", { type: "checkbox", checked: now == null || now.includes(p.id), disabled: now == null,
-      onchange: () => { now = ic.panels.filter((q, i) => ticks[i].checked).map((q) => q.id); if (onChange) onChange(now); } }));
-    all.onchange = () => {
-      now = all.checked ? null : ic.panels.map((p) => p.id);
-      ticks.forEach((b) => { b.disabled = all.checked; b.checked = true; });
-      if (onChange) onChange(now);
-    };
-    const rows = el("div", { class: "form", style: { marginTop: "6px" } },
-      el("label", {}, t("Rings")), el("div", {}, el("label", { class: "row" }, all, t("All panels")),
-        ...ic.panels.map((p, i) => el("label", { class: "row" }, ticks[i], p.name))));
-    return { rows, value: () => now };
-  };
+  const ringsField = (panels, onChange) => ringsFor(ic, panels, onChange);
   const servers = ic.servers || [];
   // The add-on's own server: doors that register with it.
   const box = el("div", { class: "box" }, el("h3", {}, t("This add-on's SIP server")),
     el("p", { class: "muted" }, t("A door station (or a phone, for a test) registers here with the account made for it.")));
   if (!ic.doors.length) box.append(el("p", { class: "muted" }, t("No doors yet.")));
   for (const d of ic.doors) {
-    const state = d.registered ? t("● Registered from {0}", d.registered) : t("○ Not registered");
-    const card = fold(`door:${d.id}`, [el("strong", { class: "grow" }, d.name), el("span", { class: "muted" }, state)],
+    const state = d.registered ? el("span", { class: "pill ok", title: d.registered }, t("Registered")) : el("span", { class: "pill w" }, t("Not registered yet"));
+    const card = fold(`door:${d.id}`, [el("span", { class: "ico v" }, icon("mdi:doorbell-video")), el("strong", { class: "grow" }, d.name), state],
       el("div", { class: "form", style: { marginTop: "6px" } },
         el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
         el("label", {}, t("Password")), hiddenValue(async () => d.password)),
@@ -2851,7 +3059,7 @@ function renderIntercom(view) {
     box.append(card);
   }
   box.append(el("div", { class: "row", style: { marginTop: "8px" } },
-    el("button", { class: "solid", onclick: () => addDoorSheet(ic, doors) }, "+ " + t("Add door"))));
+    el("button", { class: "primary", onclick: () => addDoorSheet(ic, doors) }, icon("mdi:plus"), t("Add door"))));
   view.append(box);
   // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
   // their devices are set up under each by number: called by name from the panels, named
@@ -2896,11 +3104,11 @@ function renderIntercom(view) {
   const ext = el("div", { class: "box" }, el("h3", {}, t("External SIP servers")),
     el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add the server's devices with their numbers.")));
   for (const s of servers) {
-    const state = s.registration === "Registered" ? t("● Linked to {0}", s.server) : t("○ Not linked") + (s.registration ? ` (${s.registration})` : "");
+    const state = s.registration === "Registered" ? stateText(t("● Linked to {0}", s.server)) : stateText(t("○ Not linked")) + (s.registration ? ` (${s.registration})` : "");
     const fields = serverFields(s);
     const mine = devices().filter((c) => c.via === s.id);
-    const card = fold(`server:${s.id}`, [el("strong", { class: "grow" }, s.name),
-      el("span", { class: "muted" }, t("{0} devices", mine.length) + " · " + state)],
+    const card = fold(`server:${s.id}`, [el("strong", { class: "grow" }, s.name), el("span", { class: "muted" }, t("{0} devices", mine.length)),
+      el("span", { class: "pill " + (s.registration === "Registered" ? "ok" : "w") }, state)],
       fields.rows,
       el("div", { class: "row", style: { marginTop: "6px" } },
         el("button", { class: "solid", onclick: () => save({ servers: serverList().map((x) => (x.id === s.id ? fields.value() : x)) }) }, t("Save")),
@@ -2931,8 +3139,9 @@ function renderIntercom(view) {
   view.append(ext);
   // Panels: ready once connected with the intercom on (their account is made then).
   view.append(el("div", { class: "box" }, el("h3", {}, t("Panels")),
-    ...(ic.panels.length ? ic.panels.map((p) => el("div", { class: "row" }, el("span", { class: "grow" }, p.name),
-      el("span", { class: "muted" }, p.registered ? t("● Ready to ring") : t("○ Not connected to the intercom"))))
+    ...(ic.panels.length ? [el("div", { class: "lst" }, ic.panels.map((p) => el("div", { class: "li" }, el("span", { class: "ico" }, icon("mdi:tablet-dashboard")),
+      el("div", { class: "m" }, el("b", {}, p.name)),
+      el("span", { class: "pill " + (p.registered ? "ok" : "n") }, stateText(p.registered ? t("● Ready to ring") : t("○ Not connected to the intercom"))))))]
       : [el("p", { class: "muted" }, t("No panels paired."))])));
 }
 
@@ -2945,65 +3154,110 @@ const DOOR_BRANDS = () => [
     tip: t("On the door's page, Network › SIP Server: server type Others, then this address, the user name and the password.") },
   { id: "akuvox", name: "Akuvox", server: "Akuvox", open: { kind: "dtmf", code: "#" },
     tip: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password.") },
-  { id: "other", name: t("Other"), server: "", open: { kind: "none" },
+  { id: "hikvision", name: "Hikvision", server: "Hikvision", open: { kind: "none" },
+    tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
+  { id: "other", name: t("Other SIP"), server: "", open: { kind: "none" },
     tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
 ];
+const BRAND_LINES = () => ({ dahua: "VTO", akuvox: "R20, E12…", hikvision: "DS-KV", other: t("Any SIP door station") });
+
+// Which panels ring: all (also those paired later), or those ticked. [onChange] saves at
+// once; else value() is read when saved.
+function ringsFor(ic, panels, onChange) {
+  let now = panels == null ? null : [...panels];
+  const all = el("input", { type: "checkbox", checked: now == null });
+  const ticks = ic.panels.map((p) => el("input", { type: "checkbox", checked: now == null || now.includes(p.id), disabled: now == null,
+    onchange: () => { now = ic.panels.filter((q, i) => ticks[i].checked).map((q) => q.id); if (onChange) onChange(now); } }));
+  all.onchange = () => {
+    now = all.checked ? null : ic.panels.map((p) => p.id);
+    ticks.forEach((b) => { b.disabled = all.checked; b.checked = true; });
+    if (onChange) onChange(now);
+  };
+  const rows = el("div", { class: "form", style: { marginTop: "6px" } },
+    el("label", {}, t("Rings")), el("div", {}, el("label", { class: "row" }, all, t("All panels")),
+      ...ic.panels.map((p, i) => el("label", { class: "row" }, ticks[i], p.name))));
+  return { rows, value: () => now };
+}
 // The add-on's external server form, started from a brand when the add-door sheet sends the installer there.
 let serverDraft = null;
 
+// Adding a door, in four steps: its brand, how it connects, how it rings and opens, then a test
+// (the account to enter on the door, and whether it has registered). A form only: the door is
+// set up on its own pages by the installer.
+const DOOR_STEPS = () => [t("Brand"), t("Connect"), t("Ring and open"), t("Test")];
 function addDoorSheet(ic, doors) {
-  let brand = DOOR_BRANDS()[0];
-  let own = true;
-  const name = el("input", { placeholder: t("Front door") });
-  const chips = el("div", { class: "chips" });
-  const where = selectEl([["here", t("This add-on's SIP server")], ["server", t("A server of its own")]], "here");
-  const body = el("div");
+  const st = { step: 1, brand: DOOR_BRANDS()[0], name: "", own: true, door: null, panels: null, camera: "", sub: "", open: null };
+  const go = (step) => { st.step = step; draw(); };
   const draw = () => {
-    chips.replaceChildren(...DOOR_BRANDS().map((b) => el("span", { class: "chip" + (b.id === brand.id ? " on" : ""), onclick: () => { brand = b; draw(); } }, b.name)));
-    if (!own) {
-      body.replaceChildren(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under External SIP servers.")),
-        el("div", { class: "row" }, el("button", { class: "solid", onclick: () => {
-          serverDraft = { name: brand.server };
-          icOpen.add("add:server");
-          closeSheet();
-          render();
-          $("extServers")?.scrollIntoView({ behavior: "smooth" });
-        } }, t("Go to External SIP servers")), el("button", { onclick: closeSheet }, t("Cancel"))));
-      return;
-    }
-    const opening = openFields(brand.open);
-    body.replaceChildren(el("p", { class: "muted" }, t("How it opens, as {0} doors usually do: check it before saving.", brand.name)), opening.rows,
-      el("div", { class: "row", style: { marginTop: "12px" } },
-        el("button", { class: "solid", onclick: async () => {
-          const n = name.value.trim();
-          if (!n) { name.focus(); return; }
+    const steps = el("div", { class: "steps" }, DOOR_STEPS().map((n, i) =>
+      el("div", { class: i + 1 === st.step ? "on" : i + 1 < st.step ? "done" : "" }, el("b", {}, i + 1 < st.step ? icon("mdi:check") : String(i + 1)), n)));
+    const foot = (...buttons) => el("div", { class: "actions" }, ...buttons, el("span", { class: "spacer" }),
+      st.step < 4 ? el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")) : null);
+    let body;
+    if (st.step === 1) {
+      body = [el("p", { class: "muted" }, t("Its brand sets how it usually opens, and what to enter on it.")),
+        el("div", { class: "choices" }, DOOR_BRANDS().map((b) => el("button", { type: "button", class: b.id === st.brand.id ? "on" : "",
+          onclick: () => { st.brand = b; st.open = null; draw(); } }, el("b", {}, b.name), el("span", {}, BRAND_LINES()[b.id] || "")))),
+        foot(el("button", { class: "primary", onclick: () => go(2) }, t("Next")))];
+    } else if (st.step === 2) {
+      const name = el("input", { value: st.name, placeholder: t("Front door"), oninput: (e) => { st.name = e.target.value; } });
+      const where = selectEl([["here", t("This add-on's SIP server")], ["server", t("A server of its own")]], st.own ? "here" : "server");
+      where.onchange = () => { st.own = where.value === "here"; draw(); };
+      body = [el("div", { class: "fields" }, el("div", { class: "fld" }, el("label", {}, t("Name")), name),
+        el("div", { class: "fld" }, el("label", {}, t("Registers with")), where))];
+      if (!st.own) {
+        body.push(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under External SIP servers.")),
+          foot(el("button", { class: "primary", onclick: () => {
+            serverDraft = { name: st.brand.server };
+            icOpen.add("add:server");
+            closeSheet();
+            render();
+            $("extServers")?.scrollIntoView({ behavior: "smooth" });
+          } }, t("Go to External SIP servers")), el("button", { onclick: () => go(1) }, t("Back"))));
+      } else {
+        body.push(el("p", { class: "muted" }, t("The add-on makes its account: you enter it on the door at the last step.")),
+          foot(el("button", { class: "primary", onclick: () => { if (!st.name.trim()) { name.focus(); return; } go(3); } }, t("Next")),
+            el("button", { onclick: () => go(1) }, t("Back"))));
+      }
+      setTimeout(() => name.focus());
+    } else if (st.step === 3) {
+      const rings = ringsFor(ic, st.panels, (v) => { st.panels = v; });
+      const cam = cameraSelect(st.camera);
+      const sub = cameraSelect(st.sub);
+      const opening = openFields(st.open || st.brand.open);
+      const keep = () => { st.panels = rings.value(); st.camera = cam.value; st.sub = sub.value; st.open = opening.value(); };
+      body = [rings.rows,
+        el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
+        el("p", { class: "muted" }, t("How it opens, as {0} doors usually do: check it before saving.", st.brand.name)), opening.rows,
+        foot(el("button", { class: "primary", onclick: async () => {
+          keep();
           const before = new Set(ic.doors.map((x) => x.id));
-          const r = await put("api/intercom", { doors: [...doors(), { name: n, open: opening.value() }] });
+          const r = await put("api/intercom", { doors: [...doors(), { name: st.name.trim(), panels: st.panels, camera: st.camera || null, camera_sub: st.sub || null, open: st.open }] });
           if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
           intercom = r.body;
-          const added = intercom.doors.find((x) => !before.has(x.id));
-          if (added) icOpen.add(`door:${added.id}`);
+          st.door = intercom.doors.find((x) => !before.has(x.id)) || null;
+          if (st.door) icOpen.add(`door:${st.door.id}`);
           render();
-          if (added) doorReady(intercom, added, brand);
-        } }, t("Add door")), el("button", { onclick: closeSheet }, t("Cancel"))));
+          go(4);
+        } }, t("Add door")), el("button", { onclick: () => { keep(); go(2); } }, t("Back")))];
+    } else {
+      const d = (intercom?.doors || []).find((x) => x.id === st.door?.id) || st.door;
+      body = d ? [el("p", { class: "muted" }, st.brand.tip),
+        el("div", { class: "form" },
+          el("label", {}, t("SIP server")), el("div", {}, ...(intercom.addresses.length ? intercom.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${intercom.sip_port}`)))),
+          el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
+          el("label", {}, t("Password")), hiddenValue(async () => d.password),
+          el("label", {}, t("Status")), el("div", { class: "row" },
+            d.registered ? el("span", { class: "pill ok" }, stateText(t("● Registered from {0}", d.registered))) : el("span", { class: "pill w" }, t("Waiting for the door to register…")),
+            el("button", { class: "sm", onclick: async () => { await loadIntercom(); render(); draw(); } }, icon("mdi:refresh"), t("Check again")))),
+        el("p", { class: "muted" }, t("Then ring from the door: the panels that ring show it, with its camera.")),
+        foot(el("button", { class: "primary", onclick: closeSheet }, t("Done")))]
+        : [el("p", {}, t("{0} added", st.name)), foot(el("button", { class: "primary", onclick: closeSheet }, t("Done")))];
+    }
+    sheet(el("h3", {}, t("Add door")), steps, ...body);
+    $("veil").firstChild.style.width = "min(720px, 94vw)";
   };
-  where.onchange = () => { own = where.value === "here"; draw(); };
   draw();
-  sheet(el("h3", {}, t("Add door")),
-    el("div", { class: "form" }, el("label", {}, t("Brand")), chips, el("label", {}, t("Name")), name, el("label", {}, t("Registers with")), where),
-    body);
-  name.focus();
-}
-
-// The new door's account, and what to enter on the door.
-function doorReady(ic, door, brand) {
-  sheet(el("h3", {}, t("{0} added", door.name)),
-    el("p", { class: "muted" }, brand.tip),
-    el("div", { class: "form" },
-      el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
-      el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, door.username),
-      el("label", {}, t("Password")), hiddenValue(async () => door.password)),
-    el("div", { class: "row", style: { marginTop: "12px" } }, el("button", { class: "solid", onclick: closeSheet }, t("Done"))));
 }
 
 // A secret shown as dots until Show, and hidden again by Hide. [read] gives it (null: not
@@ -3085,7 +3339,7 @@ function renderDevices(view) {
     const preview = icon(cardIcon(probe()), { style: { fontSize: "22px" } });
     const refreshIcon = () => preview.replaceWith(Object.assign(icon(cardIcon(probe()), { style: { fontSize: "22px" } })));
     table.append(el("tr", {},
-      el("td", {}, preview),
+      el("td", {}, el("span", { class: "ico" }, preview)),
       el("td", {}, e.name),
       el("td", { class: "muted" }, areaName[e.area_id] || "—"),
       types ? el("td", {}, (() => {
@@ -3102,7 +3356,7 @@ function renderDevices(view) {
   view.append(el("div", { class: "box", style: { maxWidth: "1100px" } },
     el("h3", {}, t("Device types")),
     el("p", { class: "muted" }, t("Set each device's type and name once, and every panel shows it with the same icon and name. A blank field takes Home Assistant's.")),
-    chips(domains.map(([v, l]) => [v, l]), devFilter, (v) => { devFilter = v; render(); }),
+    chips(domains.map(([v, l]) => [v, [l, el("span", { class: "n" }, S.catalog.entities.filter((e) => domainOf(e.entity_id) === v).length)]]), devFilter, (v) => { devFilter = v; render(); }),
     el("div", { style: { marginTop: "12px" } }, rows.length ? table : el("p", { class: "muted" }, t("No devices of this kind."))),
     el("div", { class: "row", style: { marginTop: "14px" } }, save)));
 }
@@ -3130,76 +3384,92 @@ function requestNotes(r) {
   return notes.length ? el("div", { style: { marginTop: "4px" } }, notes) : null;
 }
 
+// Pairing, on its own page in three steps (S.pairing; null when none is open).
 // [start] 2: a panel paired already (set up over adb), from its name and rooms.
 function wizard(req, start = 1) {
-  const st = { step: start, pid: req.panel_id, name: req.name || t("Panel"), area: "", rooms: new Set() };
-  const bar = () => el("div", { class: "steps" }, [1, 2, 3].map((n) => el("span", { class: n <= st.step ? "done" : "" })));
-  function show() {
-    if (st.step === 1) {
-      sheet(bar(), el("h3", {}, t("1. Approve")),
-        el("p", { class: "muted" }, t("Approve only if this code is the one on the panel.")),
-        el("div", { class: "bigcode" }, req.code),
-        el("p", { class: "muted", style: { textAlign: "center" } }, `${req.name || ""} ${req.model ? "· " + req.model : ""}`),
-        requestNotes(req),
-        el("div", { class: "actions" },
-          el("button", { class: "solid", onclick: async () => {
-            const r = await post(`api/pending/${enc(req.request_id)}/approve`);
-            if (r.status === 409) { alert(t("Waiting for the panel…")); return; }
-            if (!r.ok) { alert(t("The request expired. The panel will ask to pair again.")); closeSheet(); refresh(); return; }
-            st.pid = r.body.panel_id || st.pid;
-            st.step = 2; show(); refresh();
-          } }, t("Code matches, approve")),
-          el("button", { onclick: async () => { await post(`api/pending/${enc(req.request_id)}/reject`); closeSheet(); refresh(); } }, t("Reject")),
-          el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Later"))));
-      return;
-    }
-    if (st.step === 2) {
-      const name = el("input", { value: st.name, oninput: (e) => { st.name = e.target.value; } });
-      const place = selectEl([["", t("— Choose —")], ...S.catalog.areas.map((a) => [a.id, a.name])], st.area);
-      place.onchange = () => { st.area = place.value; if (st.area) st.rooms.add(st.area); show(); };
-      const floors = [...S.catalog.floors, { id: null, name: S.catalog.floors.length ? t("No floor") : t("Rooms") }];
-      const boxes = floors.map((f) => {
-        const areas = S.catalog.areas.filter((a) => (a.floor_id || null) === f.id);
-        if (!areas.length) return null;
-        return el("div", { class: "floorbox" }, el("b", {}, f.name), el("div", { class: "checks" }, areas.map((a) =>
-          el("label", {}, el("input", { type: "checkbox", checked: st.rooms.has(a.id), onchange: (e) => { e.target.checked ? st.rooms.add(a.id) : st.rooms.delete(a.id); } }),
-            a.name, el("span", { class: "muted" }, `(${controlsIn(a.id).length})`)))));
-      });
-      sheet(bar(), el("h3", {}, t("2. Name and rooms")),
-        field(t("Panel name"), name),
-        field(t("Where it is mounted"), place),
-        field(t("Rooms on the panel (each with its devices)"), el("div", {}, boxes)),
-        el("div", { class: "actions" },
-          el("button", { class: "solid", onclick: () => { if (!st.rooms.size) { alert(t("Choose at least one room.")); return; } st.step = 3; show(); } }, t("Next")),
-          el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Later"))));
-      return;
-    }
-    // Step 3: build the layout and send it.
-    const layout = { schema: 5, version: 1, pages: [] };
-    const ordered = S.catalog.areas.map((a) => a.id).filter((id) => st.rooms.has(id));
-    if (st.area && ordered.includes(st.area)) ordered.splice(ordered.indexOf(st.area), 1), ordered.unshift(st.area);
-    addRoomPages(layout, ordered);
-    const count = layout.pages.reduce((n, p) => n + p.cards.length, 0);
-    sheet(bar(), el("h3", {}, t("3. Send")),
-      el("p", {}, t("{0} rooms, {1} cards.", layout.pages.length, count)),
-      el("ul", {}, layout.pages.map((p) => el("li", {}, `${p.title}: ${p.cards.length}`))),
-      el("p", { class: "muted" }, t("You can change everything afterwards in Design.")),
-      el("div", { class: "actions" },
-        el("button", { class: "solid", onclick: async () => {
-          const pid = st.pid;
-          if (st.name.trim()) await post(`api/panels/${enc(pid)}/rename`, { name: st.name.trim() });
-          if (st.area) await post(`api/panels/${enc(pid)}/area`, { area_id: st.area });
-          await put(`api/editor/panels/${enc(pid)}/draft`, { layout, base_version: null });
-          const r = await post(`api/editor/panels/${enc(pid)}/send`, { force: true });
-          closeSheet();
-          await refresh(); await loadEditor();
-          if (!r.ok) { alert(t("Not sent: ") + (r.body?.error || r.status)); }
-          else toast(r.body.online ? t("The panel is ready.") : t("Sent. The panel gets it when it connects."));
-          openPanel(pid);
-        } }, t("Send to panel")),
-        el("button", { onclick: () => { st.step = 2; show(); } }, t("Back"))));
+  closeSheet();
+  S.pairing = { req, step: start, pid: req.panel_id, name: req.name || t("Panel"), area: "", rooms: new Set() };
+  S.view = { kind: "pair" };
+  render();
+}
+
+async function approvePairing(st) {
+  const r = await post(`api/pending/${enc(st.req.request_id)}/approve`);
+  if (r.status === 409) { alert(t("Waiting for the panel…")); return; }
+  if (!r.ok) { alert(t("The request expired. The panel will ask to pair again.")); S.pairing = null; await refresh(); render(); return; }
+  st.pid = r.body.panel_id || st.pid;
+  st.step = 2;
+  await refresh();
+  render();
+}
+
+const PAIR_STEPS = () => [t("Approve"), t("Name and rooms"), t("Send")];
+
+function pairSteps(view, st) {
+  // The request as the hub has it now: its code may have come since.
+  const req = S.overview.pending.find((r) => r.request_id === st.req.request_id) || st.req;
+  st.req = req;
+  const later = () => { S.pairing = null; render(); };
+  view.append(pageHead(t("Pair a panel"), [st.name, req.model ? " · " + req.model : ""], el("button", { class: "quiet", onclick: later }, t("Later"))));
+  view.append(el("div", { class: "steps" }, PAIR_STEPS().map((name, i) =>
+    el("div", { class: i + 1 === st.step ? "on" : i + 1 < st.step ? "done" : "" }, el("b", {}, i + 1 < st.step ? icon("mdi:check") : String(i + 1)), name))));
+  const box = el("div", { class: "box", style: { maxWidth: "760px" } });
+  view.append(box);
+  if (st.step === 1) {
+    box.append(el("h3", {}, t("Approve")),
+      el("p", { class: "muted" }, t("Approve only if this code is the one on the panel.")),
+      req.code ? el("div", { class: "bigcode" }, req.code) : el("p", { class: "muted" }, t("Waiting for the panel…")),
+      el("div", {}, requestNotes(req)),
+      el("div", { class: "row", style: { marginTop: "14px" } },
+        el("button", { class: "primary", disabled: !req.code, onclick: () => approvePairing(st) }, icon("mdi:check"), t("Code matches, approve")),
+        el("button", { onclick: async () => { await post(`api/pending/${enc(req.request_id)}/reject`); S.pairing = null; await refresh(); render(); } }, t("Reject"))));
+    return;
   }
-  show();
+  if (!S.catalog) { box.append(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); loadCatalog().then(render); return; }
+  if (st.step === 2) {
+    const name = el("input", { value: st.name, oninput: (e) => { st.name = e.target.value; } });
+    const place = selectEl([["", t("— Choose —")], ...S.catalog.areas.map((a) => [a.id, a.name])], st.area);
+    place.onchange = () => { st.area = place.value; if (st.area) st.rooms.add(st.area); render(); };
+    const floors = [...S.catalog.floors, { id: null, name: S.catalog.floors.length ? t("No floor") : t("Rooms") }];
+    const boxes = floors.map((f) => {
+      const areas = S.catalog.areas.filter((a) => (a.floor_id || null) === f.id);
+      if (!areas.length) return null;
+      return el("div", { class: "floorbox" }, el("b", {}, f.name), el("div", { class: "checks" }, areas.map((a) =>
+        el("label", {}, el("input", { type: "checkbox", checked: st.rooms.has(a.id), onchange: (e) => { e.target.checked ? st.rooms.add(a.id) : st.rooms.delete(a.id); } }),
+          a.name, el("span", { class: "muted" }, `(${controlsIn(a.id).length})`)))));
+    });
+    box.append(el("h3", {}, t("Name and rooms")),
+      el("div", { class: "fields" }, el("div", { class: "fld" }, el("label", {}, t("Panel name")), name), el("div", { class: "fld" }, el("label", {}, t("Where it is mounted")), place)),
+      el("h4", {}, t("Rooms on the panel (each with its devices)")), el("div", {}, boxes),
+      el("div", { class: "row", style: { marginTop: "16px" } },
+        el("button", { class: "primary", onclick: () => { if (!st.rooms.size) { alert(t("Choose at least one room.")); return; } st.step = 3; render(); } }, t("Next"))));
+    return;
+  }
+  // Step 3: build the layout and send it.
+  const layout = { schema: 5, version: 1, pages: [] };
+  const ordered = S.catalog.areas.map((a) => a.id).filter((id) => st.rooms.has(id));
+  if (st.area && ordered.includes(st.area)) ordered.splice(ordered.indexOf(st.area), 1), ordered.unshift(st.area);
+  addRoomPages(layout, ordered);
+  const count = layout.pages.reduce((n, p) => n + p.cards.length, 0);
+  box.append(el("h3", {}, t("Send")),
+    el("p", {}, t("{0} rooms, {1} cards.", layout.pages.length, count)),
+    el("div", { class: "lst" }, layout.pages.map((p) => el("div", { class: "li" }, el("span", { class: "ico" }, icon(p.icon || "mdi:door")),
+      el("div", { class: "m" }, el("b", {}, p.title)), el("span", { class: "pill n" }, String(p.cards.length))))),
+    el("p", { class: "muted" }, t("You can change everything afterwards in Design.")),
+    el("div", { class: "row", style: { marginTop: "14px" } },
+      el("button", { class: "primary", onclick: async () => {
+        const pid = st.pid;
+        if (st.name.trim()) await post(`api/panels/${enc(pid)}/rename`, { name: st.name.trim() });
+        if (st.area) await post(`api/panels/${enc(pid)}/area`, { area_id: st.area });
+        await put(`api/editor/panels/${enc(pid)}/draft`, { layout, base_version: null });
+        const r = await post(`api/editor/panels/${enc(pid)}/send`, { force: true });
+        S.pairing = null;
+        await refresh(); await loadEditor();
+        if (!r.ok) { alert(t("Not sent: ") + (r.body?.error || r.status)); }
+        else toast(r.body.online ? t("The panel is ready.") : t("Sent. The panel gets it when it connects."));
+        openPanel(pid);
+      } }, icon("mdi:send"), t("Send to panel")),
+      el("button", { onclick: () => { st.step = 2; render(); } }, t("Back"))));
 }
 
 // ---------- wiring ----------
@@ -3217,8 +3487,8 @@ async function refresh() {
     const box = $("appbox");
     const p = S.overview.panels.find((x) => x.id === S.view.pid);
     if (box && p) box.replaceWith(appBox(p));
-    // The home page shows every panel's state: drawn again with it.
-    if (S.view.kind === "home" && $("veil").hidden) renderView();
+    // The pages that show every panel's state: drawn again with it.
+    if (["home", "panels", "pair"].includes(S.view.kind) && $("veil").hidden && !(S.view.kind === "pair" && S.pairing?.step > 1)) renderView();
   }
   if (S.view.kind === "panel" && !S.overview.panels.some((p) => p.id === S.view.pid)) { S.view = { kind: "home" }; renderView(); }
 }
@@ -3234,14 +3504,18 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("veil
 $("menuBtn").onclick = () => document.body.classList.toggle("navopen");
 $("navveil").onclick = () => document.body.classList.remove("navopen");
 $("nav").addEventListener("click", (e) => { if (e.target.closest(".navitem, button")) document.body.classList.remove("navopen"); });
-for (const id of ["pinWarning", "setAside", "integrationWarning"]) {
-  $(id).addEventListener("click", (e) => { if (!e.target.closest("button")) $(id).classList.toggle("open"); });
-}
+$("bell").onclick = () => { $("notes").hidden = !$("notes").hidden; };
+$("bell").title = t("Notifications");
+$("notesNone").textContent = t("Nothing needs your attention.");
+$("projChip").onclick = () => openProject("general");
+document.addEventListener("click", (e) => { if (!e.target.closest("#notes, #bell")) $("notes").hidden = true; });
 
 (async () => {
   const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
   FIXTURES = await fetch(ASSETS + "fixtures.json").then((r) => r.json()).catch(() => null);
   CODEPOINTS = cp;
+  $("logo").replaceChildren(icon("mdi:tablet-dashboard"));
+  $("bell").prepend(icon("mdi:bell-outline"));
   const reg = await api("api/editor/cards");
   if (reg.ok) R = reg.body;
   await Promise.all([loadOverview(), loadEditor(), loadCatalog(false), loadSite()]);
