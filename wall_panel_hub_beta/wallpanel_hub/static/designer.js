@@ -3006,6 +3006,9 @@ function packageBox(a) {
   const ok = count((s) => s === "installed");
   const way = count((s) => PKG_WAY.includes(s));
   const not = count((s) => PKG_NOT.includes(s));
+  // From a repository: on the panels picked for it only, never "all"; none until they are picked.
+  const picked = !!a.source;
+  const unpicked = picked && !a.remove && !(a.panels || []).length;
   const facts = a.managed_only ? [a.package, t("already on the panels")]
     : [a.package, a.version_name && `${a.version_name} (${a.version_code})`, a.files && t("{0} files", a.files), a.size && mb(a.size),
       a.min_sdk && t("Android API {0}+", a.min_sdk), a.abis?.length && a.abis.join(", ")];
@@ -3025,7 +3028,13 @@ function packageBox(a) {
       await loadPackages();
       render();
     } }, t("Update"))) : null,
+  !open && !job && !a.update && unpicked ? el("button", { class: "solid", onclick: (e) => {
+    e.stopPropagation();
+    S.openPkg.add(a.package);
+    render();
+  } }, icon("mdi:tablet-dashboard"), " ", t("Choose panels")) : null,
   el("div", { class: "sum" },
+    unpicked ? el("span", { class: "muted" }, "○ ", t("On no panel yet")) : null,
     a.missing ? el("span", { style: { color: "var(--danger)" } }, "● ", t("The file is not here: send it again")) : null,
     ok ? el("span", { style: { color: "var(--ok)" } }, "● ", t("{0} installed", ok)) : null,
     way ? el("span", { style: { color: "var(--accent)" } }, "● ", a.remove ? t("Being removed") : t("{0} on its way", way)) : null,
@@ -3033,12 +3042,12 @@ function packageBox(a) {
   icon(open ? "mdi:chevron-up" : "mdi:chevron-down", { class: "foldicon" }));
   if (!open) return el("div", { class: "box" }, head);
 
-  // Its panels: all (those added later too), or chosen ones.
-  let chosen = a.panels === null ? null : new Set(a.panels);
+  // Its panels: all (those added later too), or chosen ones. An app from a repository: chosen ones only.
+  let chosen = a.panels === null && !picked ? null : new Set(a.panels || []);
   const opts = { ...a.options };
   const chips = el("div", { class: "chips" });
   const drawChips = () => chips.replaceChildren(
-    el("span", { class: "chip" + (chosen === null ? " on" : ""), onclick: () => { chosen = chosen === null ? new Set() : null; drawChips(); } }, t("All panels")),
+    ...(picked ? [] : [el("span", { class: "chip" + (chosen === null ? " on" : ""), onclick: () => { chosen = chosen === null ? new Set() : null; drawChips(); } }, t("All panels"))]),
     ...panels.map((p) => el("span", { class: "chip" + (chosen === null || chosen.has(p.id) ? " on" : ""), onclick: () => {
       if (chosen === null) chosen = new Set(panels.map((x) => x.id));
       if (chosen.has(p.id)) chosen.delete(p.id); else chosen.add(p.id);
@@ -3068,7 +3077,7 @@ function packageBox(a) {
         const r = await put(path, { panels: chosen === null ? null : [...chosen], options: opts });
         if (!r.ok) { msg.className = "msg error"; msg.textContent = t("Not saved: ") + (r.body?.error || r.status); return; }
         await loadPackages();
-        toast(t("Saved: its panels get it."));
+        toast(picked ? t("Saved: the panels picked install it.") : t("Saved: its panels get it."));
         render();
       } }, t("Save")),
       el("span", { class: "spacer" }),
@@ -3083,9 +3092,11 @@ function packageBox(a) {
         render();
       } }, icon("mdi:delete-outline"), " ", t("Remove from panels")));
   return el("div", { class: "box" }, head,
-    a.remove ? null : el("div", { class: "sec" }, t("Panels")),
+    a.remove ? null : el("div", { class: "sec" }, a.managed_only ? t("Panels") : t("Install on")),
     a.remove ? null : chips,
-    a.remove ? null : el("p", { class: "muted", style: { margin: "6px 0 0" } }, t("A panel taken out keeps the app as it is.")),
+    a.remove ? null : el("p", { class: "muted", style: { margin: "6px 0 0" } }, picked
+      ? t("Pick the panels to install it on, then Save. Only these install it, and its updates reach only them. A panel taken out keeps the app as it is.")
+      : t("A panel taken out keeps the app as it is.")),
     el("div", { class: "sec" }, t("On each panel")),
     rows.length ? el("table", {}, el("tr", {}, el("th", {}, t("Panel")), el("th", {}, t("State")), el("th", {})), ...rows)
       : el("p", { class: "muted" }, t("On no panel.")),
@@ -3145,6 +3156,8 @@ function repoSheet(tab) {
   const add = async (kind, ref) => {
     const r = await post("api/repos/add", { kind, ref });
     if (!r.ok) { alert(t("Not added: ") + (r.body?.error || r.status)); return; }
+    if (kind === "fdroid") S.openPkg.add(ref);
+    toast(t("Into the library only: no panel gets it until you choose its panels there."));
     await loadPackages();
     draw();
   };
@@ -3254,7 +3267,7 @@ function repoSheet(tab) {
         st.repos.token_set ? el("button", { onclick: () => saveToken(null) }, t("Clear")) : null),
       el("div", { class: "sec" }, t("Updates")),
       el("div", { class: "row" }, el("span", { class: "muted", style: { flex: "1" } },
-        t("Checked every 6 hours. A newer version shows in the library with Update; nothing installs by itself."),
+        t("Checked every 6 hours. A newer version shows in the library with Update, and is downloaded only then; the panels that have the app install it, and no other."),
         checked ? " " + t("Last checked {0}.", checked) : ""),
       el("button", { onclick: async (e) => {
         e.target.disabled = true;
@@ -3270,6 +3283,8 @@ function repoSheet(tab) {
     el("button", { class: "quiet", title: t("Close"), onclick: closeSheet }, icon("mdi:close"))),
   el("div", { class: "alert", style: { marginTop: "10px" } }, icon("mdi:shield-alert-outline"),
     el("div", { class: "tx" }, t("Apps from added repositories are not checked by us. Add only what you trust: they run on the panels."))),
+  el("p", { class: "muted", style: { margin: "10px 0 0" } }, icon("mdi:information-outline"), " ",
+    t("Add to library puts the app in the library only: no panel gets it. Then choose its panels in the library, and only those install it.")),
   tabsEl, body);
   $("veil").onclick = () => { closeSheet(); render(); };
   draw();

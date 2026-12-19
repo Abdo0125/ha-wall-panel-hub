@@ -1,5 +1,5 @@
 name: Dar Hub Beta
-version: "0.77.0"
+version: "0.77.1"
 slug: wall_panel_hub_beta
 stage: experimental
 description: "Beta, for testing: the next Dar Hub before it reaches the stable add-on. Run one of the two, never both: they use the same ports, and panels paired with one are not paired with the other"

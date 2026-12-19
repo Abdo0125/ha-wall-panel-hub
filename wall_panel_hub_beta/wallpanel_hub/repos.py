@@ -2,9 +2,10 @@
 docs/app-repos-plan.md).
 
 The installer browses them from the Apps page and adds an app to the library; the hub downloads
-it, checks it as an uploaded file is checked, and the panels install it as any other (silently
-where the panel app is Android's device owner, with a tap on the panel elsewhere). Nothing comes
-by itself: a newer version is shown, and downloaded when the installer asks for it.
+it and checks it as an uploaded file is checked. It goes on no panel then: the installer picks its
+panels later, in the library, and only those install it (silently where the panel app is Android's
+device owner, with a tap on the panel elsewhere). A newer version is shown, and downloaded when the
+installer asks for it; then the panels that have the app install it by themselves, and no other.
 
 - F-Droid: its official repository only. Its index (index-v1.jar, some 19 MB holding some 80 MB of
   JSON) is downloaded at most once a day, and not again while unchanged (its ETag); it is read one
@@ -277,6 +278,7 @@ class Repos:
         self.jobs: dict[str, dict] = {}
         self._tasks: set[asyncio.Task] = set()
         self.checked = 0
+        library.picked = self._fill_soon
 
     # ---- what is set ----
 
@@ -636,17 +638,29 @@ class Repos:
                 await self._github_latest(r["repo"], force=force)
         self.checked = time.time()
         for e in list(self.library.apps):
-            if e.get("remove") or not e.get("variants") or e.get("files") or not e.get("source") or self.available(e):
-                continue
-            if any(self.library.variant_for(e, pid) is None for pid in self.library.targets(e)):
-                try:
-                    candidates, _ = await self._candidates(e["source"])
-                    have = {a for v in e["variants"] for a in v["abis"]}
-                    if any(set(c["abis"]) - have for c in choose(candidates, self._panels_abis())):
-                        self.start(e["package"], e["package"], lambda job, s=e["source"], p=e["package"]:
-                                   self._fetch(s, job, newer=False, package=p))
-                except Refused as err:
-                    log.info("%s: no file for a new panel's processor: %s", e["package"], err)
+            await self.fill(e["package"])
+
+    def _fill_soon(self, package: str) -> None:
+        """[fill], in the background: the page's save does not wait for a repository."""
+        task = asyncio.create_task(self.fill(package))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def fill(self, package: str) -> None:
+        """For an app with one .apk per processor: the file a panel picked for it needs, of the same
+        release, when none of those here runs on it."""
+        e = self.library.get(package)
+        if e is None or e.get("remove") or not e.get("variants") or e.get("files") or not e.get("source") \
+                or self.available(e) or self.jobs.get(package, {}).get("state") == "downloading":
+            return
+        if any(self.library.variant_for(e, pid) is None for pid in self.library.targets(e)):
+            try:
+                candidates, _ = await self._candidates(e["source"])
+                have = {a for v in e["variants"] for a in v["abis"]}
+                if any(set(c["abis"]) - have for c in choose(candidates, self._panels_abis())):
+                    self.start(package, package, lambda job, s=e["source"]: self._fetch(s, job, newer=False, package=package))
+            except Refused as err:
+                log.info("%s: no file for a picked panel's processor: %s", package, err)
 
     async def run(self) -> None:
         await asyncio.sleep(120)

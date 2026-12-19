@@ -10,6 +10,14 @@ const LANG = (() => {
 })();
 const I18N = {
  "ar": {
+  "Add to library puts the app in the library only: no panel gets it. Then choose its panels in the library, and only those install it.": "«إضافة إلى المكتبة» تضع التطبيق في المكتبة فقط، ولا تصل إلى أي شاشة. ثم اختر شاشاته في المكتبة، فتثبّته تلك الشاشات وحدها.",
+  "Checked every 6 hours. A newer version shows in the library with Update, and is downloaded only then; the panels that have the app install it, and no other.": "يُفحص كل 6 ساعات. تظهر النسخة الأحدث في المكتبة مع زر تحديث، ولا تُنزَّل إلا عندها؛ ثم تثبّتها الشاشات التي عليها التطبيق، ولا غيرها.",
+  "Choose panels": "اختر الشاشات",
+  "Install on": "التثبيت على",
+  "Into the library only: no panel gets it until you choose its panels there.": "في المكتبة فقط: لا تصل إلى أي شاشة حتى تختار شاشاتها هناك.",
+  "On no panel yet": "ليس على أي شاشة بعد",
+  "Pick the panels to install it on, then Save. Only these install it, and its updates reach only them. A panel taken out keeps the app as it is.": "اختر الشاشات التي يُثبَّت عليها، ثم احفظ. هذه وحدها تثبّته، وتحديثاته تصلها وحدها. والشاشة التي تُزال تبقي التطبيق كما هو.",
+  "Saved: the panels picked install it.": "حُفظ: الشاشات المختارة تثبّته.",
   "A code sent during the call": "رمز يُرسل أثناء المكالمة",
   "Advanced": "متقدم",
   "Dahua, Akuvox, Hikvision or any SIP door": "داهوا أو أكوفوكس أو هيكفيجن أو أي باب يدعم SIP",
@@ -56,7 +64,6 @@ const I18N = {
   "Add to library": "إضافة إلى المكتبة",
   "Apps from added repositories are not checked by us. Add only what you trust: they run on the panels.": "تطبيقات المستودعات المضافة لا نفحصها نحن. أضف ما تثق به فقط: فهي تعمل على الشاشات.",
   "Check now": "افحص الآن",
-  "Checked every 6 hours. A newer version shows in the library with Update; nothing installs by itself.": "يُفحص كل 6 ساعات. النسخة الأحدث تظهر في المكتبة مع زر تحديث، ولا يُثبَّت شيء وحده.",
   "Clear": "مسح",
   "Dismiss": "إخفاء",
   "Downloading…": "يُنزَّل…",
@@ -910,6 +917,14 @@ const I18N = {
   "This panel's Android is too old for the app this add-on carries: it needs Android 9 or later.": "أندرويد هذه الشاشة أقدم من أن يأخذ التطبيق الذي يحمله هذا الـ add-on: يحتاج أندرويد 9 فما فوق."
  },
  "fr": {
+  "Add to library puts the app in the library only: no panel gets it. Then choose its panels in the library, and only those install it.": "Ajouter à la bibliothèque met l'application dans la bibliothèque seulement : aucun écran ne la reçoit. Choisissez ensuite ses écrans dans la bibliothèque, et seuls ceux-là l'installent.",
+  "Checked every 6 hours. A newer version shows in the library with Update, and is downloaded only then; the panels that have the app install it, and no other.": "Vérifié toutes les 6 heures. Une version plus récente apparaît dans la bibliothèque avec Mettre à jour, et n'est téléchargée qu'alors ; les écrans qui ont l'application l'installent, et aucun autre.",
+  "Choose panels": "Choisir les écrans",
+  "Install on": "Installer sur",
+  "Into the library only: no panel gets it until you choose its panels there.": "Dans la bibliothèque seulement : aucun écran ne la reçoit tant que vous n'y choisissez pas ses écrans.",
+  "On no panel yet": "Sur aucun écran pour l'instant",
+  "Pick the panels to install it on, then Save. Only these install it, and its updates reach only them. A panel taken out keeps the app as it is.": "Choisissez les écrans où l'installer, puis Enregistrer. Seuls ceux-là l'installent, et ses mises à jour n'atteignent qu'eux. Un écran retiré garde l'application telle quelle.",
+  "Saved: the panels picked install it.": "Enregistré : les écrans choisis l'installent.",
   "A code sent during the call": "Un code envoyé pendant l'appel",
   "Advanced": "Avancé",
   "Dahua, Akuvox, Hikvision or any SIP door": "Dahua, Akuvox, Hikvision ou toute porte SIP",
@@ -956,7 +971,6 @@ const I18N = {
   "Add to library": "Ajouter à la bibliothèque",
   "Apps from added repositories are not checked by us. Add only what you trust: they run on the panels.": "Les applications des dépôts ajoutés ne sont pas vérifiées par nous. N'ajoutez que ce en quoi vous avez confiance : elles tournent sur les panneaux.",
   "Check now": "Vérifier maintenant",
-  "Checked every 6 hours. A newer version shows in the library with Update; nothing installs by itself.": "Vérifié toutes les 6 heures. Une version plus récente apparaît dans la bibliothèque avec Mettre à jour ; rien ne s'installe tout seul.",
   "Clear": "Effacer",
   "Dismiss": "Masquer",
   "Downloading…": "Téléchargement…",
@@ -1810,6 +1824,14 @@ const I18N = {
   "This panel's Android is too old for the app this add-on carries: it needs Android 9 or later.": "L'Android de cet écran est trop ancien pour l'application que porte ce module : elle demande Android 9 ou plus récent."
  },
  "es": {
+  "Add to library puts the app in the library only: no panel gets it. Then choose its panels in the library, and only those install it.": "Añadir a la biblioteca solo pone la aplicación en la biblioteca: ninguna pantalla la recibe. Luego elige sus pantallas en la biblioteca, y solo esas la instalan.",
+  "Checked every 6 hours. A newer version shows in the library with Update, and is downloaded only then; the panels that have the app install it, and no other.": "Se comprueba cada 6 horas. Una versión más reciente aparece en la biblioteca con Actualizar, y solo entonces se descarga; las pantallas que tienen la aplicación la instalan, y ninguna otra.",
+  "Choose panels": "Elegir pantallas",
+  "Install on": "Instalar en",
+  "Into the library only: no panel gets it until you choose its panels there.": "Solo en la biblioteca: ninguna pantalla la recibe hasta que elijas allí sus pantallas.",
+  "On no panel yet": "En ninguna pantalla todavía",
+  "Pick the panels to install it on, then Save. Only these install it, and its updates reach only them. A panel taken out keeps the app as it is.": "Elige las pantallas donde instalarla y pulsa Guardar. Solo esas la instalan, y sus actualizaciones solo les llegan a ellas. Una pantalla quitada conserva la aplicación tal cual.",
+  "Saved: the panels picked install it.": "Guardado: las pantallas elegidas la instalan.",
   "A code sent during the call": "Un código enviado durante la llamada",
   "Advanced": "Avanzado",
   "Dahua, Akuvox, Hikvision or any SIP door": "Dahua, Akuvox, Hikvision o cualquier puerta SIP",
@@ -1856,7 +1878,6 @@ const I18N = {
   "Add to library": "Añadir a la biblioteca",
   "Apps from added repositories are not checked by us. Add only what you trust: they run on the panels.": "No revisamos las aplicaciones de los repositorios añadidos. Añada solo lo que considere de confianza: se ejecutan en los paneles.",
   "Check now": "Comprobar ahora",
-  "Checked every 6 hours. A newer version shows in the library with Update; nothing installs by itself.": "Se comprueba cada 6 horas. Una versión más reciente aparece en la biblioteca con Actualizar; nada se instala por sí solo.",
   "Clear": "Borrar",
   "Dismiss": "Descartar",
   "Downloading…": "Descargando…",

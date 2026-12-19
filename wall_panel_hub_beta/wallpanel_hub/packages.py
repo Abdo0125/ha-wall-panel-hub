@@ -17,6 +17,11 @@ instead of one for all: its "variants", each with the ABIs it runs on. Each pane
 fits the ABIs it reported, in its order; one that said none gets the first of FALLBACK found.
 Every app keeps who signed it ("signer"): a newer version signed by another key is refused, as
 Android would refuse it on the panels.
+
+An app from a repository goes on no panel when it is added: it waits in the library until the
+installer picks its panels, and then only those install it. Its panels are always a list, never
+"all": its updates reach the panels picked for it, never one paired later. An app sent as a file
+keeps "all" (None) by default.
 """
 
 import asyncio
@@ -138,6 +143,9 @@ class Packages:
         self._lock = asyncio.Lock()
         # Told when a panel's list changed (Gateway.notify_packages).
         self.changed = None
+        # Told when an app's panels changed: an app from a repository may need the file for a
+        # newly picked panel's processor (Repos.fill).
+        self.picked = None
 
     # ---- the list ----
 
@@ -147,6 +155,13 @@ class Packages:
         apps = doc.get("apps") if isinstance(doc, dict) else None
         self.apps = [a for a in apps or [] if isinstance(a, dict) and isinstance(a.get("package"), str)
                      and PACKAGE.fullmatch(a["package"])]
+        # Add-on 0.76.0 sent an app from a repository to all panels: it stays on those paired now,
+        # and no panel paired later gets it.
+        moved = [a for a in self.apps if a.get("source") and a.get("panels") is None]
+        for a in moved:
+            a["panels"] = sorted(self.store.panels)
+        if moved:
+            self._save()
 
     def _save(self) -> None:
         write_json(self.file, {"apps": self.apps})
@@ -257,8 +272,9 @@ class Packages:
             raise Refused("signed with another key than the version here: Android refuses it as an update. "
                           "Remove the app first to install this one")
         keep = {k: v for k, v in (old or {}).items() if k not in ("files", "variants")}
-        entry = {**(keep or {"package": pkg, "panels": None, "options": {}}), **found, "remove": False,
-                 "added": int(time.time())}
+        # New from a repository: on no panel until its panels are picked. An update keeps them.
+        entry = {**(keep or {"package": pkg, "panels": [] if source is not None else None, "options": {}}), **found,
+                 "remove": False, "added": int(time.time())}
         if source is not None:
             entry["source"] = source
         elif old and old.get("source"):
@@ -300,12 +316,19 @@ class Packages:
             panels = body["panels"]
             if panels is not None and (not isinstance(panels, list) or not all(isinstance(p, str) for p in panels)):
                 raise Refused("panels: all, or a list of panels")
+            if panels is None and e.get("source"):
+                raise Refused("an app from a repository goes on the panels picked for it: pick them")
             e["panels"] = None if panels is None else sorted(set(panels) & set(self.store.panels))
         if isinstance(body.get("options"), dict):
             e["options"] = {k: bool(body["options"].get(k)) for k in OPTIONS}
         self._save()
         await self._tell(sorted(set(before) | set(self.targets(e))))
+        self._picked(e, before)
         return self.view(e)
+
+    def _picked(self, e: dict, before: list[str]) -> None:
+        if self.picked is not None and set(self.targets(e)) - set(before):
+            self.picked(e["package"])
 
     async def set_panel(self, package: str, panel_id: str, on: bool) -> None:
         """One panel in or out of an app's panels: from the panel itself (docs/kiosk-plan.md K6, decision 6)."""
@@ -314,10 +337,12 @@ class Packages:
             raise Refused("no such app")
         if on == (panel_id in self.targets(e)):
             return
-        panels = set(self.targets(e)) if e.get("panels") is None else set(e["panels"])
+        before = self.targets(e)
+        panels = set(before) if e.get("panels") is None else set(e["panels"])
         e["panels"] = sorted(panels | {panel_id} if on else panels - {panel_id})
         self._save()
         await self._tell([panel_id])
+        self._picked(e, before)
 
     def for_settings(self, panel_id: str, names: dict[str, str]) -> list[dict]:
         """The managed apps, for a panel's own settings page: whether each is on it, and how."""

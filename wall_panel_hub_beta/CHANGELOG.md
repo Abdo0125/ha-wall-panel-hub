@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.77.1
+
+Apps from a repository go only on the panels picked for them.
+
+- Add to library (F-Droid or GitHub) puts the app in the library only. The add-on downloads and
+  checks its file, but no panel gets it: the library shows it as On no panel yet, with Choose
+  panels.
+- In the library, the app's Install on picks one panel or several (there is no All panels for an
+  app from a repository). Only those panels install it, when it is saved: with no tap where the
+  panel app is Android's device owner, with Confirm on the panel elsewhere. A panel can also pick
+  it in its own Settings > Apps.
+- Updates: a newer version is downloaded only with Update or Update all. Then the panels that have
+  the app install it by themselves, silently where the panel app is the device owner, and no other
+  panel gets it, one paired later included.
+- An app that add-on 0.76.0 sent to all panels stays on the panels paired now; a panel paired
+  later does not get it.
+- An update signed by another key is still refused.
+- An app sent as a file is unchanged: on all panels unless its panels are chosen.
+
 ## 0.77.0
 
 The screen designer and the intercom page in their new look. Carries the panel app 0.88.0.
@@ -32,8 +51,9 @@ Apps from F-Droid and GitHub. Carries the panel app 0.87.0.
 
 - Apps: one Add from a repository button opens a dialog with two tabs. Apps lists F-Droid's apps
   (with search) and the GitHub repositories added; Add to library downloads one into the library,
-  and its panels install it as any other app (with no tap where the panel app is Android's device
-  owner, with Confirm on the panel elsewhere). Repositories turns F-Droid on or off, adds a
+  and every panel then installed it at once (with no tap where the panel app is Android's device
+  owner, with Confirm on the panel elsewhere); since 0.77.1 it goes only on the panels picked for
+  it. Repositories turns F-Droid on or off, adds a
   GitHub repository by its link (as Home Assistant adds add-on repositories), removes one, and
   takes an optional GitHub token.
 - A short warning in the dialog: apps from added repositories are not checked by us.
@@ -43,7 +63,8 @@ Apps from F-Droid and GitHub. Carries the panel app 0.87.0.
   the backup and never shown again. Each file is checked against the SHA-256 its repository
   gives.
 - Updates: a newer version in an app's repository shows in the library as New version, with
-  Update, and Update all when there are several. Nothing is downloaded or installed by itself.
+  Update, and Update all when there are several. It is downloaded only then, and the panels that
+  have the app then install it by themselves.
 - An app published as one .apk per processor: each panel gets the one for its processor (the
   panel app 0.87.0 says it; an older one gets 32-bit ARM first). A panel with none of them shows
   "no file for its processor".
