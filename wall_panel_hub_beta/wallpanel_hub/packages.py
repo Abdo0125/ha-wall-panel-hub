@@ -11,6 +11,12 @@ being removed is uninstalled from its panels, and dropped once each says the app
 The list is in packages.json (in the project's backup); the files under apps/<package>/<code>/,
 out of the backup for their size. After a restore an app may have no file here: its panels keep what
 they have, and the page asks for it again.
+
+An app from a repository (repos.py, docs/app-repos-plan.md) may come as one .apk per processor
+instead of one for all: its "variants", each with the ABIs it runs on. Each panel gets the one that
+fits the ABIs it reported, in its order; one that said none gets the first of FALLBACK found.
+Every app keeps who signed it ("signer"): a newer version signed by another key is refused, as
+Android would refuse it on the panels.
 """
 
 import asyncio
@@ -38,6 +44,10 @@ MIN_APP_CODE = 219
 # The first that installs with a tap on a panel it does not own (app 0.85.0; docs/kiosk-plan.md, K6
 # decision 2, replaced 2026-12-18): an older one needs the device owner.
 TAP_APP_CODE = 224
+# For a panel that did not say its processor (an app before 0.87.0): 32-bit ARM runs on most ARM
+# panels, 64-bit too; the emulator's last.
+FALLBACK = ("armeabi-v7a", "arm64-v8a", "x86_64", "x86")
+ABI = re.compile(r"arm64-v8a|armeabi-v7a|armeabi|x86_64|x86|mips64|mips")
 
 
 class Refused(ValueError):
@@ -82,7 +92,38 @@ def _read_app(paths: list[Path], into: Path) -> dict:
         files.append({"name": name, "split": a["split"], "size": dest.stat().st_size, "sha256": _sha256(dest)})
     base = bases[0]
     return {"package": base["package"], "version_code": base["version_code"], "version_name": base["version_name"][:40],
-            "min_sdk": base["min_sdk"], "files": sorted(files, key=lambda f: (f["split"] is not None, f["name"]))}
+            "min_sdk": base["min_sdk"], "files": sorted(files, key=lambda f: (f["split"] is not None, f["name"])),
+            "signer": apk.signer(into / "base.apk"), "variants": None}
+
+
+def read_variants(paths: list[tuple[Path, list[str]]], into: Path) -> dict:
+    """One app as one .apk per processor: [paths] each with the ABIs it runs on, moved into [into]
+    as v<n>-<abi>.apk. Blocking: run off the event loop."""
+    into.mkdir(parents=True, exist_ok=True)
+    variants, first = [], None
+    for n, (p, abis) in enumerate(paths):
+        a = apk.read(p)
+        if a["split"]:
+            raise Refused(f"{p.name} is a split, not a whole app")
+        first = first or a
+        if a["package"] != first["package"]:
+            raise Refused(f"the files are not one app: {first['package']} and {a['package']}")
+        abis = [x for x in abis if ABI.fullmatch(x)][:8]
+        name = f"v{n}-{abis[0] if abis else 'any'}.apk"
+        dest = into / name
+        shutil.move(str(p), dest)
+        variants.append({"abis": abis, "version_code": a["version_code"], "version_name": a["version_name"][:40],
+                         "min_sdk": a["min_sdk"], "signer": apk.signer(dest),
+                         "file": {"name": name, "split": None, "size": dest.stat().st_size, "sha256": _sha256(dest)}})
+    if not variants:
+        raise Refused("no file for any processor")
+    signers = {v["signer"] for v in variants}
+    if len(signers) != 1:
+        raise Refused("the files are signed by different keys")
+    top = max(variants, key=lambda v: v["version_code"])
+    return {"package": first["package"], "version_code": top["version_code"], "version_name": top["version_name"],
+            "min_sdk": min((v["min_sdk"] or 0 for v in variants), default=0) or None, "files": [],
+            "signer": variants[0]["signer"], "variants": variants}
 
 
 class Packages:
@@ -116,8 +157,31 @@ class Packages:
     def folder(self, entry: dict) -> Path:
         return self.dir / entry["package"] / str(entry["version_code"])
 
+    def _all_files(self, entry: dict) -> list[dict]:
+        return (entry.get("files") or []) + [v["file"] for v in entry.get("variants") or []]
+
     def has_files(self, entry: dict) -> bool:
-        return bool(entry.get("files")) and all((self.folder(entry) / f["name"]).is_file() for f in entry["files"])
+        files = self._all_files(entry)
+        return bool(files) and all((self.folder(entry) / f["name"]).is_file() for f in files)
+
+    def panel_abis(self, panel_id: str) -> list[str]:
+        """The ABIs a panel runs, in its order; FALLBACK for one that did not say."""
+        return list(getattr(self.store.panels.get(panel_id), "abis", None) or FALLBACK)
+
+    def variant_for(self, entry: dict, panel_id: str) -> dict | None:
+        """Of an app's variants, the one for this panel; None if none runs on it."""
+        for abi in self.panel_abis(panel_id):
+            for v in entry.get("variants") or []:
+                if abi in v["abis"]:
+                    return v
+        return None
+
+    def _files_for(self, entry: dict, panel_id: str) -> tuple[dict, list[dict]] | None:
+        """The version and files this panel installs: all of a plain app, or its variant."""
+        if entry.get("files"):
+            return entry, entry["files"]
+        v = self.variant_for(entry, panel_id)
+        return (v, [v["file"]]) if v else None
 
     def targets(self, entry: dict) -> list[str]:
         """The panels [entry] is for, of those paired now."""
@@ -134,10 +198,13 @@ class Packages:
                 out.append({"package": e["package"], "remove": True})
                 continue
             item = {"package": e["package"], "options": {k: bool(e.get("options", {}).get(k)) for k in OPTIONS}}
-            # With no file here (a vendor's app, or after a restore): its options only.
-            if self.has_files(e):
-                item |= {k: e[k] for k in ("version_code", "version_name", "min_sdk")}
-                item["files"] = [{k: f[k] for k in ("name", "split", "size", "sha256")} for f in e["files"]]
+            # With no file here (a vendor's app, or after a restore), or none for its processor: its
+            # options only.
+            got = self._files_for(e, panel_id) if self.has_files(e) else None
+            if got:
+                version, files = got
+                item |= {k: version[k] for k in ("version_code", "version_name", "min_sdk")}
+                item["files"] = [{k: f[k] for k in ("name", "split", "size", "sha256")} for f in files]
             out.append(item)
         return out
 
@@ -146,7 +213,8 @@ class Packages:
         e = self.get(package)
         if e is None or e.get("remove") or panel_id not in self.targets(e) or not self.has_files(e):
             return None
-        return self.folder(e) / name if any(f["name"] == name for f in e["files"]) else None
+        got = self._files_for(e, panel_id)
+        return self.folder(e) / name if got and any(f["name"] == name for f in got[1]) else None
 
     async def _tell(self, panels: list[str] | None = None) -> None:
         if self.changed is not None:
@@ -161,29 +229,54 @@ class Packages:
                 found = await asyncio.to_thread(_read_app, paths, work / "app")
             except apk.NotAnApp as e:
                 raise Refused(str(e)) from e
-            pkg = found["package"]
-            if not PACKAGE.fullmatch(pkg):
-                raise Refused(f"{pkg!r} is not a package name")
-            if pkg == OURS:
-                raise Refused("this is the panel app itself: it updates from the panel's page")
-            old = self.get(pkg)
-            if old and old.get("version_code") and found["version_code"] < old["version_code"]:
-                raise Refused(f"older than the version here ({old['version_name']})")
-            entry = {**(old or {"package": pkg, "panels": None, "options": {}}), **found, "remove": False,
-                     "added": int(time.time())}
-            dest = self.folder(entry)
-            if dest.exists():
-                shutil.rmtree(dest)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(work / "app"), dest)
-            for other in dest.parent.iterdir():
-                if other != dest:
-                    shutil.rmtree(other, ignore_errors=True)
-            self.apps = [a for a in self.apps if a["package"] != pkg] + [entry]
-            self._save()
-            log.info("app %s %s (%s) uploaded, %d file(s)", pkg, entry["version_name"], entry["version_code"], len(entry["files"]))
+            entry = self._place(found, work / "app", None)
         await self._tell()
         return self.view(entry)
+
+    async def from_repository(self, found: dict, folder: Path, source: dict, newer: bool = False) -> dict:
+        """An app read by repos.py into [folder] (read_variants or _read_app), with where it came from.
+        [newer]: an update, refused unless its version is above the one here."""
+        async with self._lock:
+            entry = self._place(found, folder, source, newer)
+        await self._tell()
+        return self.view(entry)
+
+    def _place(self, found: dict, folder: Path, source: dict | None, newer: bool = False) -> dict:
+        """[found]'s files in [folder] become the app's, in place of the version here."""
+        pkg = found["package"]
+        if not PACKAGE.fullmatch(pkg):
+            raise Refused(f"{pkg!r} is not a package name")
+        if pkg == OURS:
+            raise Refused("this is the panel app itself: it updates from the panel's page")
+        old = self.get(pkg)
+        if old and old.get("version_code") and found["version_code"] < old["version_code"]:
+            raise Refused(f"older than the version here ({old['version_name']})")
+        if newer and old and found["version_code"] <= (old.get("version_code") or 0):
+            raise Refused("not newer than the version here")
+        if old and old.get("signer") and found.get("signer") and old["signer"] != found["signer"]:
+            raise Refused("signed with another key than the version here: Android refuses it as an update. "
+                          "Remove the app first to install this one")
+        keep = {k: v for k, v in (old or {}).items() if k not in ("files", "variants")}
+        entry = {**(keep or {"package": pkg, "panels": None, "options": {}}), **found, "remove": False,
+                 "added": int(time.time())}
+        if source is not None:
+            entry["source"] = source
+        elif old and old.get("source"):
+            # A file uploaded by hand: the app no longer follows its repository.
+            entry.pop("source", None)
+        dest = self.folder(entry)
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(folder), dest)
+        for other in dest.parent.iterdir():
+            if other != dest:
+                shutil.rmtree(other, ignore_errors=True)
+        self.apps = [a for a in self.apps if a["package"] != pkg] + [entry]
+        self._save()
+        log.info("app %s %s (%s) added%s, %d file(s)", pkg, entry["version_name"], entry["version_code"],
+                 f" from {source['kind']}" if source else "", len(self._all_files(entry)))
+        return entry
 
     async def manage(self, package: str) -> dict:
         """An app the panels already have, for its options: no file."""
@@ -248,6 +341,7 @@ class Packages:
         e["panels"] = self.targets(e)
         e["remove"] = True
         e["files"] = []
+        e["variants"] = None
         shutil.rmtree(self.dir / package, ignore_errors=True)
         self._drop_removed()
         self._save()
@@ -289,13 +383,15 @@ class Packages:
         """How [entry] is on a panel: the panel's word, or what the hub knows without it."""
         panel = self.store.panels.get(panel_id)
         said = self.status.get(panel_id, {}).get(entry["package"])
+        if entry.get("variants") and not entry.get("files") and self.variant_for(entry, panel_id) is None:
+            return {"state": "failed", "detail": "abi"}
         if said:
             return said
         code = getattr(panel, "app_version_code", None) or 0
         if code < MIN_APP_CODE:
             return {"state": "old_app"}
         # Not the device owner: Android asks for a tap, if the panel app may install apps at all.
-        if not getattr(panel, "device_owner", False) and entry.get("files"):
+        if not getattr(panel, "device_owner", False) and self._all_files(entry):
             if code < TAP_APP_CODE:
                 return {"state": "not_owner"}
             if not getattr(panel, "can_install", False):
@@ -303,13 +399,15 @@ class Packages:
         return {"state": "pending"}
 
     def view(self, entry: dict) -> dict:
-        size = sum(f["size"] for f in entry.get("files") or [])
+        files = self._all_files(entry)
         return {
             **{k: entry.get(k) for k in ("package", "version_name", "version_code", "min_sdk", "panels", "remove", "added")},
             "options": {k: bool(entry.get("options", {}).get(k)) for k in OPTIONS},
-            "files": len(entry.get("files") or []),
-            "size": size,
-            "managed_only": not entry.get("files") and not entry.get("version_code"),
+            "files": len(files),
+            "size": sum(f["size"] for f in files),
+            "abis": sorted({a for v in entry.get("variants") or [] for a in v["abis"]}),
+            "source": {k: entry["source"].get(k) for k in ("kind", "repo", "name")} if entry.get("source") else None,
+            "managed_only": not files and not entry.get("version_code"),
             "missing": bool(entry.get("version_code")) and not entry.get("remove") and not self.has_files(entry),
             "on": {pid: self.on_panel(entry, pid) for pid in self.targets(entry)},
         }

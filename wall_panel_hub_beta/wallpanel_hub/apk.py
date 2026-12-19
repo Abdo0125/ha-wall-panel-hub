@@ -133,3 +133,76 @@ def unpack(bundle: Path, into: Path, limit: int) -> list[Path]:
             return out
     except zipfile.BadZipFile as e:
         raise NotAnApp(f"{bundle.name} is not a bundle") from e
+
+
+# ---- who signed it ----
+
+# The APK Signing Block's schemes, newest first: v3.1, v3, v2 (source.android.com, apksigning).
+SCHEMES = (0x1B93AD61, 0xF05368C0, 0x7109871A)
+BLOCK_MAGIC = b"APK Sig Block 42"
+
+
+def _lp(data: bytes, p: int) -> tuple[bytes, int]:
+    """A length-prefixed (uint32) value at [p], and where the next starts."""
+    n = struct.unpack_from("<I", data, p)[0]
+    if p + 4 + n > len(data):
+        raise ValueError("cut")
+    return data[p + 4:p + 4 + n], p + 4 + n
+
+
+def _block_cert(f, size: int) -> bytes | None:
+    """The first signer's certificate in the APK Signing Block (schemes v2 and v3), or None."""
+    tail = min(size, 65536 + 22)
+    f.seek(size - tail)
+    end = f.read(tail)
+    eocd = end.rfind(b"PK\x05\x06")
+    if eocd < 0:
+        return None
+    cd_offset = struct.unpack_from("<I", end, eocd + 16)[0]
+    if cd_offset < 32:
+        return None
+    f.seek(cd_offset - 24)
+    footer = f.read(24)
+    if footer[8:] != BLOCK_MAGIC:
+        return None
+    block_size = struct.unpack_from("<Q", footer, 0)[0]
+    if block_size > cd_offset or block_size > 64 * 1024 * 1024:
+        return None
+    f.seek(cd_offset - block_size - 8)
+    block = f.read(block_size + 8)
+    pairs, p, found = block[8:-24], 0, {}
+    while p + 12 <= len(pairs):
+        n, kind = struct.unpack_from("<QI", pairs, p)
+        found[kind] = pairs[p + 12:p + 8 + n]
+        p += 8 + n
+    for scheme in SCHEMES:
+        if scheme in found:
+            signers, _ = _lp(found[scheme], 0)
+            signer, _ = _lp(signers, 0)
+            signed, _ = _lp(signer, 0)
+            _digests, q = _lp(signed, 0)
+            certs, _ = _lp(signed, q)
+            cert, _ = _lp(certs, 0)
+            return cert
+    return None
+
+
+def signer(path: Path) -> str | None:
+    """The SHA-256 of the certificate that signed the app (as F-Droid's "signer" is), or None for an
+    unsigned one: from its APK Signing Block, else from its v1 signature in META-INF."""
+    import hashlib
+    try:
+        with open(path, "rb") as f:
+            cert = _block_cert(f, path.stat().st_size)
+        if cert is None:
+            from cryptography.hazmat.primitives.serialization import Encoding, pkcs7
+            with zipfile.ZipFile(path) as z:
+                sig = next((n for n in z.namelist() if n.startswith("META-INF/") and n.rsplit(".", 1)[-1].upper()
+                            in ("RSA", "DSA", "EC")), None)
+                if sig is None:
+                    return None
+                certs = pkcs7.load_der_pkcs7_certificates(z.read(sig))
+            cert = certs[0].public_bytes(Encoding.DER) if certs else None
+        return hashlib.sha256(cert).hexdigest() if cert else None
+    except (OSError, ValueError, struct.error, zipfile.BadZipFile, IndexError):
+        return None

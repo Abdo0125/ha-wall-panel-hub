@@ -34,9 +34,10 @@ MAX_FILES = 5000
 
 # packages.json: the apps managed on the panels, not their files (packages.py).
 # tls.json: the hub's certificate, so a hub restored from it is the one its panels trust (tls.py).
-TOP = ("panels.json", "site.json", "intercom.json", "airplay.json", "packages.json", "tls.json")
+# repos.json: the app repositories added (repos.py); not the GitHub token, nor the cache.
+TOP = ("panels.json", "site.json", "intercom.json", "airplay.json", "packages.json", "tls.json", "repos.json")
 FOLDERS = ("config", "layouts", "drafts")
-NAME = re.compile(r"^(?:(?:panels|site|intercom|airplay|packages|tls)\.json|(?:config|layouts|drafts)/[A-Za-z0-9_-]+\.json)$")
+NAME = re.compile(r"^(?:(?:panels|site|intercom|airplay|packages|tls|repos)\.json|(?:config|layouts|drafts)/[A-Za-z0-9_-]+\.json)$")
 # The files only the hub's own user may read: they hold passwords.
 PRIVATE = {"intercom.json", "airplay.json", "tls.json"}
 # What was here before the last import, to go back to.
@@ -98,6 +99,9 @@ def _check(name: str, doc: Any) -> None:
         elif name == "packages.json":
             if not isinstance(doc, dict) or not isinstance(doc.get("apps", []), list):
                 raise BackupInvalid("packages.json is not a list of apps")
+        elif name == "repos.json":
+            if not isinstance(doc, dict) or not isinstance(doc.get("github", []), list):
+                raise BackupInvalid("repos.json is not a list of repositories")
         elif not isinstance(doc, dict):  # drafts (half done, checked when sent), intercom, AirPlay
             raise BackupInvalid(f"{name} is not what it should be")
     except BackupInvalid:

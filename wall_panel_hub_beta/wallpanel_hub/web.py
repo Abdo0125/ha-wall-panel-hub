@@ -448,6 +448,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             await gateway.airplay.apply()
         if gateway.packages is not None:
             gateway.packages.load()
+        if getattr(gateway, "repos", None) is not None:
+            gateway.repos.load()
         # The backup's certificate, for the connections from now on: its panels trust that one.
         if gateway.tls is not None:
             gateway.tls.load()
@@ -809,7 +811,12 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
 
     async def list_packages(_):
         # The names the panels gave their apps, and those they have, to manage one already there.
-        return web.json_response({"apps": _packages().views(), "names": gateway.app_names(), "max_size": packages.MAX_SIZE})
+        # With each app from a repository, a newer version its repository has, and the downloads.
+        pk, rp = _packages(), getattr(gateway, "repos", None)
+        apps = [{**pk.view(e), "update": rp.available(e) if rp else None}
+                for e in sorted(pk.apps, key=lambda a: a["package"])]
+        return web.json_response({"apps": apps, "names": gateway.app_names(), "max_size": packages.MAX_SIZE,
+                                  "jobs": rp.view()["jobs"] if rp else []})
 
     async def upload_package(request: web.Request):
         """One app as files: an .apk, its splits, or an .apks / .xapk bundle. Streamed to disk:
@@ -865,6 +872,81 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     async def forget_package(request: web.Request):
         await _packages().forget(request.match_info["package"])
         return web.json_response({"ok": True})
+
+    # ---- where apps come from: F-Droid and GitHub (repos.py, docs/app-repos-plan.md) ----
+
+    def _repos():
+        if getattr(gateway, "repos", None) is None:
+            raise web.HTTPNotFound()
+        return gateway.repos
+
+    async def get_repos(_):
+        return web.json_response(_repos().view())
+
+    async def put_fdroid(request: web.Request):
+        _repos().set_fdroid((await _body(request)).get("enabled") is not False)
+        return web.json_response(_repos().view())
+
+    async def add_github(request: web.Request):
+        try:
+            return web.json_response(await _repos().add_github(str((await _body(request)).get("link") or "")))
+        except packages.Refused as e:
+            return _invalid(e)
+
+    async def remove_github(request: web.Request):
+        _repos().remove_github(f"{request.match_info['owner']}/{request.match_info['name']}")
+        return web.json_response(_repos().view())
+
+    async def put_token(request: web.Request):
+        # Kept out of the backup, never sent back: the page only learns whether one is set.
+        token = (await _body(request)).get("token")
+        try:
+            _repos().set_token(str(token).strip() if token else None)
+        except packages.Refused as e:
+            return _invalid(e)
+        return web.json_response(_repos().view())
+
+    async def fdroid_apps(request: web.Request):
+        try:
+            return web.json_response(await _repos().search_fdroid(request.query.get("q", "")[:80]))
+        except packages.Refused as e:
+            return _invalid(e)
+
+    async def add_from_repo(request: web.Request):
+        body = await _body(request)
+        try:
+            return web.json_response(_repos().add(str(body.get("kind") or ""), str(body.get("ref") or "")))
+        except packages.Refused as e:
+            return _invalid(e)
+
+    async def upgrade_package(request: web.Request):
+        try:
+            return web.json_response(_repos().upgrade(request.match_info["package"]))
+        except packages.Refused as e:
+            return _invalid(e)
+
+    async def upgrade_all(_):
+        return web.json_response({"started": _repos().upgrade_all()})
+
+    async def check_repos(_):
+        await _repos().check(force=True)
+        return web.json_response(_repos().view())
+
+    async def dismiss_job(request: web.Request):
+        _repos().dismiss(str((await _body(request)).get("key") or ""))
+        return web.json_response({"ok": True})
+
+    app.router.add_get("/api/repos", get_repos)
+    app.router.add_put("/api/repos/fdroid", put_fdroid)
+    app.router.add_post("/api/repos/github", add_github)
+    app.router.add_delete("/api/repos/github/{owner}/{name}", remove_github)
+    app.router.add_put("/api/repos/token", put_token)
+    app.router.add_get("/api/repos/fdroid/apps", fdroid_apps)
+    app.router.add_post("/api/repos/add", add_from_repo)
+    app.router.add_post("/api/repos/check", check_repos)
+    app.router.add_post("/api/repos/jobs/dismiss", dismiss_job)
+    app.router.add_post("/api/packages/update_all", upgrade_all)
+    app.router.add_post("/api/packages/{package}/update", upgrade_package)
 
     app.router.add_get("/api/packages", list_packages)
     app.router.add_post("/api/packages", upload_package)

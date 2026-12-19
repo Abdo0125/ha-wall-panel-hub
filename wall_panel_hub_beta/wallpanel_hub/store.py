@@ -168,6 +168,9 @@ class Panel:
     android_sdk: int | None = None
     can_install: bool = False
     device_owner: bool = False
+    # Its processors (Android's SUPPORTED_ABIS, in its order; app 0.87.0): which .apk of an app
+    # from a repository it gets (packages.py). Empty: not said.
+    abis: list[str] = field(default_factory=list)
     # Connected on the hub's encrypted port once (docs/lan-tls-plan.md, 3.4): its key is refused on the
     # plain port from then on, Home Assistant's integration on this machine aside.
     tls: bool = False
@@ -445,15 +448,17 @@ class Store:
             self._save_panels()
 
     def save_device(self, panel_id: str, version_name: str | None, version_code: int | None,
-                    sdk: int | None, can_install: bool, device_owner: bool = False) -> None:
-        """What a panel said of itself when it connected: written only when it changed."""
+                    sdk: int | None, can_install: bool, device_owner: bool = False, abis: list[str] | None = None) -> None:
+        """What a panel said of itself when it connected: written only when it changed. [abis] None:
+        not said (an older app), the ones known are kept."""
         panel = self.panels.get(panel_id)
         if panel is None:
             return
-        now = (version_name, version_code, sdk, can_install, device_owner)
-        if (panel.app_version_name, panel.app_version_code, panel.android_sdk, panel.can_install, panel.device_owner) != now:
+        now = (version_name, version_code, sdk, can_install, device_owner, panel.abis if abis is None else abis)
+        if (panel.app_version_name, panel.app_version_code, panel.android_sdk, panel.can_install, panel.device_owner,
+                panel.abis) != now:
             (panel.app_version_name, panel.app_version_code, panel.android_sdk, panel.can_install,
-             panel.device_owner) = now
+             panel.device_owner, panel.abis) = now
             self._save_panels()
 
     def rename(self, panel_id: str, name: str) -> None:

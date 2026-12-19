@@ -2595,10 +2595,10 @@ function renderProject(view) {
   if (!S.site) { loadSite().then(render); return; }
   const current = S.view.tab || "general";
   const section = PROJECT_SECTIONS().flatMap(([, items]) => items).find((s) => s.id === current);
-  // The Apps page's one add button (docs/ui-plan.md: one, at the top): it opens the file picker
-  // of its Add an app file box. Adding from a repository comes with repositories, later.
-  const actions = current === "apps" ? [el("button", { class: "primary", onclick: () => document.getElementById("appFiles")?.click() },
-    icon("mdi:package-variant-closed-plus"), " ", t("Add an app file"))] : [];
+  // The Apps page's one add button (docs/ui-plan.md: one, at the top): F-Droid and GitHub
+  // (docs/app-repos-plan.md). A file of the installer's own goes in the Add an app file box.
+  const actions = current === "apps" ? [el("button", { class: "primary", onclick: () => repoSheet() },
+    icon("mdi:source-repository"), " ", t("Add from a repository"))] : [];
   view.append(pageHead(section?.label || t("Project"), [icon("mdi:home-city-outline"), " ", S.site.name || t("Project"), " · ",
     ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")], ...actions));
   const body = el("div", {});
@@ -2635,7 +2635,7 @@ function pkgStateText(a, on, p) {
   const st = pkgState(a, on);
   const details = { signature: t("signed with another key"), android: t("needs a newer Android"), download: t("not downloaded"),
     install: t("Android refused it"), not_owner: t("not the Android device owner"),
-    not_allowed: t("the panel app may not install apps"), cancelled: t("declined on the panel. Turn Installed off and on to ask again") };
+    not_allowed: t("the panel app may not install apps"), abi: t("no file for its processor"), cancelled: t("declined on the panel. Turn Installed off and on to ask again") };
   const text = {
     installed: t("Installed, {0}", on.version_name || ""),
     updating: t("Installed {0}: the new version is on its way", on.version_name || ""),
@@ -2669,13 +2669,22 @@ function managedApps(body) {
     oninput: () => { S.pkgQuery = search.value; draw(); } });
   const draw = () => {
     const q = (S.pkgQuery || "").trim().toLowerCase();
-    const shown = S.packages.apps.filter((a) => !q || a.package.toLowerCase().includes(q) || (S.packages.names[a.package] || "").toLowerCase().includes(q));
-    list.replaceChildren(...(shown.length ? shown.map(packageBox)
-      : [el("p", { class: "muted" }, q ? t("No app found.") : t("No app in the library yet. Add an app file, or manage an app the panels have already."))]));
+    const shown = S.packages.apps.filter((a) => !q || a.package.toLowerCase().includes(q) || pkgName(a).toLowerCase().includes(q));
+    // Apps being added from a repository, not in the list yet; or not added, and why.
+    const adding = (S.packages.jobs || []).filter((j) => !S.packages.apps.some((a) => a.package === j.key && !a.remove));
+    const updates = S.packages.apps.filter((a) => a.update && !a.remove).length;
+    tools.replaceChildren(...(updates > 1 ? [el("button", { class: "solid", onclick: async () => {
+      await post("api/packages/update_all");
+      await loadPackages();
+      draw();
+    } }, icon("mdi:update"), " ", t("Update all ({0})", updates))] : []));
+    list.replaceChildren(...adding.map(jobLine), ...(shown.length ? shown.map(packageBox)
+      : [el("p", { class: "muted" }, q ? t("No app found.") : t("No app in the library yet. Add one from a repository or as a file, or manage an app the panels have already."))]));
   };
+  const tools = el("div", { class: "row" });
   const count = S.packages.apps.length;
   body.append(
-    el("div", { class: "box" }, el("h3", {}, t("App library")),
+    el("div", { class: "box" }, el("div", { class: "row" }, el("h3", { style: { margin: "0" } }, t("App library")), el("span", { class: "spacer" }), tools),
       el("p", { class: "muted", style: { margin: "0" } }, count === 1 ? t("1 app. Each panel picks which of them it has, in its Settings > Apps.")
         : t("{0} apps. Each panel picks which of them it has, in its Settings > Apps.", count)),
       search, list,
@@ -2755,8 +2764,9 @@ function addAppBox() {
 
 function packageBox(a) {
   const panels = S.overview.panels;
-  const name = S.packages.names[a.package] || a.package;
+  const name = pkgName(a);
   const open = S.openPkg.has(a.package);
+  const job = (S.packages.jobs || []).find((j) => j.key === a.package);
   const states = Object.entries(a.on).map(([pid, on]) => pkgStateText(a, on, panels.find((p) => p.id === pid)));
   const count = (pred) => states.filter((s) => pred(s.st)).length;
   const ok = count((s) => s === "installed");
@@ -2764,14 +2774,23 @@ function packageBox(a) {
   const not = count((s) => PKG_NOT.includes(s));
   const facts = a.managed_only ? [a.package, t("already on the panels")]
     : [a.package, a.version_name && `${a.version_name} (${a.version_code})`, a.files && t("{0} files", a.files), a.size && mb(a.size),
-      a.min_sdk && t("Android API {0}+", a.min_sdk)];
+      a.min_sdk && t("Android API {0}+", a.min_sdk), a.abis?.length && a.abis.join(", ")];
   const head = el("div", { class: "app-head", style: { cursor: "pointer" }, onclick: () => {
     if (open) S.openPkg.delete(a.package); else S.openPkg.add(a.package);
     render();
   } },
   el("div", { class: "app-icon" }, icon(a.remove ? "mdi:delete-clock-outline" : "mdi:android")),
-  el("div", { style: { flex: "1", minWidth: "0" } }, el("div", { style: { fontWeight: "600" } }, name),
+  el("div", { style: { flex: "1", minWidth: "0" } }, el("div", { style: { fontWeight: "600" } }, name, " ", sourcePill(a.source)),
     el("div", { class: "pkg" }, facts.filter(Boolean).join(" · "))),
+  job ? jobState(job) : a.update && !a.remove ? el("span", { class: "row", style: { gap: "8px" } },
+    el("span", { class: "pill bl" }, t("New version {0}", a.update.version_name)),
+    el("button", { class: "solid", onclick: async (e) => {
+      e.stopPropagation();
+      const r = await post(`api/packages/${enc(a.package)}/update`);
+      if (!r.ok) { alert(t("Not updated: ") + (r.body?.error || r.status)); return; }
+      await loadPackages();
+      render();
+    } }, t("Update"))) : null,
   el("div", { class: "sum" },
     a.missing ? el("span", { style: { color: "var(--danger)" } }, "● ", t("The file is not here: send it again")) : null,
     ok ? el("span", { style: { color: "var(--ok)" } }, "● ", t("{0} installed", ok)) : null,
@@ -2839,6 +2858,203 @@ function packageBox(a) {
     a.remove ? null : el("div", { class: "sec" }, t("On its panels")),
     a.remove ? null : optBox,
     foot, msg);
+}
+
+// ---------- apps from a repository: F-Droid and GitHub (repos.py, docs/app-repos-plan.md) ----------
+
+function pkgName(a) { return S.packages.names[a.package] || a.source?.name || a.package; }
+function sourcePill(src) {
+  if (!src) return null;
+  return el("span", { class: "pill n", title: src.repo || "" }, icon(src.kind === "github" ? "mdi:github" : "mdi:android"),
+    src.kind === "github" ? "GitHub" : "F-Droid");
+}
+// A download from a repository: how far, or why it was not added.
+function jobState(j) {
+  if (j.state === "failed") {
+    return el("span", { class: "row", style: { gap: "8px" } }, el("span", { class: "pill b" }, t("Not added: {0}", j.error || "?")),
+      el("button", { onclick: async (e) => {
+        e.stopPropagation();
+        await post("api/repos/jobs/dismiss", { key: j.key });
+        await loadPackages();
+        render();
+      } }, t("Dismiss")));
+  }
+  return el("span", { class: "pill bl" }, icon("mdi:download"), j.total ? t("Downloading… {0}%", Math.round(100 * j.done / j.total)) : t("Downloading…"));
+}
+function jobLine(j) {
+  return el("div", { class: "box" }, el("div", { class: "app-head" }, el("div", { class: "app-icon" }, icon("mdi:package-down")),
+    el("div", { style: { flex: "1", minWidth: "0", fontWeight: "600" } }, j.label), jobState(j)));
+}
+
+// The one Add from a repository dialog: its Apps (search, add) and its Repositories (F-Droid,
+// GitHub by link, the token).
+function repoSheet(tab) {
+  const st = { tab: tab || "apps", source: "all", q: "", repos: null, fdroid: null };
+  const body = el("div");
+  const tabsEl = el("div", { class: "tabs", style: { margin: "12px 0 4px" } });
+  const draw = () => {
+    tabsEl.replaceChildren(...[["apps", t("Apps"), "mdi:apps"], ["repos", t("Repositories"), "mdi:source-repository"]].map(([id, label, ic]) =>
+      el("button", { class: st.tab === id ? "active" : "", onclick: () => { st.tab = id; draw(); } }, icon(ic), label)));
+    if (!st.repos) { body.replaceChildren(el("p", { class: "muted" }, t("Loading…"))); return; }
+    body.replaceChildren(...(st.tab === "apps" ? repoApps() : repoList()));
+  };
+  const loadRepos = async () => { const r = await api("api/repos"); if (r.ok) st.repos = r.body; return r.ok; };
+  let asked = 0;
+  const loadFdroid = async () => {
+    if (!st.repos?.fdroid.enabled) { st.fdroid = null; return; }
+    const n = ++asked;
+    const r = await api("api/repos/fdroid/apps?q=" + encodeURIComponent(st.q));
+    if (n === asked) st.fdroid = r.ok ? r.body : { state: "error", error: r.body?.error || String(r.status), apps: [] };
+  };
+  const inLib = (pkg) => S.packages?.apps.some((a) => a.package === pkg && !a.remove);
+  const jobOf = (key) => (S.packages?.jobs || []).find((j) => j.key === key);
+  const add = async (kind, ref) => {
+    const r = await post("api/repos/add", { kind, ref });
+    if (!r.ok) { alert(t("Not added: ") + (r.body?.error || r.status)); return; }
+    await loadPackages();
+    draw();
+  };
+  const action = (key, pkg, kind, ref) => {
+    const j = jobOf(key);
+    if (j) return jobState(j);
+    if (pkg && inLib(pkg)) return el("span", { class: "pill ok" }, icon("mdi:check"), t("In the library"));
+    return el("button", { class: "solid", onclick: () => add(kind, ref) }, icon("mdi:plus"), " ", t("Add to library"));
+  };
+  const row = (ic, name, sub, tag, act) => el("div", { class: "optrow" },
+    el("div", { class: "lbl", style: { display: "flex", gap: "10px", alignItems: "center" } },
+      el("span", { class: "app-icon" }, icon(ic)),
+      el("div", { style: { minWidth: "0" } }, el("div", { style: { fontWeight: "600" } }, name, " ", tag), el("div", { class: "note" }, sub))),
+    act);
+
+  function repoApps() {
+    const search = el("input", { placeholder: t("Search apps"), value: st.q, style: { width: "100%" } });
+    let timer;
+    search.oninput = () => {
+      st.q = search.value;
+      clearTimeout(timer);
+      timer = setTimeout(async () => { await loadFdroid(); drawList(); }, 300);
+    };
+    const list = el("div");
+    const drawList = () => {
+      const q = st.q.trim().toLowerCase();
+      const rows = [];
+      if (st.source !== "fdroid") {
+        for (const g of st.repos.github) {
+          if (q && !g.repo.toLowerCase().includes(q)) continue;
+          const rel = g.release;
+          // What its latest release is, before it is added: its .apk files decide which package it is.
+          const lib = S.packages?.apps.find((a) => a.source?.repo === g.repo && !a.remove);
+          rows.push(row("mdi:github", g.repo.split("/")[1], rel ? [g.repo, rel.tag, t("{0} .apk files", rel.apks.length)].join(" · ") : g.error || g.repo,
+            sourcePill({ kind: "github" }),
+            g.error && !rel ? el("span", { class: "pill b" }, t("Not read")) : lib ? action(lib.package, lib.package)
+              : jobOf("github:" + g.repo) ? jobState(jobOf("github:" + g.repo)) : action("github:" + g.repo, null, "github", g.repo)));
+        }
+      }
+      if (st.source !== "github") {
+        const f = st.fdroid;
+        if (!st.repos.fdroid.enabled) rows.push(el("p", { class: "muted" }, t("F-Droid is turned off under Repositories.")));
+        else if (!f || f.state === "loading" || (f.state === "idle" && !f.apps.length)) rows.push(el("p", { class: "muted" }, icon("mdi:timer-sand"), " ",
+          t("Reading F-Droid's list of apps. The first time takes a minute; then it is kept for a day.")));
+        else if (f.error && !f.apps.length) rows.push(el("p", { class: "msg error" }, f.error));
+        else {
+          for (const a of f.apps) {
+            rows.push(row("mdi:android", a.name, [a.summary, a.package, a.version_name].filter(Boolean).join(" · "), sourcePill({ kind: "fdroid" }),
+              action(a.package, a.package, "fdroid", a.package)));
+          }
+          if (f.total > f.apps.length) rows.push(el("p", { class: "muted" }, t("{0} more: search to narrow it.", f.total - f.apps.length)));
+        }
+      }
+      list.replaceChildren(...(rows.length ? rows : [el("p", { class: "muted" }, q ? t("No app found.")
+        : t("No repository yet: add one under Repositories."))]));
+    };
+    drawList();
+    st.drawList = drawList;
+    return [
+      el("div", { class: "row", style: { margin: "10px 0" } }, chips([["all", t("All")], ["fdroid", "F-Droid"], ["github", t("GitHub Releases")]],
+        st.source, (v) => { st.source = v; draw(); })),
+      search, list,
+    ];
+  }
+
+  function repoList() {
+    const msg = el("div", { class: "msg" });
+    const link = el("input", { placeholder: "https://github.com/owner/app", style: { flex: "1", minWidth: "200px" } });
+    const addRepo = async () => {
+      if (!link.value.trim()) return;
+      msg.className = "msg";
+      msg.textContent = t("Reading its latest release…");
+      const r = await post("api/repos/github", { link: link.value.trim() });
+      if (!r.ok) { msg.className = "msg error"; msg.textContent = t("Not added: ") + (r.body?.error || r.status); return; }
+      st.repos = r.body;
+      toast(t("Repository added: its app is under Apps."));
+      draw();
+    };
+    const token = el("input", { type: "password", autocomplete: "off", placeholder: st.repos.token_set ? t("A token is set") : t("Optional") , style: { flex: "1", minWidth: "200px" } });
+    const saveToken = async (value) => {
+      const r = await put("api/repos/token", { token: value });
+      if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
+      st.repos = r.body;
+      toast(value ? t("Token saved.") : t("Token cleared."));
+      draw();
+    };
+    const f = st.repos.fdroid;
+    const checked = st.repos.checked ? new Date(st.repos.checked * 1000).toLocaleString() : null;
+    return [
+      row("mdi:android", "F-Droid", ["f-droid.org", f.count != null ? t("{0} apps", f.count) : null, f.error].filter(Boolean).join(" · "), null,
+        toggle(f.enabled, async (v) => { const r = await put("api/repos/fdroid", { enabled: v }); if (r.ok) { st.repos = r.body; await loadFdroid(); draw(); } })),
+      ...st.repos.github.map((g) => row("mdi:github", g.repo,
+        [g.release ? t("Latest release {0}", g.release.tag) : null, g.error].filter(Boolean).join(" · "), null,
+        el("button", { onclick: async () => {
+          if (!confirm(t("Remove {0} from the repositories? Its app stays in the library, with no updates from it.", g.repo))) return;
+          const [owner, name] = g.repo.split("/");
+          const r = await api(`api/repos/github/${enc(owner)}/${enc(name)}`, { method: "DELETE" });
+          if (r.ok) { st.repos = r.body; draw(); }
+        } }, t("Remove")))),
+      el("div", { class: "sec" }, t("Add a GitHub repository")),
+      el("p", { class: "muted", style: { margin: "0 0 8px" } }, t("Its link, as on GitHub. The add-on reads its latest release and takes the .apk that fits each panel's processor.")),
+      el("div", { class: "row" }, link, el("button", { class: "solid", onclick: addRepo }, t("Add a repository"))), msg,
+      el("div", { class: "sec" }, t("GitHub token")),
+      el("p", { class: "muted", style: { margin: "0 0 8px" } }, t("Optional. Without one GitHub answers 60 requests an hour, enough for a few repositories. Kept out of the backup, and never shown again.")),
+      el("div", { class: "row" }, token,
+        el("button", { onclick: () => { if (token.value.trim()) saveToken(token.value.trim()); } }, t("Save")),
+        st.repos.token_set ? el("button", { onclick: () => saveToken(null) }, t("Clear")) : null),
+      el("div", { class: "sec" }, t("Updates")),
+      el("div", { class: "row" }, el("span", { class: "muted", style: { flex: "1" } },
+        t("Checked every 6 hours. A newer version shows in the library with Update; nothing installs by itself."),
+        checked ? " " + t("Last checked {0}.", checked) : ""),
+      el("button", { onclick: async (e) => {
+        e.target.disabled = true;
+        const r = await post("api/repos/check");
+        if (r.ok) st.repos = r.body;
+        await loadPackages();
+        draw();
+      } }, icon("mdi:refresh"), " ", t("Check now"))),
+    ];
+  }
+
+  sheet(el("div", { class: "row" }, el("h3", { style: { margin: "0" } }, t("Add from a repository")), el("span", { class: "spacer" }),
+    el("button", { class: "quiet", title: t("Close"), onclick: closeSheet }, icon("mdi:close"))),
+  el("div", { class: "alert", style: { marginTop: "10px" } }, icon("mdi:shield-alert-outline"),
+    el("div", { class: "tx" }, t("Apps from added repositories are not checked by us. Add only what you trust: they run on the panels."))),
+  tabsEl, body);
+  $("veil").onclick = () => { closeSheet(); render(); };
+  draw();
+  (async () => {
+    await loadRepos();
+    await loadFdroid();
+    draw();
+  })();
+  // F-Droid's list being read, and downloads under way: followed while the dialog is open.
+  const timer = setInterval(async () => {
+    if (!body.isConnected) { clearInterval(timer); return; }
+    if (body.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    const waiting = st.fdroid && (st.fdroid.state === "loading" || st.fdroid.state === "idle");
+    const jobs = (S.packages?.jobs || []).length;
+    if (!waiting && !jobs) return;
+    await loadPackages();
+    if (waiting) await loadFdroid();
+    draw();
+  }, 2500);
 }
 
 function projectGeneral(body) {

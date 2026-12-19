@@ -33,6 +33,7 @@ from aiohttp import WSMsgType, web
 
 from .airplay import AirPlayInvalid
 from . import packages
+from .packages import ABI as APK_ABI
 from .app_updates import AppUpdates
 from .intercom import DOMAIN, networks
 from . import relay as sound
@@ -725,8 +726,11 @@ class PanelConnection:
             name = app.get("version_name") if isinstance(app.get("version_name"), str) else None
             code = app.get("version_code") if isinstance(app.get("version_code"), int) else None
             sdk = msg.get("android_sdk") if isinstance(msg.get("android_sdk"), int) else None
+            # Its processors (app 0.87.0): which .apk of an app from a repository it gets.
+            abis = msg.get("abis")
+            abis = [a for a in abis if isinstance(a, str) and APK_ABI.fullmatch(a)][:8] if isinstance(abis, list) else None
             self.gateway.updates.reported(self.panel_id, name[:40] if name else None, code, sdk, msg.get("can_install") is True,
-                                          msg.get("device_owner") is True)
+                                          msg.get("device_owner") is True, abis)
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
             await self.push_app()
         elif kind == "wallpanel/app/subscribe":
@@ -913,6 +917,8 @@ class Gateway:
         self.updates = AppUpdates(store)
         # The other apps managed from the add-on (packages.Packages).
         self.packages = None
+        # Where apps for the library come from: F-Droid, GitHub (repos.Repos).
+        self.repos = None
         # HA's building (catalog.CatalogCache), for panels that add rooms and devices.
         self.catalog = None
         # Rooms' pictures from HA, by area, until HA's picture changes.

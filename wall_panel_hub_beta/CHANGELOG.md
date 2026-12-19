@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.76.0
+
+Apps from F-Droid and GitHub. Carries the panel app 0.87.0.
+
+- Apps: one Add from a repository button opens a dialog with two tabs. Apps lists F-Droid's apps
+  (with search) and the GitHub repositories added; Add to library downloads one into the library,
+  and its panels install it as any other app (with no tap where the panel app is Android's device
+  owner, with Confirm on the panel elsewhere). Repositories turns F-Droid on or off, adds a
+  GitHub repository by its link (as Home Assistant adds add-on repositories), removes one, and
+  takes an optional GitHub token.
+- A short warning in the dialog: apps from added repositories are not checked by us.
+- F-Droid's list is read at most once a day and kept as a small summary; each GitHub
+  repository's latest release is asked at most every 6 hours, then only if it changed, to stay
+  within GitHub's limit of 60 requests an hour. The token raises that limit; it is kept out of
+  the backup and never shown again. Each file is checked against the SHA-256 its repository
+  gives.
+- Updates: a newer version in an app's repository shows in the library as New version, with
+  Update, and Update all when there are several. Nothing is downloaded or installed by itself.
+- An app published as one .apk per processor: each panel gets the one for its processor (the
+  panel app 0.87.0 says it; an older one gets 32-bit ARM first). A panel with none of them shows
+  "no file for its processor".
+- An update signed by another key than the version in the library is refused, from a repository
+  or as a file: Android would refuse it on the panels.
+- The added repositories are in the project's backup.
 ## 0.75.1
 
 Fixes to the new management page, after a test on a paired panel.

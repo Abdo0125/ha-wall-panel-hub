@@ -13,6 +13,7 @@ from .doorbell import Doorbell
 from .gateway import Gateway
 from .install_link import InstallLink
 from .packages import Packages
+from .repos import Repos
 from .provision import Adb, Provisioner
 from .intercom import Intercom
 from .speakers import Speakers, load_secret
@@ -68,6 +69,9 @@ async def main() -> None:
         # Other apps on the panels (packages.py).
         gateway.packages = Packages(cfg.data_dir, store)
         gateway.packages.changed = gateway.notify_packages
+        # F-Droid and GitHub, for the library (repos.py).
+        gateway.repos = Repos(cfg.data_dir, store, gateway.packages, session)
+        repos_task = asyncio.create_task(gateway.repos.run())
         secret = load_secret(cfg.data_dir)
         gateway.speakers = Speakers(store, gateway, secret)
         intercom = Intercom(cfg.data_dir, cfg.sip_port)
@@ -141,6 +145,7 @@ async def main() -> None:
             await stop.wait()
         finally:
             floors_task.cancel()
+            repos_task.cancel()
             doorbell_task.cancel()
             links_task.cancel()
             await intercom.stop()

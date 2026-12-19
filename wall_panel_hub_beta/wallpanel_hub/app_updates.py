@@ -56,8 +56,8 @@ class AppUpdates:
         return offer
 
     def reported(self, panel_id: str, version_name: str | None, version_code: int | None,
-                 sdk: int | None, can_install: bool, device_owner: bool = False) -> None:
-        self.store.save_device(panel_id, version_name, version_code, sdk, can_install, device_owner)
+                 sdk: int | None, can_install: bool, device_owner: bool = False, abis: list[str] | None = None) -> None:
+        self.store.save_device(panel_id, version_name, version_code, sdk, can_install, device_owner, abis)
         # Updated (or the add-on carries nothing newer any more): nothing left to do.
         if panel_id in self.state and not self.needs(panel_id):
             self.state.pop(panel_id)
