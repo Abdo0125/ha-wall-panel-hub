@@ -174,8 +174,15 @@ function setCardType(c, type) {
 // ---------- grid packing (same rule as the app, GridPacking.kt) ----------
 
 // The fine grid (layout format 4): a 10" panel's screen is 12x8 cells, each a quarter of the
-// 6x4 grid's cell before it.
-const COLS = 12, ROWS = 8;
+// 6x4 grid's cell before it. Each panel lays out its own from its screen (columns by its
+// width, rows by its height) and says which (app 0.88.0): the open panel's is drawn here.
+let COLS = 12, ROWS = 8;
+function useGrid(pid) {
+  const g = S.overview.panels.find((p) => p.id === pid)?.grid;
+  [COLS, ROWS] = Array.isArray(g) && g.length === 2 ? g : [12, 8];
+}
+// A screen of the grid, as many columns and rows as the open panel's.
+const screenEl = () => el("div", { class: "screen", style: { gridTemplateColumns: `repeat(${COLS}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${ROWS}, minmax(0, 1fr))` } });
 
 function spanOf(size) {
   const [w, h] = (size || "1x1").split("x").map(Number);
@@ -478,6 +485,8 @@ function change(fn) {
   w.redo = [];
   fn(w.layout);
   w.unsent = true;
+  // How many changes are not sent yet (a draft kept from before: not known, 0).
+  w.count = (w.count || 0) + 1;
   scheduleSave(S.view.pid);
   render();
 }
@@ -494,6 +503,7 @@ function undo() {
   if (!w?.undo.length) return;
   w.redo.push(JSON.stringify(w.layout));
   w.layout = JSON.parse(w.undo.pop());
+  w.count = Math.max(0, (w.count || 0) - 1);
   w.unsent = true; scheduleSave(S.view.pid); render();
 }
 function redo() {
@@ -501,6 +511,7 @@ function redo() {
   if (!w?.redo.length) return;
   w.undo.push(JSON.stringify(w.layout));
   w.layout = JSON.parse(w.redo.pop());
+  w.count = (w.count || 0) + 1;
   w.unsent = true; scheduleSave(S.view.pid); render();
 }
 
@@ -544,6 +555,7 @@ async function send(force) {
   }
   if (!r.ok) { alert(t("The hub refused the layout: ") + (r.body?.error || r.status)); return; }
   S.work[pid].unsent = false;
+  S.work[pid].count = 0;
   await loadEditor();
   toast(r.body.online ? t("Sent and applied on the panel.") : t("Sent. The panel is offline and will get it when it connects."));
   render();
@@ -913,6 +925,7 @@ function panelsTable(panels, full = false) {
 function renderPanel(view) {
   const pid = S.view.pid;
   const p = S.overview.panels.find((x) => x.id === pid);
+  useGrid(pid);
   const w = W();
   const a = p.app || {};
   const tabs = [["design", t("Design"), "mdi:view-dashboard-edit-outline"], ["settings", t("Settings"), "mdi:cog-outline"]];
@@ -923,13 +936,23 @@ function renderPanel(view) {
       el("button", { class: S.view.tab === id ? "active" : "", onclick: () => { S.view.tab = id; render(); } }, icon(ic), label)))));
   if (p.app_too_old) view.append(el("div", { class: "alert" }, icon("mdi:alert-outline"), el("div", { class: "tx" }, APP_TOO_OLD())));
   if (S.view.tab === "design") {
+    // The panel's pages as tabs: my dashboard, each room, the rooms menu.
+    const go = (page, menu) => { S.page = page; S.menu = menu; S.sel = null; render(); };
+    const pages = w?.layout?.pages || [];
+    const tab = (label, iconName, on, onclick) => el("button", { class: "chip" + (on ? " on" : ""), onclick }, icon(iconName), label);
     view.append(el("div", { class: "dtool" },
-      el("button", { class: "undo", disabled: !w?.undo.length, onclick: undo, title: t("Undo") + " (Ctrl+Z)" }, icon("mdi:undo")),
-      el("button", { class: "undo", disabled: !w?.redo.length, onclick: redo, title: t("Redo") + " (Ctrl+Y)" }, icon("mdi:redo")),
+      el("div", { class: "chips ptabs" },
+        tab(t("My dashboard"), "mdi:view-dashboard-outline", !S.menu && S.page === DASH, () => go(DASH, false)),
+        pages.map((pg, i) => tab(pg.title || t("Room"), pg.icon || "mdi:floor-plan", !S.menu && S.page === i, () => go(i, false))),
+        tab(t("Rooms menu"), "mdi:menu", S.menu, () => go(S.page, true))),
       el("span", { class: "spacer" }),
-      w?.unsent ? el("span", { class: "pill w" }, t("Unsent changes")) : null,
-      el("button", { class: "danger", disabled: !w?.unsent, onclick: () => discard() }, t("Discard")),
-      el("button", { class: "primary", onclick: () => send(false) }, icon("mdi:send"), t("Send to panel"))));
+      el("div", { class: "row dtools" },
+        el("button", { class: "undo", disabled: !w?.undo.length, onclick: undo, title: t("Undo") + " (Ctrl+Z)", "aria-label": t("Undo") }, icon("mdi:undo")),
+        el("button", { class: "undo", disabled: !w?.redo.length, onclick: redo, title: t("Redo") + " (Ctrl+Y)", "aria-label": t("Redo") }, icon("mdi:redo")),
+        w?.unsent ? el("span", { class: "pill w" }, w.count ? t("{0} not sent", w.count) : t("Unsent changes"))
+          : el("span", { class: "pill ok" }, t("Same as the panel")),
+        el("button", { class: "danger", disabled: !w?.unsent, onclick: () => discard() }, t("Discard")),
+        el("button", { class: "primary", onclick: () => send(false) }, icon("mdi:send"), t("Send to panel")))));
   }
   if (S.view.tab === "design") renderDesign(view);
   else renderSettings(view, p);
@@ -995,7 +1018,8 @@ function renderDesign(view) {
     const screensBox = el("div", { class: "screens", "data-scroll": `screens:${S.view.pid}:${S.page}` });
     const { placed, screens, grids } = pack(page.cards);
     for (let s = 0; s < screens; s++) {
-      const grid = el("div", { class: "screen" });
+      const grid = screenEl();
+      grid.dataset.screen = String(s);
       grid.style.height = "100%";
       if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1} (swipe)", s + 1, screens)));
       for (const pl of placed.filter((x) => x.screen === s)) grid.append(cardCell(pl, page));
@@ -1003,22 +1027,27 @@ function renderDesign(view) {
       screensBox.append(grid);
     }
     // Room for one more screen after the last, as on the panel in edit mode.
-    const grid = el("div", { class: "screen" });
+    const grid = screenEl();
+    grid.dataset.screen = String(screens);
     grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new, kept once a card is added)", screens + 1)));
     emptyBlocks(null, (c, r, block) => grid.append(emptyCell(screens, c, r, block)));
     screensBox.append(grid);
     main.append(screensBox);
   }
-  const device = el("div", { class: "device" + (eff.theme === "dark" ? " dark" : ""), dir: rtl ? "rtl" : "ltr" }, main);
-  view.append(S.menu ? device : el("div", { class: "stage" }, device, addPalette()));
+  // The panel's shape, near enough: its cells a little wider than high, and its top bar.
+  const aspect = (COLS * 1.16) / (ROWS + 0.7);
+  const device = el("div", { class: "device" + (eff.theme === "dark" ? " dark" : ""), dir: rtl ? "rtl" : "ltr",
+    style: { aspectRatio: aspect.toFixed(3), maxWidth: `min(1080px, calc(78vh * ${aspect.toFixed(3)}))` } }, main);
+  const selected = !S.menu && S.sel !== null && page?.cards[S.sel] ? S.sel : null;
+  if (selected === null) S.sel = null;
+  view.append(S.menu ? device : el("div", { class: "stage" }, el("div", { class: "dcol" }, device, gridNote(page)),
+    selected !== null ? inspector(page) : addPalette()));
   view.append(el("p", { class: "muted" }, S.menu
     ? t("Floors are tabs: the pencil for name, icon and deleting, + to add a floor. Drag a room to any cell, or onto another to swap them; + in an empty cell adds a room. A room's pencil sets its name, shape and size; tapping it opens it.")
-    : t("Tap the page's name for the rooms menu. Tap + to add a device, an app or a widget, and a card to change its shape, size and name. Drag a card to any empty cell to put it there, or onto another to swap them.")));
+    : t("Tap a card to select it, and again for its settings. Drag it to an empty spot, or onto another card to swap them; drag its edge or corner to resize it. + adds a device, an app or a widget.")));
   const issues = problems(layout);
   for (const m of issues) view.append(el("div", { class: "msg error" }, m));
 }
-
-let dragFrom = null;
 
 function cardCell(pl, page) {
   const c = pl.card;
@@ -1065,34 +1094,245 @@ function cardCell(pl, page) {
     roomCls = " rtile pic";
     roomBg = `url("api/editor/camera/${enc(c.entities[0])}?m=${Math.floor(Date.now() / 60000)}"), linear-gradient(#3a3f44, #3a3f44)`;
   }
+  const selected = S.sel === index;
   const node = el("div", {
-    class: cls + roomCls, draggable: "true", title: known ? (small || lamp ? SHAPES[c.card] || "" : "") : t("Device not in Home Assistant"),
+    class: cls + roomCls, tabindex: "0", role: "button", "aria-label": `${cardLabel(c)}, ${pl.w} × ${pl.h}`,
+    title: known ? (small || lamp ? SHAPES[c.card] || "" : "") : t("Device not in Home Assistant"),
     style: { gridColumn: `${pl.col + 1} / span ${pl.w}`, gridRow: `${pl.row + 1} / span ${pl.h}`, backgroundImage: roomBg },
-    onclick: () => { S.sel = index; render(); cardSheet(index); },
-    ondragstart: (ev) => { dragFrom = index; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", c.id); node.classList.add("dragging"); },
-    ondragend: () => { dragFrom = null; node.classList.remove("dragging"); },
-    ondragover: (ev) => { if (dragFrom !== null && dragFrom !== index) { ev.preventDefault(); node.classList.add("over"); } },
-    ondragleave: () => node.classList.remove("over"),
-    ondrop: (ev) => {
-      ev.preventDefault();
-      const from = dragFrom;
-      if (from === null || from === index) return;
-      // Dropped on a card: the two swap places.
-      change((l) => {
-        const cards = pageCards(l);
-        const moved = cards[from];
-        if (placeCard(cards, from, pl.screen, pl.col, pl.row)) S.sel = cards.indexOf(moved);
-      });
-    },
-  }, el("span", { class: "kind" }, SHAPES[c.card] || ""), ...body);
+    dataset: { index: String(index) },
+    onpointerdown: (ev) => grabCard(ev, node, pl, page, index),
+    onkeydown: (ev) => cardKey(ev, page, index),
+  }, el("span", { class: "kind" }, SHAPES[c.card] || ""), ...body,
+    el("span", { class: "szb" }, `${pl.w} × ${pl.h}`),
+    // Its edge and corner, to resize it (inline end: the left in right to left).
+    selected ? ["e", "s", "se"].map((h) => el("span", { class: "rh " + h, "data-rh": h })) : null);
   return node;
+}
+
+// ---------- moving and resizing a card on the screen: mouse, pen and finger, by whole cells ----------
+
+const overlaps = (a, b) => a.screen === b.screen && a.col < b.col + b.w && b.col < a.col + a.w && a.row < b.row + b.h && b.row < a.row + a.h;
+// Free for [box] on the grid, but for the card [self].
+const roomFor = (placed, self, box) => box.col >= 0 && box.row >= 0 && box.col + box.w <= COLS && box.row + box.h <= ROWS
+  && !placed.some((p) => p !== self && overlaps(p, box));
+
+// Every card keeps the place it shows now (as placeCard), [card] then where [at] says, in
+// reading order after. Its index then.
+function pinAll(cards, card, at) {
+  pack(cards).placed.forEach((p) => { p.card.pos = { screen: p.screen, col: p.col, row: p.row }; });
+  if (at) card.pos = at;
+  cards.sort((a, b) => (a.pos.screen - b.pos.screen) || (a.pos.row - b.pos.row) || (a.pos.col - b.pos.col));
+  return cards.indexOf(card);
+}
+
+// The size a card's shape allows nearest to [w] x [h] from where it is: any from its least
+// when its size is free, else the nearest of its sizes. Null when none fits on the grid there.
+function fitSize(c, pl, w, h) {
+  const spec = R.cards[c.card];
+  if (!spec) return null;
+  if (spec.free_size) {
+    const [mw, mh] = spanOf(spec.min_size || "1x1");
+    w = Math.min(Math.max(w, mw), COLS - pl.col); h = Math.min(Math.max(h, mh), ROWS - pl.row);
+    return w >= mw && h >= mh ? { w, h, size: `${w}x${h}` } : null;
+  }
+  let best = null;
+  for (const size of spec.sizes) {
+    const [sw, sh] = spanOf(size);
+    if (pl.col + sw > COLS || pl.row + sh > ROWS) continue;
+    const d = Math.abs(sw - w) + Math.abs(sh - h) + (sw === pl.w && sh === pl.h ? -0.5 : 0);
+    if (!best || d < best.d) best = { w: sw, h: sh, size, d };
+  }
+  return best;
+}
+
+// The cell of the screens under a point: {screen, col, row}, or null off them.
+function cellAt(x, y) {
+  for (const grid of document.querySelectorAll(".screens .screen[data-screen]")) {
+    const r = grid.getBoundingClientRect();
+    if (y < r.top || y > r.bottom || x < r.left || x > r.right) continue;
+    const g = gridPitch(grid);
+    const fromStart = g.rtl ? r.right - g.end - x : x - r.left - g.start;
+    return { screen: Number(grid.dataset.screen), col: Math.min(COLS - 1, Math.max(0, Math.floor(fromStart / g.px))),
+      row: Math.min(ROWS - 1, Math.max(0, Math.floor((y - r.top - g.top) / g.py))) };
+  }
+  return null;
+}
+function gridPitch(grid) {
+  const cs = getComputedStyle(grid), r = grid.getBoundingClientRect();
+  const rtl = cs.direction === "rtl";
+  const left = parseFloat(cs.paddingLeft) || 0, right = parseFloat(cs.paddingRight) || 0;
+  const top = parseFloat(cs.paddingTop) || 0, bottom = parseFloat(cs.paddingBottom) || 0;
+  const cg = parseFloat(cs.columnGap) || 0, rg = parseFloat(cs.rowGap) || 0;
+  return { rtl, start: rtl ? right : left, end: rtl ? left : right, top,
+    px: (r.width - left - right + cg) / COLS, py: (r.height - top - bottom + rg) / ROWS };
+}
+
+let grab = null;
+function grabCard(ev, node, pl, page, index) {
+  if (ev.button > 0 || !node.parentElement) return;
+  const handle = ev.target.closest("[data-rh]");
+  const at = cellAt(ev.clientX, ev.clientY);
+  grab = { node, pl, page, index, mode: handle ? handle.dataset.rh : "move", x: ev.clientX, y: ev.clientY,
+    g: gridPitch(node.parentElement), placed: pack(page.cards).placed, moved: false, to: null,
+    dc: at ? at.col - pl.col : 0, dr: at ? at.row - pl.row : 0 };
+  try { node.setPointerCapture(ev.pointerId); } catch (_) { /* not captured: the document still hears it */ }
+  if (handle) ev.preventDefault();
+}
+document.addEventListener("pointermove", (ev) => {
+  if (!grab) return;
+  const { node, pl, g } = grab;
+  let dx = ev.clientX - grab.x;
+  const dy = ev.clientY - grab.y;
+  if (!grab.moved && Math.hypot(dx, dy) < 6) return;
+  if (!grab.moved) { grab.moved = true; node.classList.add("live"); }
+  ev.preventDefault();
+  const self = grab.placed[grab.index];
+  let to;
+  if (grab.mode === "move") {
+    const at = cellAt(ev.clientX, ev.clientY);
+    if (!at) return;
+    const box = { screen: at.screen, col: Math.min(Math.max(at.col - grab.dc, 0), COLS - pl.w),
+      row: Math.min(Math.max(at.row - grab.dr, 0), ROWS - pl.h), w: pl.w, h: pl.h };
+    // Onto another card: the two swap.
+    const hit = grab.placed.find((p) => p !== self && overlaps(p, { ...at, w: 1, h: 1 }));
+    to = roomFor(grab.placed, self, box) ? { ...box, ok: true }
+      : hit ? { screen: hit.screen, col: hit.col, row: hit.row, w: pl.w, h: pl.h, ok: true, swap: hit } : { ...box, ok: false };
+    const grid = document.querySelector(`.screens .screen[data-screen="${to.screen}"]`);
+    if (grid && node.parentElement !== grid) grid.append(node);
+  } else {
+    if (g.rtl) dx = -dx;
+    const w = pl.w + (grab.mode.includes("e") ? Math.round(dx / g.px) : 0);
+    const h = pl.h + (grab.mode.includes("s") ? Math.round(dy / g.py) : 0);
+    const fit = fitSize(grab.page.cards[grab.index], pl, Math.max(1, w), Math.max(1, h)) || { w: pl.w, h: pl.h, size: null };
+    const box = { screen: pl.screen, col: pl.col, row: pl.row, w: fit.w, h: fit.h };
+    to = { ...box, size: fit.size, ok: !!fit.size && roomFor(grab.placed, self, box) };
+  }
+  grab.to = to;
+  document.querySelectorAll(".card.swapwith").forEach((n) => n.classList.remove("swapwith"));
+  if (to.swap) document.querySelector(`.screens .card[data-index="${grab.placed.indexOf(to.swap)}"]`)?.classList.add("swapwith");
+  node.style.gridColumn = `${to.col + 1} / span ${to.w}`;
+  node.style.gridRow = `${to.row + 1} / span ${to.h}`;
+  node.classList.toggle("bad", !to.ok);
+  node.querySelector(".szb").textContent = to.ok ? `${to.w} × ${to.h}` : t("No room");
+});
+function dropCard(cancelled) {
+  if (!grab) return;
+  const { pl, index, to, moved } = grab;
+  grab = null;
+  if (!moved) {
+    // A tap: selects the card; on the one selected, its settings.
+    if (cancelled) return;
+    if (S.sel === index) { render(); cardSheet(index); } else { S.sel = index; render(); }
+    return;
+  }
+  const same = to && to.screen === pl.screen && to.col === pl.col && to.row === pl.row && to.w === pl.w && to.h === pl.h;
+  if (cancelled || !to || !to.ok || same) {
+    if (to && !to.ok && !cancelled) toast(t("No room there, so the card went back."));
+    render();
+    return;
+  }
+  change((l) => {
+    const cards = pageCards(l);
+    const card = cards[index];
+    if (to.swap) { if (placeCard(cards, index, to.swap.screen, to.swap.col, to.swap.row)) S.sel = cards.indexOf(card); return; }
+    if (to.size) { pinAll(cards, card); card.size = to.size; S.sel = cards.indexOf(card); return; }
+    S.sel = pinAll(cards, card, { screen: to.screen, col: to.col, row: to.row });
+  });
+}
+document.addEventListener("pointerup", () => dropCard(false));
+document.addEventListener("pointercancel", () => dropCard(true));
+
+// The keyboard on a card: Enter selects it (again: its settings); the arrows move it a cell,
+// with Shift they resize it.
+function cardKey(ev, page, index) {
+  if (ev.key === "Enter" || ev.key === " ") {
+    ev.preventDefault();
+    if (S.sel === index) cardSheet(index); else { S.sel = index; render(); focusCard(index); }
+    return;
+  }
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
+  if (!step) return;
+  ev.preventDefault();
+  let [dx, dy] = step;
+  if (getComputedStyle(ev.currentTarget).direction === "rtl") dx = -dx;
+  const placed = pack(page.cards).placed;
+  const pl = placed[index];
+  if (ev.shiftKey) {
+    const fit = fitSize(page.cards[index], pl, Math.max(1, pl.w + dx), Math.max(1, pl.h + dy));
+    if (!fit || (fit.w === pl.w && fit.h === pl.h) || !roomFor(placed, pl, { ...pl, w: fit.w, h: fit.h })) return;
+    change((l) => { const cards = pageCards(l); const card = cards[index]; pinAll(cards, card); card.size = fit.size; S.sel = cards.indexOf(card); });
+  } else {
+    const box = { ...pl, col: pl.col + dx, row: pl.row + dy };
+    if (!roomFor(placed, pl, box)) return;
+    change((l) => { const cards = pageCards(l); S.sel = pinAll(cards, cards[index], { screen: box.screen, col: box.col, row: box.row }); });
+  }
+  focusCard(S.sel);
+}
+function focusCard(index) {
+  document.querySelector(`.screens .card[data-index="${index}"]`)?.focus({ preventScroll: true });
+}
+
+// Beside the panel, the selected card: its size (the sizes its shape allows, and exact when
+// free), its settings and removing it.
+function inspector(page) {
+  const index = S.sel;
+  const c = page.cards[index];
+  const spec = R.cards[c.card] || { sizes: [] };
+  const placed = pack(page.cards).placed;
+  const pl = placed[index];
+  const fits = (w, h) => roomFor(placed, pl, { ...pl, w, h });
+  const resize = (size) => change((l) => { const cards = pageCards(l); const card = cards[index]; pinAll(cards, card); card.size = size; S.sel = cards.indexOf(card); });
+  const seen = new Set();
+  const presets = (spec.free_size ? R.sizes.filter((v) => sizeOk(spec, v)) : spec.sizes)
+    .map((v) => [v, ...spanOf(v)]).filter(([, w, h]) => !seen.has(`${w}x${h}`) && seen.add(`${w}x${h}`));
+  const box = (w, h) => el("span", { class: "szbox", style: { gridTemplateColumns: `repeat(${Math.min(w, 6)}, 5px)` } },
+    Array.from({ length: Math.min(w, 6) * Math.min(h, 4) }, () => el("span")));
+  const sizes = el("div", { class: "szs" }, presets.map(([v, w, h]) => {
+    const on = w === pl.w && h === pl.h;
+    const ok = on || fits(w, h);
+    return el("button", { class: on ? "on" : "", disabled: !ok, title: ok ? "" : t("No room here: move the card or the cards beside it."),
+      onclick: () => { if (!on) resize(spec.free_size ? `${w}x${h}` : v); } }, box(w, h), `⁦${w}×${h}⁩`);
+  }));
+  const stepper = (label, value, less, more) => el("div", { class: "stepper" }, el("span", {}, label),
+    el("button", { class: "sm", disabled: !less, onclick: less, "aria-label": `${label} −` }, icon("mdi:minus")),
+    el("b", {}, value),
+    el("button", { class: "sm", disabled: !more, onclick: more, "aria-label": `${label} +` }, icon("mdi:plus")));
+  const [mw, mh] = spanOf(spec.min_size || "1x1");
+  const exact = spec.free_size ? el("div", { class: "row" },
+    stepper(t("Width"), pl.w, pl.w > mw ? () => resize(`${pl.w - 1}x${pl.h}`) : null, fits(pl.w + 1, pl.h) ? () => resize(`${pl.w + 1}x${pl.h}`) : null),
+    stepper(t("Height"), pl.h, pl.h > mh ? () => resize(`${pl.w}x${pl.h - 1}`) : null, fits(pl.w, pl.h + 1) ? () => resize(`${pl.w}x${pl.h + 1}`) : null)) : null;
+  return el("aside", { class: "inspector box" },
+    el("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "nowrap", alignItems: "start" } },
+      el("div", {}, el("div", { class: "muted" }, SHAPES[c.card] || ""), el("h3", {}, cardLabel(c))),
+      el("button", { class: "undo", title: t("Close"), "aria-label": t("Close"), onclick: () => { S.sel = null; render(); } }, icon("mdi:close"))),
+    field(t("Size"), sizes),
+    exact ? field(t("Exact size"), exact) : null,
+    el("p", { class: "muted" }, t("Or drag the card's edge or corner on the screen.")),
+    el("div", { class: "row" },
+      el("button", { class: "primary", onclick: () => cardSheet(index) }, icon("mdi:pencil-outline"), t("Edit settings")),
+      el("button", { class: "danger", onclick: () => change((l) => { pageCards(l).splice(index, 1); S.sel = null; }) }, icon("mdi:delete-outline"), t("Remove"))),
+    el("hr"),
+    el("button", { class: "link", onclick: () => { S.sel = null; render(); } }, icon("mdi:plus"), t("Add a card")));
+}
+
+// Under the panel: its grid, and the cards that do not fit its first screen.
+function gridNote(page) {
+  const own = Array.isArray(S.overview.panels.find((p) => p.id === S.view.pid)?.grid);
+  const later = pack(page?.cards || []).placed.filter((p) => p.screen > 0).map((p) => cardLabel(p.card));
+  return el("div", { class: "gridnote" },
+    icon("mdi:grid"),
+    el("span", {}, own ? t("Grid {0} × {1}, from this panel's screen.", COLS, ROWS)
+      : t("Grid 12 × 8, a 10-inch panel's: this panel tells its own once its app is 0.88.0 or newer.")),
+    later.length ? el("span", { class: "pill w", title: later.join(", ") }, t("{0} cards on screen 2 and after: {1}", later.length, later.slice(0, 4).join(", ") + (later.length > 4 ? "…" : ""))) : null);
 }
 
 // The free cells of a screen ([taken]: its grid, null when all free), as the panel's edit mode
 // shows them: a 2x2 block with all four free is one cell with +; the free cells of a block a
 // card takes part of are each a cell of their own, taking drops only.
 function emptyBlocks(taken, fn) {
-  const free = (c, r) => !taken || !taken[r][c];
+  // An odd count of columns or rows: the last block is one cell wide or high.
+  const inside = (c, r) => c < COLS && r < ROWS;
+  const free = (c, r) => inside(c, r) && (!taken || !taken[r][c]);
   for (let r = 0; r < ROWS; r += 2) for (let c = 0; c < COLS; c += 2) {
     const cells = [[c, r], [c + 1, r], [c, r + 1], [c + 1, r + 1]];
     if (cells.every(([x, y]) => free(x, y))) fn(c, r, true);
@@ -1107,7 +1347,7 @@ function emptyCell(screen, col, row, block) {
     class: "cell" + (block ? " empty" : " gap"), title: block ? t("Add a card") : "",
     style: { gridColumn: `${col + 1} / span ${block ? 2 : 1}`, gridRow: `${row + 1} / span ${block ? 2 : 1}` },
     onclick: () => { if (block) addSheet(screen, col, row); },
-    ondragover: (ev) => { if ((dragFrom !== null || paletteMake) && open) { ev.preventDefault(); node.classList.add("over"); } },
+    ondragover: (ev) => { if (paletteMake && open) { ev.preventDefault(); node.classList.add("over"); } },
     ondragleave: () => node.classList.remove("over"),
     ondrop: (ev) => {
       ev.preventDefault();
@@ -1118,13 +1358,6 @@ function emptyCell(screen, col, row, block) {
         addCards(make, screen, col, row);
         return;
       }
-      const from = dragFrom;
-      if (from === null) return;
-      change((l) => {
-        const cards = pageCards(l);
-        const moved = cards[from];
-        if (placeCard(cards, from, screen, col, row)) S.sel = cards.indexOf(moved);
-      });
     },
   }, block ? "+" : "");
   return node;
@@ -1518,7 +1751,7 @@ async function cardSheet(index) {
       return sel;
     })()) : null,
     el("div", { class: "actions" },
-      el("button", { class: "primary", onclick: () => { closeSheet(); S.sel = null; render(); } }, t("Done")),
+      el("button", { class: "primary", onclick: () => { closeSheet(); render(); } }, t("Done")),
       el("span", { class: "spacer" }),
       el("button", { class: "danger", onclick: () => { change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); S.sel = null; }); closeSheet(); } }, t("Delete card"))),
   );
@@ -1823,7 +2056,7 @@ function renderRoomsMenu(main) {
   const { placed, screens, grids } = pack(cards);
   const box = el("div", { class: "screens" });
   for (let s = 0; s <= screens; s++) {
-    const grid = el("div", { class: "screen" });
+    const grid = screenEl();
     if (s === screens) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new)", screens + 1)));
     else if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1}", s + 1, screens)));
     for (const pl of placed.filter((x) => x.screen === s)) grid.append(roomTile(pl, g));
@@ -2598,7 +2831,8 @@ function renderProject(view) {
   // The Apps page's one add button (docs/ui-plan.md: one, at the top): F-Droid and GitHub
   // (docs/app-repos-plan.md). A file of the installer's own goes in the Add an app file box.
   const actions = current === "apps" ? [el("button", { class: "primary", onclick: () => repoSheet() },
-    icon("mdi:source-repository"), " ", t("Add from a repository"))] : [];
+    icon("mdi:source-repository"), " ", t("Add from a repository"))]
+    : current === "intercom" && intercom && !intercom.error ? intercomActions() : [];
   view.append(pageHead(section?.label || t("Project"), [icon("mdi:home-city-outline"), " ", S.site.name || t("Project"), " · ",
     ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")], ...actions));
   const body = el("div", {});
@@ -3240,70 +3474,163 @@ function openFields(o) {
   return { rows, value };
 }
 
+// The intercom's saves: the whole lists, a secret only when typed (else the add-on keeps it).
+async function icSave(changes) {
+  const r = await put("api/intercom", changes);
+  if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return false; }
+  intercom = r.body; render();
+  return true;
+}
+const icKeepOpen = (o) => { const v = { ...(o || { kind: "none" }) }; delete v.password_set; return v; };
+const icDoors = () => intercom.doors.map((d) => ({ id: d.id, name: d.name, panels: d.panels, camera: d.camera || null, open: icKeepOpen(d.open) }));
+const icDoorChange = (id, fields) => icSave({ doors: icDoors().map((x) => (x.id === id ? { ...x, ...fields } : x)) });
+
+// The intercom's state beside its name: on or off, and whether its server runs.
+function intercomActions() {
+  const ic = intercom;
+  const on = el("input", { type: "checkbox", checked: ic.enabled, "aria-label": t("Intercom on"), onchange: () => icSave({ enabled: on.checked }) });
+  const status = !ic.enabled ? el("span", { class: "pill n" }, t("Off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
+    : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
+  return [el("label", { class: "row" }, on, status),
+    el("button", { class: "primary", onclick: () => addDoorSheet(ic, icDoors) }, icon("mdi:plus"), " ", t("Add a door"))];
+}
+
+// How a door opens, in words.
+const OPENS = () => ({ none: t("Does not open from the panels"), dtmf: t("A code sent during the call"),
+  http: t("The door's own address"), entity: t("A device of Home Assistant's") });
+
 function renderIntercom(view) {
   if (!intercom) { view.append(el("p", { class: "muted" }, t("Loading…"))); loadIntercom().then(render); return; }
   if (!S.catalog) { view.append(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); loadCatalog().then(render); return; }
   if (intercom.error) { view.append(el("p", { class: "muted" }, t("Not available"))); return; }
   const ic = intercom;
-  const save = async (changes) => {
-    const r = await put("api/intercom", changes);
-    if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
-    intercom = r.body; render();
-  };
-  // What is sent back for each door: the secret only when typed (else the add-on keeps it).
-  const keepOpen = (o) => { const v = { ...(o || { kind: "none" }) }; delete v.password_set; return v; };
-  const doors = () => ic.doors.map((d) => ({ id: d.id, name: d.name, panels: d.panels, camera: d.camera || null, open: keepOpen(d.open) }));
-  const serverList = () => (ic.servers || []).map((s) => ({ id: s.id, name: s.name, server: s.server, user: s.user }));
-  const devices = () => (ic.contacts || []).map((c) => ({ ...c, open: keepOpen(c.open) }));
-  const change = (id, fields) => save({ doors: doors().map((x) => (x.id === id ? { ...x, ...fields } : x)) });
-  const status = !ic.enabled ? el("span", { class: "pill n" }, t("Off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
-    : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
-  const enabled = el("input", { type: "checkbox", checked: ic.enabled, onchange: () => save({ enabled: enabled.checked }) });
-  view.append(el("div", { class: "box" }, el("h3", {}, t("Intercom")),
-    el("p", { class: "muted" }, t("A call rings its panels; the first to answer takes it. Doors register with this add-on's SIP server. A door on another server is set up under Other call servers.")),
-    el("div", { class: "form" },
-      el("label", {}, t("On")), el("div", { class: "row" }, enabled, status),
-      el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
-      el("label", {}, t("Test")), el("span", { class: "muted" }, t("Call {0} from a door: what you say comes back (echo), to check the sound's way.", ic.echo)),
-      el("label", {}, t("SIP log")), el("label", { class: "row" },
-        el("input", { type: "checkbox", checked: !!ic.sip_log, onchange: (e) => save({ sip_log: e.target.checked }) }),
-        el("span", { class: "muted" }, t("Every SIP message in the add-on's log, to find why a call fails. Leave it off otherwise."))))));
-  const ringsField = (panels, onChange) => ringsFor(ic, panels, onChange);
-  const servers = ic.servers || [];
-  // The add-on's own server: doors that register with it.
-  const box = el("div", { class: "box" },
-    el("div", { class: "row", style: { justifyContent: "space-between" } }, el("h3", { style: { margin: "0" } }, t("Doors")),
-      el("button", { class: "primary", onclick: () => addDoorSheet(ic, doors) }, icon("mdi:plus"), " ", t("Add a door"))),
-    el("p", { class: "muted" }, t("Each door registers with this add-on's call server with the account made for it, rings the panels you choose, and can open from the call screen.")));
-  if (!ic.doors.length) box.append(el("p", { class: "muted" }, t("No doors yet.")));
+  const names = Object.fromEntries(ic.panels.map((p) => [p.id, p.name]));
+  // At a glance: doors connected, panels that ring, the call server.
+  const regd = ic.doors.filter((d) => d.registered).length;
+  const ready = ic.panels.filter((p) => p.registered).length;
+  const stat = (iconName, value, label, tone) => el("div", { class: "stat" }, el("span", { class: "ico " + tone }, icon(iconName)),
+    el("div", {}, el("b", {}, value), el("span", { class: "muted" }, label)));
+  const server = !ic.enabled ? [t("Off"), "n"] : !ic.installed ? [t("Not installed"), "w"] : ic.running ? [t("Running"), "ok"] : [t("Starting…"), "w"];
+  view.append(el("div", { class: "stats" },
+    stat("mdi:doorbell-video", `⁦${regd} / ${ic.doors.length}⁩`, t("doors connected"), ic.doors.length && regd === ic.doors.length ? "ok" : "w"),
+    stat("mdi:tablet-dashboard", `⁦${ready} / ${ic.panels.length}⁩`, t("panels ready for calls"), ic.panels.length && ready === ic.panels.length ? "ok" : "w"),
+    stat("mdi:server-network", server[0], t("call server, {0}", `⁦${(ic.addresses[0] || "?")}:${ic.sip_port}⁩`), server[1])));
+  view.append(el("p", { class: "muted" }, t("Doors ring the panels you choose; the first panel to answer takes the call.")));
+
+  // A card per door: its camera, whether it is connected, the panels it rings, how it opens.
+  const grid = el("div", { class: "doors" });
+  const callable = ic.enabled && ic.running;
   for (const d of ic.doors) {
-    const state = d.registered ? el("span", { class: "pill ok", title: d.registered }, t("Registered")) : el("span", { class: "pill w" }, t("Not registered yet"));
-    const card = fold(`door:${d.id}`, [el("span", { class: "ico v" }, icon("mdi:doorbell-video")), el("strong", { class: "grow" }, d.name), state],
-      el("div", { class: "form", style: { marginTop: "6px" } },
-        el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
-        el("label", {}, t("Password")), hiddenValue(async () => d.password)),
-      ringsField(d.panels, (panels) => change(d.id, { panels })).rows);
-    // Its camera, shown on the panel while it rings, and how it opens.
-    const cam = cameraSelect(d.camera);
-    const sub = cameraSelect(d.camera_sub);
-    const opening = openFields(d.open);
-    card.append(el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam,
-      el("label", {}, t("Sub stream (shown first)")), sub), opening.rows,
-      el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () =>
-        change(d.id, { camera: cam.value || null, camera_sub: sub.value || null, open: opening.value() }) }, t("Save camera and opening"))));
-    card.append(el("div", { class: "row", style: { marginTop: "6px" } },
+    const kind = d.open?.kind || "none";
+    const cam = el("div", { class: "cam" }, icon("mdi:cctv"),
+      el("span", {}, d.camera ? (entities()[d.camera]?.name || d.camera) : t("No camera")),
+      d.registered ? el("span", { class: "pill ok", title: d.registered }, t("Connected")) : el("span", { class: "pill w" }, t("Not connected")));
+    if (d.camera) {
+      // Its camera's picture now, as on the call screen; nothing when HA has none.
+      const img = new Image();
+      img.onload = () => { cam.style.backgroundImage = `url("${img.src}")`; cam.classList.add("pic"); };
+      img.src = `api/editor/camera/${enc(d.camera)}?m=${Math.floor(Date.now() / 60000)}`;
+    }
+    const rings = d.panels == null ? [el("span", { class: "chip sm" }, t("All panels"))]
+      : d.panels.length ? d.panels.map((id) => el("span", { class: "chip sm" }, names[id] || id)) : [el("span", { class: "muted" }, t("No panel"))];
+    const said = el("span", {});
+    const test = el("button", { disabled: !callable, title: callable ? t("Rings this door's panels; what you say on the one that answers comes back.") : t("The intercom is not running."),
+      onclick: async () => {
+        const r = await post(`api/intercom/doors/${enc(d.id)}/test`);
+        said.replaceChildren(r.ok ? el("span", { class: "pill bl" }, icon("mdi:phone-ring"), t("Ringing the panels…")) : el("span", { class: "pill b" }, r.body?.error || String(r.status)));
+      } }, icon("mdi:phone-ring-outline"), " ", t("Test call"));
+    const opens = kind === "http" || kind === "entity";
+    const open = kind === "none" ? null : el("button", { disabled: !opens, title: opens ? "" : t("This door opens only during a call, with its code."),
+      onclick: async () => {
+        if (!confirm(t("Open {0} now?", d.name))) return;
+        const r = await post(`api/intercom/doors/${enc(d.id)}/open`);
+        said.replaceChildren(r.ok ? el("span", { class: "pill ok" }, icon("mdi:check"), t("Opened")) : el("span", { class: "pill b" }, r.body?.error || String(r.status)));
+      } }, icon("mdi:lock-open-variant-outline"), " ", t("Open now"));
+    grid.append(el("section", { class: "box door" + (d.registered ? "" : " warn") }, cam,
+      el("div", { class: "dbody" },
+        el("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "nowrap" } },
+          el("div", {}, el("h3", {}, d.name), el("span", { class: "muted", dir: "ltr" }, d.username)),
+          el("button", { class: "sm", onclick: () => doorSheet(d) }, icon("mdi:pencil-outline"), " ", t("Edit"))),
+        d.registered ? null : el("div", { class: "alert", style: { margin: "10px 0 0" } }, icon("mdi:alert-outline"),
+          el("div", { class: "tx" }, t("The door has not signed in yet. Enter its account on the door (Edit shows it), and check that it is on the same network."))),
+        el("div", { class: "kvl" },
+          el("span", {}, icon("mdi:bell-ring-outline"), t("Rings")), el("div", { class: "chips" }, rings),
+          el("span", {}, icon("mdi:lock-open-variant-outline"), t("Opens with")), el("b", {}, OPENS()[kind] || kind)),
+        el("div", { class: "row", style: { marginTop: "12px" } }, test, open, said))));
+  }
+  grid.append(el("button", { class: "box door add", onclick: () => addDoorSheet(ic, icDoors) }, icon("mdi:plus-circle-outline"),
+    el("b", {}, t("Add a door")), el("span", { class: "muted" }, t("Dahua, Akuvox, Hikvision or any SIP door"))));
+  view.append(grid);
+
+  // Panels: ready once connected with the intercom on (their account is made then).
+  const ringsOf = (pid) => ic.doors.filter((d) => d.panels == null || d.panels.includes(pid)).length;
+  view.append(el("div", { class: "box" }, el("h3", {}, t("Panels")),
+    ...(ic.panels.length ? [el("div", { class: "lst" }, ic.panels.map((p) => el("div", { class: "li" }, el("span", { class: "ico" }, icon("mdi:tablet-dashboard")),
+      el("div", { class: "m" }, el("b", {}, p.name), el("span", { class: "muted" }, t("Rings for {0} doors", ringsOf(p.id)))),
+      el("span", { class: "pill " + (p.registered ? "ok" : "n") }, p.registered ? t("Ready to ring") : t("Not connected to the intercom")))))]
+      : [el("p", { class: "muted" }, t("No panels paired."))])));
+
+  // Advanced: the call server, its log, and other call servers. Most homes never need it.
+  const adv = el("details", { class: "box advanced" }, el("summary", {},
+    el("div", {}, el("h3", {}, t("Advanced")), el("span", { class: "muted" }, t("The call server, its log and other call servers. Most homes never need these."))),
+    icon("mdi:chevron-down")));
+  adv.open = icOpen.has("advanced") || !!serverDraft;
+  adv.addEventListener("toggle", () => {
+    if (adv.open) icOpen.add("advanced"); else icOpen.delete("advanced");
+    try { localStorage.setItem("wallpanel_intercom_open", JSON.stringify([...icOpen])); } catch (_) { /* no storage */ }
+  });
+  adv.append(el("div", { class: "form" },
+    el("label", {}, t("SIP server")), el("div", {}, ...(ic.addresses.length ? ic.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${ic.sip_port}`)))),
+    el("label", {}, t("Sound check")), el("span", { class: "muted" }, t("Call {0} from a door: what you say comes back (echo), to check the sound's way.", ic.echo)),
+    el("label", {}, t("SIP log")), el("label", { class: "row" },
+      el("input", { type: "checkbox", checked: !!ic.sip_log, onchange: (e) => icSave({ sip_log: e.target.checked }) }),
+      el("span", { class: "muted" }, t("Every SIP message in the add-on's log, to find why a call fails. Leave it off otherwise.")))));
+  adv.append(otherServers(ic));
+  view.append(adv);
+}
+
+// A door's settings, in a drawer: its account on this add-on's server, the panels it rings,
+// its camera, how it opens; a new password; removing it.
+function doorSheet(d) {
+  const rings = ringsFor(intercom, d.panels);
+  const cam = cameraSelect(d.camera);
+  const sub = cameraSelect(d.camera_sub);
+  const opening = openFields(d.open);
+  const name = el("input", { value: d.name });
+  drawer(
+    el("h3", {}, d.name),
+    el("p", { class: "muted" }, t("Enter this account on the door: this add-on's address as its SIP server, the user name and the password.")),
+    el("div", { class: "form" },
+      el("label", {}, t("Name")), name,
+      el("label", {}, t("User name")), el("code", { style: { userSelect: "all" }, dir: "ltr" }, d.username),
+      el("label", {}, t("Password")), hiddenValue(async () => d.password)),
+    rings.rows,
+    el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
+    opening.rows,
+    el("div", { class: "actions" },
+      el("button", { class: "primary", onclick: async () => {
+        if (await icDoorChange(d.id, { name: name.value.trim() || d.name, panels: rings.value(), camera: cam.value || null, camera_sub: sub.value || null, open: opening.value() })) closeSheet();
+      } }, t("Save")),
+      el("span", { class: "spacer" }),
       el("button", { onclick: async () => {
         if (!confirm(t("Make a new password? The door must be set up again with it."))) return;
         const r = await post(`api/intercom/doors/${enc(d.id)}/password`);
-        if (r.ok) { intercom = r.body; render(); }
+        if (r.ok) { intercom = r.body; closeSheet(); render(); }
       } }, t("New password")),
-      el("button", { onclick: () => { if (confirm(t("Remove {0}?", d.name))) save({ doors: doors().filter((x) => x.id !== d.id) }); } }, t("Remove"))));
-    box.append(card);
-  }
-  view.append(box);
-  // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
-  // their devices are set up under each by number: called by name from the panels, named
-  // (with their camera) when they call.
+      el("button", { class: "danger", onclick: async () => {
+        if (confirm(t("Remove {0}?", d.name)) && await icSave({ doors: icDoors().filter((x) => x.id !== d.id) })) closeSheet();
+      } }, t("Remove"))));
+}
+
+// External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
+// their devices are set up under each by number: called by name from the panels, named
+// (with their camera) when they call.
+function otherServers(ic) {
+  const servers = ic.servers || [];
+  const save = icSave;
+  const serverList = () => servers.map((s) => ({ id: s.id, name: s.name, server: s.server, user: s.user }));
+  const devices = () => (ic.contacts || []).map((c) => ({ ...c, open: icKeepOpen(c.open) }));
+  const ringsField = (panels, onChange) => ringsFor(ic, panels, onChange);
   const kinds = [["door", t("Door station / doorbell")], ["panel", t("Monitor")], ["phone", t("Phone")]];
   const saveDevices = (list) => save({ contacts: list });
   const deviceForm = (c, onSave, label) => {
@@ -3341,7 +3668,7 @@ function renderIntercom(view) {
     };
     return { rows, value };
   };
-  const ext = el("div", { class: "box" }, el("h3", {}, t("Other call servers")),
+  const ext = el("div", { id: "extServers", style: { marginTop: "14px" } }, el("h4", {}, t("Other call servers")),
     el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add the server's devices with their numbers.")));
   for (const s of servers) {
     const state = s.registration === "Registered" ? stateText(t("● Linked to {0}", s.server)) : stateText(t("○ Not linked")) + (s.registration ? ` (${s.registration})` : "");
@@ -3372,17 +3699,10 @@ function renderIntercom(view) {
   }
   const fresh = serverFields(serverDraft || {});
   serverDraft = null;
-  ext.id = "extServers";
   ext.append(fold("add:server", [el("strong", {}, "+ " + t("Add a server"))], el("div", { style: { marginTop: "6px" } }, fresh.rows),
     el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () => save({ servers: [...serverList(), fresh.value()] }) }, t("Add server")))),
     el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: async () => { await loadIntercom(); render(); } }, t("Refresh"))));
-  view.append(ext);
-  // Panels: ready once connected with the intercom on (their account is made then).
-  view.append(el("div", { class: "box" }, el("h3", {}, t("Panels")),
-    ...(ic.panels.length ? [el("div", { class: "lst" }, ic.panels.map((p) => el("div", { class: "li" }, el("span", { class: "ico" }, icon("mdi:tablet-dashboard")),
-      el("div", { class: "m" }, el("b", {}, p.name)),
-      el("span", { class: "pill " + (p.registered ? "ok" : "n") }, stateText(p.registered ? t("● Ready to ring") : t("○ Not connected to the intercom"))))))]
-      : [el("p", { class: "muted" }, t("No panels paired."))])));
+  return ext;
 }
 
 // A door's brand: defaults for the add-door sheet only (how it opens, what its server is called).

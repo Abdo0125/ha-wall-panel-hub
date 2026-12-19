@@ -523,6 +523,76 @@
   .devtable td { padding: 6px; }
   .request.fold summary { min-height: 30px; }
   table.home td { vertical-align: top; }
+  /* ---- the screen designer: the panel's pages as tabs, its tools; the selected card beside it ---- */
+  .dtool .ptabs { flex: 1 1 360px; min-width: 0; }
+  .dtool .ptabs .chip { min-height: 36px; }
+  .dtool .dtools { gap: 8px; flex-wrap: wrap; }
+  .stage .dcol { min-width: 0; display: grid; gap: 8px; align-content: start; justify-items: center; }
+  .stage .dcol .device { margin-inline: auto; }
+  .gridnote { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; color: var(--muted); justify-self: start; }
+  .gridnote .pill { white-space: normal; }
+  /* A card picked up: over the others, red where it cannot go, its size shown; the card it
+     would swap with outlined. Its edge and corner take a finger. */
+  .card { touch-action: none; user-select: none; -webkit-user-select: none; }
+  .card:focus-visible { outline: 3px solid var(--blue); outline-offset: -3px; }
+  .card.live { z-index: 5; cursor: grabbing; opacity: .92; box-shadow: 0 12px 26px -8px rgba(0,0,0,.6), inset 0 0 0 3px var(--accent); }
+  .card.bad { box-shadow: inset 0 0 0 3px #ff6b5e; }
+  .card.swapwith { box-shadow: inset 0 0 0 3px var(--blue); }
+  .card .szb { position: absolute; top: 5px; inset-inline-end: 5px; background: var(--accent); color: #111214; font: 700 11px/1 var(--font); border-radius: 6px; padding: 3px 5px; display: none; z-index: 3; direction: ltr; }
+  .card.selected .szb, .card.live .szb { display: block; }
+  .card.bad .szb { background: #ff6b5e; color: #fff; }
+  .card .rh { position: absolute; z-index: 4; touch-action: none; }
+  .card .rh::after { content: ""; position: absolute; background: var(--accent); border: 2px solid #111214; border-radius: 4px; }
+  .card .rh.e { top: 20%; bottom: 20%; inset-inline-end: 0; width: 22px; cursor: ew-resize; }
+  .card .rh.e::after { top: 50%; inset-inline-end: 3px; width: 8px; height: 26px; margin-top: -13px; }
+  .card .rh.s { left: 20%; right: 20%; bottom: 0; height: 22px; cursor: ns-resize; }
+  .card .rh.s::after { left: 50%; bottom: 3px; width: 26px; height: 8px; margin-left: -13px; }
+  .card .rh.se { inset-inline-end: 0; bottom: 0; width: 28px; height: 28px; cursor: nwse-resize; }
+  .card .rh.se::after { inset-inline-end: 3px; bottom: 3px; width: 14px; height: 14px; border-radius: 50%; }
+  .device[dir=rtl] .card .rh.se { cursor: nesw-resize; }
+  .inspector { margin: 0; align-self: start; }
+  .inspector h3 { margin: 2px 0 0; }
+  .inspector hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0 8px; }
+  .szs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .szs button { display: grid; justify-items: center; gap: 4px; min-width: 62px; min-height: 0; padding: 6px 10px; font-size: 13px; }
+  .szs button.on { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-ink); }
+  .szbox { display: grid; gap: 2px; grid-auto-rows: 5px; }
+  .szbox span { background: currentColor; opacity: .35; border-radius: 2px; }
+  .stepper { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 3px 6px; }
+  .stepper > span { font-size: 14px; font-weight: 600; margin-inline-end: 4px; }
+  .stepper b { min-width: 18px; text-align: center; }
+  .stepper button { width: 32px; padding: 0; min-height: 32px; }
+  button.link { border: 0; background: none; color: var(--accent-ink); padding: 4px 0; min-height: 0; }
+  @media (max-width: 1150px) { .stage .inspector { width: 100%; } }
+  /* ---- the intercom: its state in tiles, a card per door ---- */
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .stat { display: flex; align-items: center; gap: 12px; background: var(--pane); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-width: 0; }
+  .stat b { display: block; font: 700 20px var(--font-head); }
+  .stat span.muted { font-size: 13px; }
+  .stat .ico.ok { background: var(--ok-bg); color: var(--ok); } .stat .ico.ok .mdi { color: var(--ok); }
+  .stat .ico.w { background: var(--warn-bg); color: var(--warn); } .stat .ico.w .mdi { color: var(--warn); }
+  .doors { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-bottom: 14px; }
+  .door { margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .door.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  .door .cam { height: 130px; background: linear-gradient(160deg, #25272d, #121316) center / cover; display: flex; align-items: flex-end; gap: 8px; padding: 10px 12px; color: #c8cad0; font-size: 13px; position: relative; }
+  .door .cam > .mdi { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -60%); font-size: 38px; opacity: .35; }
+  .door .cam .pill { margin-inline-start: auto; }
+  .door .cam.pic > .mdi { display: none; }
+  .door .cam.pic::before { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0,0,0,.6)); }
+  .door .cam > * { position: relative; }
+  .door .dbody { padding: 14px 16px 16px; }
+  .door h3 { margin: 0; }
+  .kvl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-top: 12px; font-size: 14px; }
+  .kvl > span { color: var(--muted); display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .chip.sm { min-height: 28px; padding: 2px 10px; font-size: 13px; cursor: default; }
+  .door.add { border: 2px dashed var(--line); background: none; align-items: center; justify-content: center; gap: 6px; min-height: 240px; cursor: pointer; text-align: center; padding: 16px; font: inherit; color: var(--fg); }
+  .door.add > .mdi { font-size: 34px; color: var(--accent-ink); }
+  .advanced > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .advanced > summary::-webkit-details-marker { display: none; }
+  .advanced > summary .mdi { font-size: 24px; color: var(--muted); transition: transform .15s; }
+  .advanced[open] > summary .mdi { transform: rotate(180deg); }
+  .advanced[open] > summary { margin-bottom: 12px; }
+  @media (max-width: 700px) { .stats { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body>

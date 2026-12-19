@@ -403,6 +403,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
                     "via_ha": p.via_ha,
                     "layout_version": (store.get_layout(p.id) or {}).get("version"),
                     "app": gateway.updates.for_panel(p.id),
+                    # Its card grid [columns, rows] (app 0.88.0); null: not said.
+                    "grid": p.grid or None,
                     # Its app reads a layout format this add-on no longer serves (docs/audit-10-compat.md, 2).
                     "app_too_old": gateway.app_too_old(p.id),
                 }
@@ -526,6 +528,31 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             raise web.HTTPNotFound()
         await intercom.apply()
         return web.json_response(await intercom_view())
+
+    async def door_test(request: web.Request):
+        # Rings the door's panels from here, to try them without anyone at the door.
+        if intercom is None:
+            raise web.HTTPNotFound()
+        try:
+            why = await intercom.test_call(request.match_info["did"])
+        except KeyError:
+            raise web.HTTPNotFound()
+        if why:
+            return web.json_response({"error": why}, status=409)
+        return web.json_response({"ringing": True})
+
+    async def door_open_now(request: web.Request):
+        # Opens the door as HA's Open button does (gateway.open_door); one opened in a call
+        # only (its code in the call's sound) cannot open from here.
+        if intercom is None:
+            raise web.HTTPNotFound()
+        did = request.match_info["did"]
+        if not any(d["id"] == did for d in intercom.doors):
+            raise web.HTTPNotFound()
+        result = await gateway.open_door(f"door:{did}", None, calls=False, who="the add-on's page")
+        if isinstance(result, str):
+            return web.json_response({"error": result}, status=409)
+        return web.json_response(result)
 
     async def approve(request: web.Request):
         try:
@@ -994,6 +1021,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_get("/api/intercom", get_intercom)
     app.router.add_put("/api/intercom", put_intercom)
     app.router.add_post("/api/intercom/doors/{did}/password", door_password)
+    app.router.add_post("/api/intercom/doors/{did}/test", door_test)
+    app.router.add_post("/api/intercom/doors/{did}/open", door_open_now)
     app.router.add_post("/api/pending/{rid}/approve", approve)
     app.router.add_post("/api/pending/{rid}/reject", reject)
     app.router.add_post("/api/panels/{pid}/revoke", revoke)

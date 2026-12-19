@@ -200,6 +200,13 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
                 f" same => n,{dial_step}", " same => n,Hangup()"]
 
     end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})"
+    # A test call from the add-on's page (Intercom.test_call): rings a door's panels as the door
+    # does, its name and camera on them, and what is said on the panel that answers comes back
+    # (the other side is Echo). Not told to HA: no one is at the door.
+    lines += ["[wallpanel-test]"]
+    for d in doors:
+        lines += [f"exten => {d['id']},1,{ring(d.get('panels'), d['id'], None)}", " same => n,Hangup()"]
+    lines += [""]
     for d in doors:
         # Any number the door calls rings its panels; "s" when it calls with none.
         lines += [f"[door-{d['id']}]", f"; {ECHO}: what is said comes back, to check the sound's way."] + echo
@@ -752,6 +759,18 @@ class Intercom:
             proc.kill()
             return None
         return out.decode(errors="replace")
+
+    async def test_call(self, door_id: str) -> str | None:
+        """Rings [door_id]'s panels as the door would (extensions_conf, wallpanel-test); None
+        once asked of Asterisk, else why not."""
+        if not any(d["id"] == door_id for d in self.doors):
+            raise KeyError(door_id)
+        if not self.running():
+            return "the intercom is not running"
+        out = await self.cli(f"channel originate Local/{door_id}@wallpanel-test application Echo")
+        if out is None:
+            return "the intercom is not running"
+        return None
 
     async def registered(self) -> dict[str, str]:
         """Who is registered now: user name -> where from (address)."""

@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.77.0
+
+The screen designer and the intercom page in their new look. Carries the panel app 0.88.0.
+
+- Screen designer: the panel's pages as tabs (My dashboard, each room, the rooms menu), undo and
+  redo, how many changes are not sent yet with Discard and Send to panel, and the selected card
+  in a side panel: its sizes (those its shape allows, greyed where there is no room), its exact
+  width and height when its size is free, Edit settings and Remove.
+- A card is moved by dragging it and resized by dragging its edge or corner, with the mouse or
+  a finger, by whole cells. Its size shows while dragging; where there is no room it turns red
+  and goes back. Dropped onto another card, the two swap. On the keyboard, the arrows move the
+  selected card and Shift with the arrows resizes it. A tap selects a card, a second tap opens
+  its settings.
+- Each panel's own grid: the panel app 0.88.0 tells the add-on the grid its screen lays out
+  (12 x 8 on a 10" panel, fewer columns on a smaller one, rows by its height), and the designer
+  draws that grid, in the screen's shape, with the cards that move to screen 2 named under it.
+  Until a panel says so, the designer draws a 10" panel's 12 x 8.
+- Intercom: tiles at the top (doors connected, panels ready for calls, the call server), a card
+  per door with its camera's picture, whether it is connected, the panels it rings and how it
+  opens, with Test call (rings the door's panels as the door would; what is said on the panel
+  that answers comes back, and Home Assistant is not told) and Open now (as Home Assistant's
+  Open button; a door that opens with a code during a call cannot open from here). A door's
+  settings open in a drawer. The call server, the SIP log and other call servers are under
+  Advanced.
+- There is no call log in the add-on, so the page has no list of recent calls.
+
 ## 0.76.0
 
 Apps from F-Droid and GitHub. Carries the panel app 0.87.0.

@@ -731,6 +731,11 @@ class PanelConnection:
             abis = [a for a in abis if isinstance(a, str) and APK_ABI.fullmatch(a)][:8] if isinstance(abis, list) else None
             self.gateway.updates.reported(self.panel_id, name[:40] if name else None, code, sdk, msg.get("can_install") is True,
                                           msg.get("device_owner") is True, abis)
+            # Its card grid (app 0.88.0), for the designer to draw the same.
+            grid = msg.get("grid") if isinstance(msg.get("grid"), dict) else {}
+            cols, rows = grid.get("cols"), grid.get("rows")
+            if all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 24 for n in (cols, rows)):
+                self.gateway.store.save_grid(self.panel_id, [cols, rows])
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
             await self.push_app()
         elif kind == "wallpanel/app/subscribe":
@@ -940,14 +945,14 @@ class Gateway:
             return {}
         return {"tls_port": self.tls_port, "spki": self.tls.pin}
 
-    async def open_door(self, target: str, panel_id: str | None, calls: bool = True) -> dict | str:
-        """Opens [target] for a panel (or HA: panel_id None): {"opened"}, or {"dtmf": code} for
-        the panel to send in its call ([calls]); else why not. HA hears that it opened."""
+    async def open_door(self, target: str, panel_id: str | None, calls: bool = True, who: str | None = None) -> dict | str:
+        """Opens [target] for a panel (or HA, or the add-on's page [who]: panel_id None): {"opened"},
+        or {"dtmf": code} for the panel to send in its call ([calls]); else why not. HA hears that it opened."""
         ic = self.intercom
         how = ic.opener(target, panel_id) if ic is not None else None
         if not how or how.get("kind", "none") == "none" or (how["kind"] == "dtmf" and not calls):
             return "this door does not open from here"
-        who = "Home Assistant" if panel_id is None else getattr(self.store.panels.get(panel_id), "name", panel_id)
+        who = who or ("Home Assistant" if panel_id is None else getattr(self.store.panels.get(panel_id), "name", panel_id))
         try:
             if how["kind"] == "dtmf":
                 result = {"dtmf": how["code"]}

@@ -171,6 +171,9 @@ class Panel:
     # Its processors (Android's SUPPORTED_ABIS, in its order; app 0.87.0): which .apk of an app
     # from a repository it gets (packages.py). Empty: not said.
     abis: list[str] = field(default_factory=list)
+    # Its card grid, [columns, rows], as its screen lays it out (app 0.88.0): the designer draws
+    # the same grid. Empty: not said (the designer takes a 10" panel's 12 x 8).
+    grid: list[int] = field(default_factory=list)
     # Connected on the hub's encrypted port once (docs/lan-tls-plan.md, 3.4): its key is refused on the
     # plain port from then on, Home Assistant's integration on this machine aside.
     tls: bool = False
@@ -459,6 +462,13 @@ class Store:
                 panel.abis) != now:
             (panel.app_version_name, panel.app_version_code, panel.android_sdk, panel.can_install,
              panel.device_owner, panel.abis) = now
+            self._save_panels()
+
+    def save_grid(self, panel_id: str, grid: list[int]) -> None:
+        """The panel's card grid, as it said when it connected: written only when it changed."""
+        panel = self.panels.get(panel_id)
+        if panel is not None and panel.grid != grid:
+            panel.grid = grid
             self._save_panels()
 
     def rename(self, panel_id: str, name: str) -> None:
