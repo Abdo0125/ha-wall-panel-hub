@@ -114,8 +114,18 @@ const OPTION_NOTES = {
 // A setting's values: their names and icons (a light card's modes).
 const OPTION_VALUES = {
   brightness: [t("Brightness"), "mdi:brightness-6"], white: [t("Tone"), "mdi:thermometer"], color: [t("Colour"), "mdi:palette"],
-  ceiling: [t("Ceiling")], pendant: [t("Pendant")], spot: [t("Spots")], strip: [t("LED strip")], wall: [t("Wall light")],
-  floor: [t("Floor lamp")], table: [t("Table lamp")], chandelier: [t("Chandelier")], panel: [t("Glass panel")],
+  ceiling: [t("Ceiling")], floor: [t("Floor lamp")], table: [t("Table lamp")], chandelier: [t("Chandelier")],
+  // The light fittings' pictures (docs/panel-redesign-plan.md §3), in fixtures.json's order.
+  ch_beyond: [t("Crystal ring chandelier")], ch_alabaster: [t("Modern brass chandelier")], ch_bocci: [t("Glass globe cascade")],
+  pend_ic: [t("Globe pendant")], ch_rings: [t("Ring chandelier")], ch_linear: [t("Linear chandelier")], ch_sputnik: [t("Sputnik chandelier")],
+  pendant: [t("Dome pendant")], ring: [t("Ring light")], square: [t("Square ring light")], panel: [t("LED ceiling panel")],
+  spot: [t("Downlight")], grille: [t("Linear grille spot")], strip: [t("LED strip")], track: [t("Classic track: spots")],
+  track_pend: [t("Classic track: pendants and spot")], magnetic_spots: [t("Magnetic track: spots")],
+  magnetic_linear: [t("Magnetic track: linear")], magnetic: [t("Magnetic track: spots and linear")],
+  magnetic_mix: [t("Magnetic track: pendants and spot")], wall: [t("Up-and-down wall light")], wall_ic: [t("Globe wall light")],
+  wall_disc: [t("Round wall disc")], wall_cross: [t("Crossed linear wall light")], stair_strip: [t("Stairs: LED strip")],
+  stair_spot: [t("Stairs: wall step lights")], lawn: [t("Lawn: spike spots")], tree: [t("Tree: uplight")],
+  bollard: [t("Garden bollard")], post: [t("Garden post lantern")],
   glow: [t("Glow")], cone: [t("Light cone")],
   amber: [t("Amber")], warm: [t("Warm white")], neutral: [t("Neutral white")], cool: [t("Cool white")],
   red: [t("Red")], green: [t("Green")], blue: [t("Blue")], violet: [t("Violet")],
@@ -332,23 +342,36 @@ let FIXTURES = null;
 // then HA's icon for the light, else the fitting its name suggests.
 function fixtureOf(c) {
   if (!FIXTURES || kindOfCard(c.card) !== "light" || c.entities.length !== 1 || c.icon) return null;
-  if (FIXTURES.fixtures[c.options?.fixture]) return c.options.fixture;
+  const chosen = c.options?.fixture;
+  if (FIXTURES.fixtures[chosen] || FIXTURES.renders?.pictures[chosen]) return chosen;
   if (device(c.entities[0])?.icon) return null;
   const name = (cardLabel(c) || "").toLowerCase();
   return FIXTURES.order.find((k) => (FIXTURES.fixtures[k].words || []).some((w) => name.includes(w.toLowerCase()))) || "ceiling";
+}
+
+// A light fitting's picture, off (docs/panel-redesign-plan.md §3), or null for a fitting that has none.
+function fixturePicture(key, size) {
+  const r = FIXTURES?.renders;
+  const shown = r?.shows[key] || key;
+  if (!r?.pictures[shown]) return null;
+  return el("img", { src: ASSETS + "fixtures/" + shown + "_off.webp", alt: "", class: "fixture-pic", decoding: "async",
+    style: { width: size, height: size, objectFit: "contain" } });
 }
 
 // A card's icon: its light fitting drawn as on the panel, else its Material icon.
 function cardGlyph(c, attrs = {}) {
   const key = fixtureOf(c);
   if (!key) return icon(cardIcon(c), attrs);
+  const picture = fixturePicture(key, `calc(${attrs.style?.fontSize || "1em"} * 1.6)`);
+  if (picture) return picture;
+  const line = FIXTURES.fixtures[key] ? key : FIXTURES.renders.pictures[key].icon;
   const NS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(NS, "svg");
   for (const [k, v] of Object.entries({ viewBox: "0 0 24 24", width: "1em", height: "1em", fill: "none", stroke: "currentColor",
     "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", class: "mdi fixture " + (attrs.class || "") })) svg.setAttribute(k, v);
   if (attrs.style?.fontSize) svg.style.fontSize = attrs.style.fontSize;
   const p = document.createElementNS(NS, "path");
-  p.setAttribute("d", FIXTURES.fixtures[key].path);
+  p.setAttribute("d", FIXTURES.fixtures[line].path);
   svg.append(p);
   return svg;
 }
@@ -1705,7 +1728,14 @@ async function cardSheet(index) {
       return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) =>
         valueChip(v, v === now, !among.includes(v), () => set(v === opt.default ? undefined : v)))));
     }
-    if (opt.type === "enum") return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...opt.values.map((v) => [v, (OPTION_VALUES[v] || [v])[0]])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
+    // The values the hub offers (a retired one is left out), the stored one kept in the list.
+    if (opt.type === "enum") {
+      const fit = offered[key].values || opt.values;
+      const shown = value && !fit.includes(value) ? [...fit, value] : fit;
+      const name = (v) => (OPTION_VALUES[v] || [v])[0];
+      const labelOf = key === "fixture" ? (v) => el("span", { class: "fixture-chip" }, fixturePicture(v, "40px"), name(v)) : name;
+      return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...shown.map((v) => [v, labelOf(v)])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
+    }
     if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
       onchange: (e) => set(e.target.value === "" ? undefined : Number(e.target.value)) }));
     if (opt.type === "entity") {

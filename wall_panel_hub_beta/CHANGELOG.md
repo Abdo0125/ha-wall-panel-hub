@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.78.0
+
+Light fittings shown as pictures, the first step of the panel's new look (app 0.89.0).
+
+- 30 light fittings, each a picture rendered in 3D: chandeliers, pendants, ring and square lights,
+  a ceiling panel, downlights, a grille, an LED strip, classic and magnetic tracks, wall lights,
+  stair lights, and garden lights for the lawn, a tree, a bollard and a post.
+- On the panel a light card shows its fitting off, and lit when the light is on: brighter as it
+  dims up, in the tone of its colour (warm, neutral, cool, red, green, blue or purple). The light
+  popup and the fitting picker in edit mode show the pictures too, the picker with each name.
+- In the screen designer a light card shows its fitting's picture, and the fitting setting offers
+  the pictures with their names.
+- A card set to Ceiling or Chandelier keeps working and shows a picture in their place; these two
+  are no longer offered for new cards. Floor lamp and Table lamp stay as line icons.
+- The add-on's page files in .webp are sent as images on every system.
+
 ## 0.77.1
 
 Apps from a repository go only on the panels picked for them.

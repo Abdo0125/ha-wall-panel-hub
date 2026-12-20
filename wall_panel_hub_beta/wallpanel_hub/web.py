@@ -31,6 +31,9 @@ from .settings import VERSION
 from .store import SETTINGS, LayoutConflict, LayoutInvalid, NotRevealed, PairingBusy, Store, layout_summary
 
 STATIC = Path(__file__).parent / "static"
+# Page files whose type the system may not know (aiohttp reads its own table once): the light
+# fittings' pictures in static/fixtures/.
+PAGE_FILE_TYPES = {".webp": "image/webp"}
 # The page's files, under a path that changes with each version and has no "/static/" in it:
 # Home Assistant's service worker (before 2026.10) kept any ".../static/..." file forever,
 # whatever its "?v=", so an updated add-on showed its old page until the browser was cleared.
@@ -276,6 +279,13 @@ def _without_pins(doc: dict) -> dict:
     out["installer_pin_set"] = bool(doc.get("installer_pin"))
     out["user_pin_set"] = bool(doc.get("user_pin"))
     return out
+
+
+async def _page_file_types(request: web.Request, response: web.StreamResponse):
+    """A page file served with its own type, the same on every system (PAGE_FILE_TYPES)."""
+    kind = PAGE_FILE_TYPES.get(Path(request.path).suffix.lower())
+    if kind and request.path.startswith("/" + ASSETS):
+        response.content_type = kind
 
 
 def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
@@ -758,6 +768,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     # Before the static route, which would take the path.
     app.router.add_get("/" + ASSETS + "brand/icon.png", brand_icon)
     app.router.add_static("/" + ASSETS, STATIC)
+    app.on_response_prepare.append(_page_file_types)
     app.router.add_get("/api/editor/catalog", editor_catalog)
     app.router.add_get("/api/editor/state", editor_state)
     app.router.add_get("/api/editor/cards", editor_cards)

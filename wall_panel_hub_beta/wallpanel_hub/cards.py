@@ -125,6 +125,8 @@ def offered_options(card: dict, features_of) -> dict:
     it depends on has values chosen.
     "or_empty" offers it anyway when that set was emptied: a dimmer made a plain switch takes a
     plain switch's options. "from_size" and "to_size": the card's size is between them, each way.
+    "retired": values still valid, and drawn where they are stored, but offered no more (another
+    value now shows the same).
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
     about what a bool option offered and on shows. What is stored for an option left out stays
     stored: a device may only be away, and a setting is never lost for that.
@@ -169,7 +171,7 @@ def offered_options(card: dict, features_of) -> dict:
             if len(enabled) > 1:
                 out[key] = {"values": values, "enabled": enabled}
         elif "values" in opt:
-            out[key] = {"values": opt["values"]}
+            out[key] = {"values": [v for v in opt["values"] if v not in opt.get("retired", ())]}
         else:
             out[key] = {}
     def showing(other: str) -> bool:

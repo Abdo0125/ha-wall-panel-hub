@@ -11,5 +11,52 @@
     "table": {"path": "M7 5h10l3 7H4zM12 12v6M8 20h8", "words": ["table", "desk", "bedside", "chevet", "طاولة", "مكتب", "mesa", "sobremesa"]},
     "chandelier": {"path": "M12 2v5M4 10c0 2.5 3.6 4 8 4s8-1.5 8-4M4 10V8M12 14v3M20 10V8M3 7a1 1 0 1 0 2 0a1 1 0 1 0-2 0M19 7a1 1 0 1 0 2 0a1 1 0 1 0-2 0M11 18a1 1 0 1 0 2 0a1 1 0 1 0-2 0", "words": ["chandelier", "lustre", "ثريا", "ثريّا", "araña", "candelabro"]},
     "panel": {"path": "M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM10.5 10l3-3M10 14l4-4", "words": ["panel", "glass", "panneau", "لوح", "زجاج"]}
+  },
+  "renders": {
+    "about": "Pictures of light fittings rendered in Blender (docs/panel-redesign-plan.md §3), in assets/panel/fixtures: {key}_off.webp and {key}_{tone}_100.webp, 512 x 512. box: the fitting's body in its picture (left, top, right, bottom, 0 to 1, thin cords left out), placed the same way in every card. icon: the line icon drawn instead where a picture would be too small. shows: older values drawn with another key's picture. tones: the picture for a light's colour, the first rule that holds (hue in degrees, from and to, round past 360; saturation 0 to 1). on_color: the picture for each fixed colour of the option on_color.",
+    "order": ["ch_beyond", "ch_alabaster", "ch_bocci", "pend_ic", "ch_rings", "ch_linear", "ch_sputnik", "pendant", "ring", "square", "panel", "spot", "grille", "strip", "track", "track_pend", "magnetic_spots", "magnetic_linear", "magnetic", "magnetic_mix", "wall", "wall_ic", "wall_disc", "wall_cross", "stair_strip", "stair_spot", "lawn", "tree", "bollard", "post"],
+    "pictures": {
+      "ch_beyond": {"icon": "chandelier", "box": [0.143, 0.059, 0.857, 0.703]},
+      "ch_alabaster": {"icon": "chandelier", "box": [0.08, 0.158, 0.92, 0.639]},
+      "ch_bocci": {"icon": "chandelier", "box": [0.387, 0.045, 0.613, 0.828]},
+      "pend_ic": {"icon": "pendant", "box": [0.375, 0.045, 0.625, 0.947]},
+      "ch_rings": {"icon": "chandelier", "box": [0.26, 0.094, 0.74, 0.777]},
+      "ch_linear": {"icon": "chandelier", "box": [0.102, 0.236, 0.898, 0.535]},
+      "ch_sputnik": {"icon": "chandelier", "box": [0.131, 0.047, 0.871, 0.949]},
+      "pendant": {"icon": "pendant", "box": [0.314, 0.047, 0.686, 0.512]},
+      "ring": {"icon": "pendant", "box": [0.197, 0.152, 0.803, 0.641]},
+      "square": {"icon": "pendant", "box": [0.186, 0.156, 0.814, 0.629]},
+      "panel": {"icon": "panel", "box": [0.18, 0.055, 0.82, 0.488]},
+      "spot": {"icon": "spot", "box": [0.221, 0.088, 0.779, 0.535]},
+      "grille": {"icon": "spot", "box": [0.1, 0.121, 0.9, 0.322]},
+      "strip": {"icon": "strip", "box": [0.158, 0.342, 0.842, 0.484]},
+      "track": {"icon": "spot", "box": [0.045, 0.152, 0.955, 0.594]},
+      "track_pend": {"icon": "spot", "box": [0.143, 0.193, 0.955, 0.691]},
+      "magnetic_spots": {"icon": "spot", "box": [0.045, 0.191, 0.955, 0.533]},
+      "magnetic_linear": {"icon": "strip", "box": [0.088, 0.393, 0.912, 0.477]},
+      "magnetic": {"icon": "spot", "box": [0.045, 0.227, 0.955, 0.512]},
+      "magnetic_mix": {"icon": "spot", "box": [0.076, 0.086, 0.955, 0.748]},
+      "wall": {"icon": "wall", "box": [0.438, 0.344, 0.604, 0.656]},
+      "wall_ic": {"icon": "wall", "box": [0.045, 0.055, 0.941, 0.947]},
+      "wall_disc": {"icon": "wall", "box": [0.258, 0.258, 0.742, 0.742]},
+      "wall_cross": {"icon": "wall", "box": [0.109, 0.521, 0.891, 0.566]},
+      "stair_strip": {"icon": "strip", "box": [0.121, 0.051, 0.879, 0.949]},
+      "stair_spot": {"icon": "spot", "box": [0.121, 0.051, 0.879, 0.949]},
+      "lawn": {"icon": "spot", "box": [0.049, 0.256, 0.951, 0.732]},
+      "tree": {"icon": "spot", "box": [0.168, 0.084, 0.832, 0.953]},
+      "bollard": {"icon": "floor", "box": [0.045, 0.104, 0.955, 0.898]},
+      "post": {"icon": "floor", "box": [0.234, 0.084, 0.766, 0.953]}
+    },
+    "shows": {"chandelier": "ch_beyond", "ceiling": "panel"},
+    "tones": [
+      {"tone": "cool", "hue": [170, 255], "sat_below": 0.45},
+      {"tone": "neutral", "sat_below": 0.3},
+      {"tone": "red", "hue": [340, 15]},
+      {"tone": "warm", "hue": [15, 65]},
+      {"tone": "green", "hue": [65, 170]},
+      {"tone": "blue", "hue": [170, 255]},
+      {"tone": "purple", "hue": [255, 340]}
+    ],
+    "on_color": {"amber": "warm", "warm": "warm", "neutral": "neutral", "cool": "cool", "red": "red", "green": "green", "blue": "blue", "violet": "purple"}
   }
 }
