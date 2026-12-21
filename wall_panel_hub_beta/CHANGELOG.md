@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.82.0
+
+Carries the panel app 0.93.0.
+
+- Home and Rooms on the panel: the rows share the whole height down to the page dots, so no empty
+  strip about a card tall is left under the last cards, at every size and orientation.
+- Edit mode on the panel and in the screen designer: a selected card is resized from any of its
+  four sides and corners. Dragging its start or top edge grows it that way and keeps its other
+  edge where it was; the cards in its way move on, as before.
+- The panel's bottom bar on 4" screens: the names under the icons have room for their whole line,
+  so no letter is cut (in Arabic the parts of ر, ي and إ under the line were).
+
 ## 0.81.0
 
 The panel app checked screen by screen against the approved redesign, at 4", 10" and 11", portrait

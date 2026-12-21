@@ -1124,8 +1124,8 @@ function cardCell(pl, page) {
     onkeydown: (ev) => cardKey(ev, page, index),
   }, el("span", { class: "kind" }, SHAPES[c.card] || ""), ...body,
     el("span", { class: "szb" }, `${pl.w} × ${pl.h}`),
-    // Its edge and corner, to resize it (inline end: the left in right to left).
-    selected ? ["e", "s", "se"].map((h) => el("span", { class: "rh " + h, "data-rh": h })) : null);
+    // Its sides and corners, to resize it from any of them (e: the inline end, the left in right to left).
+    selected ? ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((h) => el("span", { class: "rh " + h, "data-rh": h })) : null);
   return node;
 }
 
@@ -1147,18 +1147,20 @@ function pinAll(cards, card, at) {
 
 // The size a card's shape allows nearest to [w] x [h] from where it is: any from its least
 // when its size is free, else the nearest of its sizes. Null when none fits on the grid there.
-function fitSize(c, pl, w, h) {
+// [room]: the cells it may take either way (to the grid's end and bottom unless given, as for
+// a start or top edge, which keeps the other edge where it is).
+function fitSize(c, pl, w, h, room = { w: COLS - pl.col, h: ROWS - pl.row }) {
   const spec = R.cards[c.card];
   if (!spec) return null;
   if (spec.free_size) {
     const [mw, mh] = spanOf(spec.min_size || "1x1");
-    w = Math.min(Math.max(w, mw), COLS - pl.col); h = Math.min(Math.max(h, mh), ROWS - pl.row);
+    w = Math.min(Math.max(w, mw), room.w); h = Math.min(Math.max(h, mh), room.h);
     return w >= mw && h >= mh ? { w, h, size: `${w}x${h}` } : null;
   }
   let best = null;
   for (const size of spec.sizes) {
     const [sw, sh] = spanOf(size);
-    if (pl.col + sw > COLS || pl.row + sh > ROWS) continue;
+    if (sw > room.w || sh > room.h) continue;
     const d = Math.abs(sw - w) + Math.abs(sh - h) + (sw === pl.w && sh === pl.h ? -0.5 : 0);
     if (!best || d < best.d) best = { w: sw, h: sh, size, d };
   }
@@ -1221,10 +1223,15 @@ document.addEventListener("pointermove", (ev) => {
     if (grid && node.parentElement !== grid) grid.append(node);
   } else {
     if (g.rtl) dx = -dx;
-    const w = pl.w + (grab.mode.includes("e") ? Math.round(dx / g.px) : 0);
-    const h = pl.h + (grab.mode.includes("s") ? Math.round(dy / g.py) : 0);
-    const fit = fitSize(grab.page.cards[grab.index], pl, Math.max(1, w), Math.max(1, h)) || { w: pl.w, h: pl.h, size: null };
-    const box = { screen: pl.screen, col: pl.col, row: pl.row, w: fit.w, h: fit.h };
+    // The sides the handle holds: a start (w) or top (n) one moves where the card starts and
+    // keeps its other edge.
+    const m = grab.mode, dw = Math.round(dx / g.px), dh = Math.round(dy / g.py);
+    const w = pl.w + (m.includes("e") ? dw : m.includes("w") ? -dw : 0);
+    const h = pl.h + (m.includes("s") ? dh : m.includes("n") ? -dh : 0);
+    const room = { w: m.includes("w") ? pl.col + pl.w : COLS - pl.col, h: m.includes("n") ? pl.row + pl.h : ROWS - pl.row };
+    const fit = fitSize(grab.page.cards[grab.index], pl, Math.max(1, w), Math.max(1, h), room) || { w: pl.w, h: pl.h, size: null };
+    const box = { screen: pl.screen, col: m.includes("w") ? pl.col + pl.w - fit.w : pl.col,
+      row: m.includes("n") ? pl.row + pl.h - fit.h : pl.row, w: fit.w, h: fit.h };
     to = { ...box, size: fit.size, ok: !!fit.size && roomFor(grab.placed, self, box) };
   }
   grab.to = to;
@@ -1255,7 +1262,12 @@ function dropCard(cancelled) {
     const cards = pageCards(l);
     const card = cards[index];
     if (to.swap) { if (placeCard(cards, index, to.swap.screen, to.swap.col, to.swap.row)) S.sel = cards.indexOf(card); return; }
-    if (to.size) { pinAll(cards, card); card.size = to.size; S.sel = cards.indexOf(card); return; }
+    if (to.size) {
+      // From a start or top edge it starts elsewhere too.
+      const moved = to.col !== pl.col || to.row !== pl.row;
+      pinAll(cards, card, moved ? { screen: to.screen, col: to.col, row: to.row } : undefined);
+      card.size = to.size; S.sel = cards.indexOf(card); return;
+    }
     S.sel = pinAll(cards, card, { screen: to.screen, col: to.col, row: to.row });
   });
 }
