@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.81.0
+
+The panel app checked screen by screen against the approved redesign, at 4", 10" and 11", portrait
+and landscape, in English and Arabic, and brought in line with it (app 0.92.0).
+
+- 3D icons: the redesign's own icons (scenes, AC, curtains and shutters by how open they are,
+  locks, fans by speed, readings, weather, speakers, lamps) as pictures in seven tones, built by
+  `tools/build_panel_icons.py`. A floor or table lamp with no fitting picture shows the 3D lamp.
+- Fonts: numbers and titles in Red Hat Display, the add-on's, with the Arabic of IBM Plex Sans.
+- Colours: the redesign's card faces (a darker face for lights, a warm edge when lit), surfaces,
+  rail and gold accent; page dots as the redesign's.
+- Cards: room tiles with their scene when they have no picture; readings, weather and the clock
+  with large numbers and a small unit; scenes with Last run; the AC card with its ring, its
+  modes at the foot and no fan column on a narrow card; curtains with the window across and the
+  buttons spread; the light card's gold bar and pills; media in three sizes over the blurred
+  cover, the gold play button, the large card's cover and title opening the player.
+- Colour strips: a strip that takes colours shows, at M and L, the redesign's colour card: the
+  colour wheel with the light's colour on it, its power, its name and colour and level, pale violet
+  when on. A strip that is white only keeps its fitting's picture.
+- Popups: the light's fitting and level on the left and its brightness bar, whites and colours
+  on the right (the colour wheel under the picture in colour mode); the AC's dial with its modes
+  as tiles and fan speed, swing and preset as segmented rows, and a note that only what the AC
+  reports is shown; the player with its cover and track, its buttons and volume (with - and +).
+- Arabic: Western digits in the clock and dates, as the redesign, and a number before its unit
+  (25.4 °C) in every language.
+- Edit mode: pill buttons, a faint outline on each card and gold on the one chosen, empty cells
+  as faint dashed boxes. Settings: the chosen page tinted gold, page names bold at the start.
+
 ## 0.80.0
 
 One way to add a panel, and the panel app in the add-on's fonts (app 0.91.0).
