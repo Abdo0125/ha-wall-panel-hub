@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.79.0
+
+The panel's new look, every part of it (app 0.90.0). Update the add-on before the panels: it
+knows the new media card and the screensaver's new settings.
+
+- One shell for every screen size, from 4" to 15", standing or lying: the bars, the grid and the
+  text sized from the screen itself.
+- Every card in the new look, with popups and calls to match: a door's call with its camera
+  filling the screen.
+- Edit mode: a card touched once is selected, with handles to resize it cell by cell and S, M, L
+  and XL; a card dropped where others are moves them to the first free place (or the next screen)
+  instead of being refused; dragging a card to the top bar removes it; + then Add puts a card in
+  two touches.
+- Groups made on the panel: New group picks a kind (lights, covers, switches, fans, locks, number
+  sensors, doors and windows), 2 to 12 devices and a name. A sensor group shows the average,
+  lowest or highest; a doors and windows group says All closed or how many are open; a lock group
+  locks the open ones at once and asks first, naming each door, before unlocking them all. Nothing
+  is created in Home Assistant.
+- A media player card at 2x2, 4x2 and 4x4, for one speaker or several: cover, title, play and
+  pause, previous and next, volume; a large popup with all of them. Only the buttons the player
+  can do are shown. The add-on fetches the cover itself, and no Home Assistant token reaches a
+  panel (an entity_picture carrying one, or an access_token, is never sent).
+- The screensaver: the sky by the time of day, kept dark, the sun on its arc from sunrise to
+  sunset, the moon in its phase and the stars at night, from Home Assistant's latitude and
+  longitude, with the project's weather beside the clock; or the clock alone. Style, weather and
+  moon are new settings of the panel (Settings > Display > Screensaver).
+- The project's sources (weather, outdoor temperature, power) are followed by every panel, read
+  only, so the top bar and the screensaver show the weather with no weather card.
+- Settings: in three groups, one touch from the list on a wide screen, the list then the page on
+  a narrow one, and Back after a link returns to the page it came from. Who can do what (each
+  role's permissions) is in Lock and PINs; camera video alone under Advanced in Display; the full
+  lock, maintenance and adb in their own Panel lock group; the names as on the add-on's page
+  (Display, Guest, System buttons, Panel settings, Dimmed brightness, Make these the project's);
+  a guest is not offered the settings pages' permissions; the Project page says the defaults for
+  all panels are set on the add-on's page.
+
 ## 0.78.0
 
 Light fittings shown as pictures, the first step of the panel's new look (app 0.89.0).

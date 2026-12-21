@@ -127,6 +127,7 @@ def offered_options(card: dict, features_of) -> dict:
     plain switch's options. "from_size" and "to_size": the card's size is between them, each way.
     "retired": values still valid, and drawn where they are stored, but offered no more (another
     value now shows the same).
+    "group": offered only for a card of 2 or more devices (a group of sensors: its value).
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
     about what a bool option offered and on shows. What is stored for an option left out stays
     stored: a device may only be away, and a setting is never lost for that.
@@ -153,6 +154,8 @@ def offered_options(card: dict, features_of) -> dict:
     out: dict = {}
     for key, opt in spec.items():
         if opt.get("required"):
+            continue
+        if opt.get("group") and len(entities) < 2:
             continue
         emptied = "or_empty" in opt and stored.get(opt["or_empty"]) == []
         if "requires" in opt and not emptied and not can(opt):

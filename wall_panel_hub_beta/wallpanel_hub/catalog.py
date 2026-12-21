@@ -6,6 +6,7 @@ what each device can do. Its rules are the only ones:
 """
 
 import asyncio
+import hashlib
 import json
 
 import aiohttp
@@ -23,7 +24,7 @@ COMMANDS = {
 
 
 # Device domains the panels will get cards for.
-UPCOMING = ("media_player", "alarm_control_panel", "vacuum", "water_heater", "humidifier", "valve",
+UPCOMING = ("alarm_control_panel", "vacuum", "water_heater", "humidifier", "valve",
             "siren", "remote", "number", "input_number", "select", "input_select")
 
 
@@ -31,17 +32,22 @@ TONE_MODES = ("color_temp", "hs", "xy", "rgb", "rgbw", "rgbww")
 # HA's CoverEntityFeature.
 COVER_OPEN, COVER_CLOSE, COVER_SET_POSITION = 1, 2, 4
 COVER_OPEN_TILT, COVER_CLOSE_TILT, COVER_SET_TILT = 16, 32, 128
+# HA's MediaPlayerEntityFeature: what a player's buttons need.
+MEDIA_PAUSE, MEDIA_VOLUME_SET, MEDIA_MUTE, MEDIA_PREVIOUS, MEDIA_NEXT = 1, 4, 8, 16, 32
+MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY = 128, 256, 16384
 # What a device's features are read from.
-FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position")
+FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
+                 "unit_of_measurement", "state_class")
 # What a card draws, for a device not on the panel yet (a preview): the catalog's copy of a state.
 # Named one by one: what else HA holds (a camera's access token, its picture) never leaves the hub.
 CARD_ATTRS = FEATURE_ATTRS + (
-    "friendly_name", "icon", "unit_of_measurement", "color_mode", "brightness", "color_temp_kelvin", "hs_color",
+    "friendly_name", "icon", "color_mode", "brightness", "color_temp_kelvin", "hs_color",
     "min_color_temp_kelvin", "max_color_temp_kelvin", "effect", "effect_list", "percentage", "percentage_step",
     "current_tilt_position", "temperature", "temperature_unit", "target_temp_low", "target_temp_high",
     "target_temp_step", "min_temp", "max_temp", "current_temperature", "humidity", "current_humidity",
     "hvac_modes", "hvac_action", "fan_mode", "fan_modes", "swing_mode", "swing_modes", "preset_mode", "preset_modes",
-    "last_triggered",
+    "last_triggered", "media_title", "media_artist", "media_album_name", "media_duration", "media_position",
+    "media_position_updated_at", "volume_level", "is_volume_muted", "app_name", "source", "entity_picture",
 )
 
 
@@ -83,7 +89,37 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         if known is not None and not bits & (COVER_OPEN | COVER_CLOSE | COVER_SET_POSITION) and \
                 bits & (COVER_SET_TILT | COVER_OPEN_TILT | COVER_CLOSE_TILT):
             found.append("tilt_only")
+    # A reading in numbers (a unit, or HA's state class): a group of them shows one value.
+    if domain == "sensor" and (attrs.get("unit_of_measurement") or attrs.get("state_class")):
+        found.append("numeric")
+    # A player's buttons: only those it can do.
+    if domain == "media_player":
+        bits = int(attrs.get("supported_features") or 0)
+        if bits & (MEDIA_PAUSE | MEDIA_PLAY):
+            found.append("play_pause")
+        if bits & MEDIA_PREVIOUS:
+            found.append("previous")
+        if bits & MEDIA_NEXT:
+            found.append("next")
+        if bits & MEDIA_VOLUME_SET:
+            found.append("volume")
+        if bits & MEDIA_MUTE:
+            found.append("mute")
+        if bits & (MEDIA_TURN_ON | MEDIA_TURN_OFF):
+            found.append("power")
     return found
+
+
+def hide_tokens(attrs: dict) -> dict:
+    """A state's attributes as a panel gets them: no key into HA. A camera's access_token goes, and a
+    picture address with a token in it (a player's cover, a camera's) becomes its fingerprint, which
+    changes with the picture: the panel asks the hub for it (wallpanel/media/art)."""
+    if "access_token" in attrs:
+        attrs.pop("access_token")
+    picture = attrs.get("entity_picture")
+    if isinstance(picture, str) and "token=" in picture:
+        attrs["entity_picture"] = "#" + hashlib.sha1(picture.encode()).hexdigest()[:12]
+    return attrs
 
 
 def device_types(config: dict) -> dict:
@@ -111,14 +147,15 @@ class DeviceFeatures:
 
     def add_to_event(self, event: dict) -> dict:
         for eid, state in (event.get("a") or {}).items():
-            attrs = state.get("a") or {}
+            attrs = hide_tokens(state.get("a") or {})
             self.attrs[eid] = {k: attrs[k] for k in FEATURE_ATTRS if k in attrs}
             state["f"] = self.sent[eid] = self._now(eid)
         for eid, change in (event.get("c") or {}).items():
+            plus = change.get("+") or {}
+            hide_tokens(plus.get("a") or {})
             attrs = self.attrs.get(eid)
             if attrs is None:
                 continue
-            plus = change.get("+") or {}
             attrs.update({k: v for k, v in (plus.get("a") or {}).items() if k in FEATURE_ATTRS})
             for key in (change.get("-") or {}).get("a") or []:
                 attrs.pop(key, None)
@@ -135,6 +172,7 @@ class DeviceFeatures:
         types = self.types()
         for state in states:
             eid = state.get("entity_id", "")
+            hide_tokens(state.get("attributes") or {})
             state["f"] = features(eid, typed(eid, state.get("attributes") or {}, types))
         return states
 
@@ -206,7 +244,8 @@ def build(floors: list, areas: list, devices: list, registry: list, states: list
             "unit": attrs.get("unit_of_measurement"),
             "icon": attrs.get("icon") or (r or {}).get("icon"),
             "features": features(eid, attrs),
-            "attributes": {k: attrs[k] for k in CARD_ATTRS if k in attrs},
+            # A picture's address with a key into HA in it becomes its fingerprint (hide_tokens).
+            "attributes": hide_tokens({k: attrs[k] for k in CARD_ATTRS if k in attrs}),
         })
     entities.sort(key=lambda e: (e["name"].lower(), e["entity_id"]))
 

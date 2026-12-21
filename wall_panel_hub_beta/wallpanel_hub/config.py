@@ -34,7 +34,7 @@ def validate(kind: str, doc: dict) -> None:
 DEFAULTS = {
     "lang": "en",
     "theme": "light",
-    "screensaver": {"idle_seconds": 60, "dim_brightness": 10},
+    "screensaver": {"idle_seconds": 60, "dim_brightness": 10, "style": "sky", "weather": True, "moon": True},
     "app_return_seconds": 300,
     # Full lock and its maintenance time, where the app is the device owner (docs/kiosk-plan.md, K3).
     "kiosk_lock": True,

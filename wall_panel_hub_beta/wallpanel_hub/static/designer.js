@@ -87,7 +87,7 @@ const smallestSize = (type) => [...(R.cards[type]?.sizes || ["1x1"])].sort((a, b
 const SHAPES = {
   light: t("Light"), switch: t("Switch"), cover: t("Shutter"), climate: t("Climate"), fan: t("Fan"), lock: t("Lock"),
   scene: t("Scene"), "scene.bar": t("Scene bar"), script: t("Script"), button: t("Button"),
-  sensor: t("Value"), "sensor.multi": t("Several values"), "app.launch": t("App"), camera: t("Camera"), "room.card": t("Room picture"), "room.summary": t("Room details"), "widget.clock": t("Clock"),
+  sensor: t("Value"), "sensor.multi": t("Several values"), "app.launch": t("App"), camera: t("Camera"), media: t("Media player"), "room.card": t("Room picture"), "room.summary": t("Room details"), "widget.clock": t("Clock"),
   "widget.weather": t("Weather"), "widget.android": t("Android widget"), "widget.temperature": t("Outdoor temperature"), "widget.power": t("Power now"),
 };
 // Sizes in cells, columns × rows, as the panel names them.
@@ -104,7 +104,7 @@ const OPTION_NAMES = {
   long_press: t("Long press opens the popup"), group_members: t("Group lights in the popup"),
   fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
   curtain_color: t("Curtain colour"), shutter_color: t("Shutter colour"), blind_color: t("Blind colour"),
-  hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"),
+  hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
 };
 // A line under a setting's name, where it says more than the name.
 const OPTION_NOTES = {
@@ -127,6 +127,7 @@ const OPTION_VALUES = {
   stair_spot: [t("Stairs: wall step lights")], lawn: [t("Lawn: spike spots")], tree: [t("Tree: uplight")],
   bollard: [t("Garden bollard")], post: [t("Garden post lantern")],
   glow: [t("Glow")], cone: [t("Light cone")],
+  average: [t("The average")], min: [t("The lowest")], max: [t("The highest")],
   amber: [t("Amber")], warm: [t("Warm white")], neutral: [t("Neutral white")], cool: [t("Cool white")],
   red: [t("Red")], green: [t("Green")], blue: [t("Blue")], violet: [t("Violet")],
   snow: [t("White")], silver: [t("Silver")], mist: [t("Misty blue")], sage: [t("Sage")], rose: [t("Rose")], lilac: [t("Lilac")],
@@ -135,7 +136,7 @@ const OPTION_VALUES = {
 };
 const KIND_NAMES = {
   light: t("Lights"), switch: t("Switches"), cover: t("Covers"), climate: t("Climate"), fan: t("Fans"), lock: t("Locks"),
-  scene: t("Scenes"), script: t("Scripts"), button: t("Buttons"), sensor: t("Sensors"), camera: t("Cameras"),
+  scene: t("Scenes"), script: t("Scripts"), button: t("Buttons"), sensor: t("Sensors"), camera: t("Cameras"), media: t("Media"),
 };
 
 // Device types per domain (HA's device_class names), set once for the project.
@@ -394,7 +395,7 @@ function cardIcon(c) {
     cover: { blind: "blinds", curtain: "curtains-closed", garage: "garage", gate: "gate", door: "door-closed", window: "window-closed",
              awning: "awning-outline", shade: "roller-shade-closed", damper: "valve-closed" }[type] || "window-shutter",
     climate: "thermostat", fan: "fan", lock: "lock", scene: "palette-outline", script: "script-text-outline",
-    button: "gesture-tap-button", camera: "cctv",
+    button: "gesture-tap-button", camera: "cctv", media: type === "tv" ? "television" : "speaker",
     sensor: domainOf(c.entities[0] || "") === "binary_sensor"
       ? ({ door: "door-closed", garage_door: "garage", window: "window-closed-variant", motion: "motion-sensor", smoke: "smoke-detector-variant", moisture: "water-off", gas: "gas-cylinder" }[type] || "checkbox-blank-circle-outline")
       : ({ temperature: "thermometer", humidity: "water-percent", power: "flash", energy: "lightning-bolt", illuminance: "brightness-5", battery: "battery" }[type] || "gauge"),

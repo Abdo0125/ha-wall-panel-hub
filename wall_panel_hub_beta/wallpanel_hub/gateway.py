@@ -81,6 +81,9 @@ SERVICES = {
     "climate": _ONOFF | {"set_temperature", "set_hvac_mode", "set_fan_mode", "set_swing_mode", "set_preset_mode",
                          "set_humidity"},
     "lock": {"lock", "unlock", "open"},
+    # A player's buttons and volume; nothing that plays a file or joins players (media_player.join).
+    "media_player": _ONOFF | {"media_play_pause", "media_play", "media_pause", "media_next_track",
+                              "media_previous_track", "volume_set", "volume_mute"},
     "scene": {"turn_on"},
     "script": _ONOFF,
     "button": {"press"},
@@ -91,6 +94,7 @@ SERVICES = {
 # panel's taps, its SIP and its call's sound go on meanwhile; everything else is answered in order.
 SLOW = {
     "wallpanel/camera/snapshot",
+    "wallpanel/media/art",
     "wallpanel/area/picture",
     "wallpanel/catalog/get",
     "wallpanel/card/options",
@@ -128,16 +132,19 @@ def only_allowed(event: dict, allowed: set[str]) -> dict | None:
     return out
 
 
-def check_command(msg: dict, allowed: set[str]) -> tuple[dict | None, str | None]:
-    """Returns (message to forward, None) or (None, reason it is refused)."""
+def check_command(msg: dict, allowed: set[str], readable: set[str] | None = None) -> tuple[dict | None, str | None]:
+    """Returns (message to forward, None) or (None, reason it is refused). [readable]: the devices
+    whose states the panel may follow, [allowed] and the project's sources; commands go to
+    [allowed] only."""
     kind = msg.get("type")
+    readable = allowed if readable is None else readable
 
     if kind in READ_ONLY:
         return msg, None
 
     if kind == "subscribe_entities":
-        wanted = _ids(msg.get("entity_ids")) or sorted(allowed)
-        ids = [e for e in wanted if e in allowed]
+        wanted = _ids(msg.get("entity_ids")) or sorted(readable)
+        ids = [e for e in wanted if e in readable]
         # An empty list means "everything" to HA: never forward it.
         if not ids:
             return None, "empty"
@@ -207,6 +214,7 @@ class PanelConnection:
         self.frames_task: asyncio.Task | None = None
         # [allowed] as last read, and what it was read from.
         self._allowed: tuple[tuple, set[str]] | None = None
+        self._readable: tuple[tuple, set[str]] | None = None
 
     @property
     def allowed(self) -> set[str]:
@@ -217,6 +225,16 @@ class PanelConnection:
         if self._allowed is None or self._allowed[0] != read:
             self._allowed = read, layout_entities(self.gateway.store.get_layout(self.panel_id)) | self.door_cameras()
         return self._allowed[1]
+
+    @property
+    def readable(self) -> set[str]:
+        """The devices whose states the panel follows: its own, and the project's sources (weather,
+        outdoor temperature, power) for its top bar and screensaver, read only."""
+        store = self.gateway.store
+        if self._readable is None or self._readable[0] != (store.generation, id(self.allowed)):
+            sources = {v for v in (store.effective_config(self.panel_id).get("sources") or {}).values() if isinstance(v, str)}
+            self._readable = (store.generation, id(self.allowed)), self.allowed | sources
+        return self._readable[1]
 
     def device_types(self) -> dict:
         """The types the project's device list gives (read again only after something was saved)."""
@@ -792,6 +810,21 @@ class PanelConnection:
             await self.send({"id": mid, "type": "result", "success": True, "result": picture})
         elif kind in ("wallpanel/camera/snapshot", "wallpanel/camera/stream", "wallpanel/camera/stop"):
             await self.camera(mid, kind, msg)
+        elif kind == "wallpanel/media/art":
+            # A player's cover, for the players of this panel's layout only: the panel has no HA token.
+            eid = str(msg.get("entity_id") or "")
+            if not (eid.startswith("media_player.") and eid in self.allowed):
+                await self.send(_error(mid, "unauthorized", "not a player of this panel"))
+                return
+            try:
+                art = await self.gateway.media_art(eid)
+            except Exception as e:  # HA restarting, the player gone...
+                log.info("media %s cover failed: %s", eid, e)
+                art = None
+            if art is None:
+                await self.send(_error(mid, "unavailable", "no cover from the player"))
+                return
+            await self.send({"id": mid, "type": "result", "success": True, "result": art})
         elif kind in ("wallpanel/speaker/subscribe", "wallpanel/speaker/state"):
             # The panel as a speaker in HA (speakers.py): its state, and HA's commands as events.
             speakers = self.gateway.speakers
@@ -889,6 +922,8 @@ class MjpegFrames:
 MAX_STREAMS = 4
 # A camera's or a room's picture from HA.
 PICTURE_TIMEOUT = aiohttp.ClientTimeout(total=20)
+# A cover larger than this is refused: a panel shows it a few hundred pixels wide.
+MAX_ART = 4 * 1024 * 1024
 
 
 def loopback(request: web.Request) -> bool:
@@ -1015,6 +1050,18 @@ class Gateway:
             if resp.status != 200:
                 return None
             return resp.headers.get("Content-Type", "image/jpeg").split(";")[0], await resp.read()
+
+    async def media_art(self, entity_id: str) -> dict | None:
+        """{"type", "data" (base64)} of what a player plays now (its cover), or None."""
+        async with self.session.get(f"{self.ha_http}/api/media_player_proxy/{entity_id}", headers=self.ha_auth,
+                                    timeout=PICTURE_TIMEOUT) as resp:
+            if resp.status != 200:
+                return None
+            data = await resp.read()
+            if not data or len(data) > MAX_ART:
+                return None
+            return {"type": resp.headers.get("Content-Type", "image/jpeg").split(";")[0],
+                    "data": base64.b64encode(data).decode()}
 
     async def camera_snapshot(self, entity_id: str, width: int | None = None) -> dict | None:
         """{"type", "data" (base64)} of a camera's picture now, or None."""
@@ -1184,7 +1231,7 @@ class Gateway:
                 if entity_subs and '"event"' in m.data:
                     msg = json.loads(m.data)
                     if msg.get("type") == "event" and msg.get("id") in entity_subs:
-                        event = only_allowed(msg.get("event") or {}, conn.allowed)
+                        event = only_allowed(msg.get("event") or {}, conn.readable)
                         if event is not None:
                             await ws.send_json({**msg, "event": conn.features.add_to_event(event)})
                         continue
@@ -1193,7 +1240,7 @@ class Gateway:
                     if msg.get("type") == "result" and msg.get("id") in state_requests:
                         state_requests.discard(msg["id"])
                         if isinstance(msg.get("result"), list):
-                            allowed = conn.allowed
+                            allowed = conn.readable
                             msg["result"] = conn.features.add_to_states([s for s in msg["result"] if s.get("entity_id") in allowed])
                         await ws.send_json(msg)
                         continue
@@ -1214,7 +1261,7 @@ class Gateway:
                 if str(msg.get("type", "")).startswith("wallpanel/"):
                     await conn.dispatch(msg)
                     continue
-                forward, reason = check_command(msg, conn.allowed)
+                forward, reason = check_command(msg, conn.allowed, conn.readable)
                 if forward is not None:
                     if forward.get("type") == "get_states":
                         state_requests.add(forward.get("id"))

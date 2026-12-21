@@ -132,6 +132,21 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 100
+            },
+            "style": {
+              "description": "sky: the sky by the time of day, the sun, the moon and the stars; clock: the clock alone on black.",
+              "enum": [
+                "sky",
+                "clock"
+              ]
+            },
+            "weather": {
+              "description": "The project's weather source beside the clock.",
+              "type": "boolean"
+            },
+            "moon": {
+              "description": "The moon in its phase at night (style sky).",
+              "type": "boolean"
             }
           }
         },
@@ -208,6 +223,21 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 100
+            },
+            "style": {
+              "description": "sky: the sky by the time of day, the sun, the moon and the stars; clock: the clock alone on black.",
+              "enum": [
+                "sky",
+                "clock"
+              ]
+            },
+            "weather": {
+              "description": "The project's weather source beside the clock.",
+              "type": "boolean"
+            },
+            "moon": {
+              "description": "The moon in its phase at night (style sky).",
+              "type": "boolean"
             }
           }
         },
