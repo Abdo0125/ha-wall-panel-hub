@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.80.0
+
+One way to add a panel, and the panel app in the add-on's fonts (app 0.91.0).
+
+- Add a panel: one button (side menu, Home, Panels, the welcome) opens one window with the panels
+  waiting to pair and the three ways to install: from the panel's browser (the simplest), over adb,
+  with its limits in short, and over adb as device owner, for the advanced, in red: it needs a
+  panel with no account at all, and if the accounts cannot be removed a factory reset erases all of
+  the panel's data. The adb setup takes the way chosen, with no checkbox.
+- Project and panel Display: the screensaver's style (sky by time of day, or the clock only), its
+  weather and its moon, as on the panel.
+- Back from other apps after (seconds) moved to Apps, with the panel's own name.
+- Names as on the panel: Rooms and floors; in Arabic, the PINs and the Display page.
+- The page opens again when a data folder was removed while the hub runs.
+- The panel app's text in Red Hat Text and IBM Plex Sans Arabic, the add-on's own fonts, at the
+  same sizes. On a narrow screen the screensaver's weather goes under the date.
+
 ## 0.79.0
 
 The panel's new look, every part of it (app 0.90.0). Update the add-on before the panels: it

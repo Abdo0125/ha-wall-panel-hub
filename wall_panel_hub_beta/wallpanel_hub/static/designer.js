@@ -664,10 +664,9 @@ function renderNav() {
     ));
   }
   const outdated = o.panels.filter((p) => p.app?.needs_update && !p.app?.update).length;
+  // One way in: the window with the panels waiting and the ways to install (docs/kiosk-plan.md, 4b).
   nav.append(el("h2", {}, t("Add a panel")),
-    navItem(t("Pair a panel"), "mdi:link-variant", v.kind === "pair", () => go({ kind: "pair" }), o.pending.length ? el("span", { class: "cnt" }, o.pending.length) : null),
-    navItem(t("Install the app"), "mdi:download", false, installSheet),
-    navItem(t("Set up over adb"), "mdi:usb-port", false, () => provisionSheet()),
+    navItem(t("Add a panel"), "mdi:plus", v.kind === "pair", addPanelSheet, o.pending.length ? el("span", { class: "cnt" }, o.pending.length) : null),
     ...(outdated ? [navItem(t("Update all ({0})", outdated), "mdi:update", false, async () => { await post("api/app/update_all"); await refresh(); })] : []));
   if (o.discovered.length) {
     nav.append(el("h2", {}, t("Other panels on the network")));
@@ -738,8 +737,7 @@ function renderPanels(view) {
   const panels = S.overview.panels;
   const online = panels.filter((p) => p.online).length;
   view.append(pageHead(t("Panels"), panels.length ? t("{0} of {1} panels online. Pick one to design it or change its settings.", online, panels.length) : null,
-    el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app")),
-    el("button", { class: "primary", onclick: () => { S.view = { kind: "pair" }; render(); } }, icon("mdi:link-variant"), t("Pair a panel"))));
+    el("button", { class: "primary", onclick: addPanelSheet }, icon("mdi:plus"), t("Add a panel"))));
   // Each panel's own settings come with its config: read once for those not read yet.
   const missing = panels.filter((p) => !S.configs[p.id] && !configsAsked.has(p.id));
   if (missing.length) {
@@ -852,8 +850,7 @@ function renderHome(view) {
   const haLine = S.catalogError ? t("Home Assistant not connected") : t("Home Assistant connected");
   if (!panels.length) return renderWelcome(view, haLine);
   view.append(pageHead(hello, [S.site?.name || t("Project"), " · ", t("{0} panels", panels.length), " · ", haLine],
-    el("button", { onclick: installSheet }, icon("mdi:download"), t("Install the app")),
-    el("button", { class: "primary", onclick: () => { S.view = { kind: "pair" }; render(); } }, icon("mdi:link-variant"), t("Pair a panel"))));
+    el("button", { class: "primary", onclick: addPanelSheet }, icon("mdi:plus"), t("Add a panel"))));
   const open = o.open_panels || [];
   if (open.length) {
     view.append(el("div", { class: "alert" }, icon("mdi:alert-outline"),
@@ -893,9 +890,8 @@ function renderWelcome(view, haLine) {
   view.append(el("div", { class: "grid2" },
     el("div", { class: "box" }, el("h3", {}, t("Your first panel")),
       el("ol", { class: "firststeps" },
-        step(1, t("Install the app on the panel"), t("Open the link on the panel's browser. For the full lock (kiosk), set it up over adb instead."), false,
-          el("div", { class: "row", style: { marginTop: "8px" } }, el("button", { class: "primary sm", onclick: installSheet }, icon("mdi:download"), t("Install the app")),
-            el("button", { class: "quiet sm", onclick: () => provisionSheet() }, icon("mdi:usb-port"), t("Set up over adb")))),
+        step(1, t("Install the app on the panel"), t("From the panel's browser or over adb: Add a panel shows the ways."), false,
+          el("div", { class: "row", style: { marginTop: "8px" } }, el("button", { class: "primary sm", onclick: addPanelSheet }, icon("mdi:plus"), t("Add a panel")))),
         r ? step(2, t("Check its code"), r.name, false, r.code ? el("div", { class: "bigcode", style: { fontSize: "30px", margin: "6px 0" } }, r.code) : el("div", { class: "muted" }, t("Waiting for the panel…")),
           requestNotes(r),
           el("div", { class: "row" }, el("button", { class: "sm", onclick: async () => { await post(`api/pending/${enc(r.request_id)}/reject`); await refresh(); } }, t("Reject")),
@@ -1398,7 +1394,7 @@ function ownerLine(p) {
     ? stateLine("var(--ok)", t("Android device owner: the full lock applies here"))
     : el("div", { class: "row", style: { justifyContent: "space-between", marginBottom: "8px" } },
       stateLine("var(--muted)", t("Not the Android device owner: the basic lock only")),
-      el("button", { onclick: () => provisionSheet({ name: p.name }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")));
+      el("button", { onclick: () => provisionSheet({ name: p.name, owner: true }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")));
 }
 
 function appBox(p) {
@@ -1518,6 +1514,47 @@ function provisionWhy(s) {
   })[s.code] ?? d;
 }
 
+// Device owner, in red: what Android needs, and what a factory reset would erase (docs/kiosk-plan.md, 4b).
+const ownerWarning = () => el("div", { style: { display: "flex", color: "var(--danger)", fontWeight: "600", gap: "8px", alignItems: "flex-start", marginTop: "10px" } },
+  icon("mdi:alert"), el("span", {}, t("Needs a panel with no account at all. If its accounts cannot be removed, a factory reset erases all of the panel's data.")));
+// What adb without device owner cannot do, briefly.
+const adbLimits = () => el("ul", { class: "muted small", style: { margin: "8px 0 0", paddingInlineStart: "18px" } },
+  el("li", {}, t("Basic lock: the bars show with a swipe from the edge.")),
+  el("li", {}, t("Each update asks for Confirm on the panel.")),
+  el("li", {}, t("adb stays open on the network.")));
+
+// Add a panel: the panels waiting to pair, then the ways to install, the simplest first; device
+// owner last, for the advanced, in red (docs/kiosk-plan.md, 4b).
+function addPanelSheet() {
+  const o = S.overview;
+  const go = (open) => () => { closeSheet(); open(); };
+  const way = (title, tag, lines, button, red) => el("div", { class: "box addway" + (red ? " red" : ""), style: { margin: "10px 0 0", padding: "14px" } },
+    el("div", { class: "row", style: { gap: "10px" } }, el("strong", {}, title), tag),
+    lines,
+    el("div", { style: { marginTop: "10px" } }, button));
+  const waiting = o.pending.map((r) => el("div", { class: "box", style: { margin: "14px 0 0", padding: "12px 14px" } },
+    el("div", { class: "row", style: { gap: "14px" } },
+      el("div", { class: "grow" }, el("strong", {}, t("Waiting to pair: {0}", r.name)),
+        el("div", { class: "muted small" }, r.code ? t("Check that its screen shows the same code.") : t("Waiting for the panel…"))),
+      r.code ? el("div", { class: "bigcode", style: { fontSize: "26px", margin: "0" } }, r.code) : null,
+      el("button", { class: "primary", disabled: !r.code, onclick: () => { closeSheet(); pairPanel(r); } }, t("Code matches")))));
+  sheet(el("h3", {}, t("Add a panel")),
+    el("div", { class: "muted small" }, t("Choose how the app reaches the panel. The panel is on the hub's network.")),
+    ...waiting,
+    el("h4", { class: "muted", style: { margin: "18px 0 0", fontSize: "13px" } }, t("Ways to install")),
+    way(t("From the panel's browser"), el("span", { class: "pill ok" }, t("Simplest")),
+      el("ul", { class: "muted small", style: { margin: "8px 0 0", paddingInlineStart: "18px" } },
+        el("li", {}, t("Open the link on the panel, install the app, then check its code here.")),
+        el("li", {}, t("Android asks for taps on the panel, for the permissions and the updates."))),
+      el("button", { onclick: go(installSheet) }, icon("mdi:download"), " ", t("Open the link"))),
+    way(t("Over adb"), null, adbLimits(),
+      el("button", { onclick: go(() => provisionSheet({ owner: false })) }, icon("mdi:usb-port"), " ", t("Set up over adb"))),
+    way(t("Over adb, as device owner"), el("span", { class: "pill b" }, t("Advanced")),
+      el("div", {}, el("div", { class: "muted small", style: { marginTop: "8px" } }, t("The full lock: no bars and no other apps, silent updates, and adb closed after the setup.")), ownerWarning()),
+      el("button", { class: "danger", onclick: go(() => provisionSheet({ owner: true })) }, icon("mdi:shield-lock"), " ", t("Set up as device owner")), true),
+    el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "16px" } }, el("button", { onclick: closeSheet }, t("Close"))));
+}
+
 async function provisionSheet(prefill = {}) {
   const st = (await api("api/provision")).body || {};
   const end = (...buttons) => el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } }, ...buttons);
@@ -1528,7 +1565,8 @@ async function provisionSheet(prefill = {}) {
   const addr = el("input", { dir: "ltr", placeholder: "192.168.1.30" });
   const pairAddr = el("input", { dir: "ltr", placeholder: "192.168.1.30:37123" });
   const pairCode = el("input", { dir: "ltr", inputmode: "numeric", maxlength: 6, placeholder: "123456" });
-  const owner = el("input", { type: "checkbox", checked: true });
+  // The way chosen in Add a panel: device owner (the full lock), or not (the basic lock).
+  const owner = { checked: prefill.owner !== false };
   const found = el("div", { class: "row", style: { flexWrap: "wrap", gap: "6px" } });
   const error = el("div", { style: { color: "var(--danger)", marginTop: "8px" } });
   const search = el("button", { onclick: async () => {
@@ -1547,17 +1585,19 @@ async function provisionSheet(prefill = {}) {
     if (!r.ok) { error.textContent = r.body?.error || String(r.status); return; }
     provisionProgress(r.body, () => go(true));
   };
-  sheet(el("h3", {}, t("Set up a panel over adb")),
-    el("p", { class: "muted" }, t("The hub installs the app, makes it the device owner where Android allows it, and pairs it, with no touch on the panel.")),
+  sheet(el("h3", {}, owner.checked ? t("Over adb, as device owner") : t("Over adb")),
+    el("p", { class: "muted" }, owner.checked
+      ? t("The hub installs the app, makes it Android's device owner, and pairs it, with no touch on the panel.")
+      : t("The hub installs the app, gives it its permissions, and pairs it, with no touch on the panel.")),
+    owner.checked ? ownerWarning() : adbLimits(),
     el("ol", { class: "install-steps" },
-      el("li", {}, t("For the full lock: remove every account from the panel (Android's settings, Accounts).")),
+      owner.checked ? el("li", {}, t("Remove every account from the panel (Android's settings, Accounts).")) : null,
       el("li", {}, t("Turn adb on, on the panel: network adb on port 5555, or Wireless debugging on Android 11 and later."))),
     field(t("Panel address"), el("div", { class: "row", style: { gap: "6px" } }, addr, search)),
     found,
     el("details", { style: { marginTop: "10px" } }, el("summary", {}, t("Wireless debugging (Android 11 and later): pair with a code")),
       el("p", { class: "muted" }, t("On the panel: Wireless debugging, then Pair device with pairing code. Type the address and port shown with the code here, and the address on the Wireless debugging page above.")),
       field(t("Pairing address and port"), pairAddr), field(t("Pairing code"), pairCode)),
-    el("label", { class: "row", style: { gap: "8px", marginTop: "10px" } }, owner, t("Make the app the Android device owner (full lock)")),
     error,
     end(el("button", { onclick: closeSheet }, t("Cancel")), el("button", { class: "primary", onclick: () => go() }, t("Set up"))));
 }
@@ -2373,12 +2413,14 @@ const THEMES = [["light", t("Light")], ["dark", t("Dark")]];
 const ROLES = [["guest", t("No PIN")], ["user", t("User PIN")], ["installer", t("Installer PIN")]];
 const CAPS = [["control", t("Control")], ["apps", t("Apps")], ["edit_cards", t("Edit cards")], ["reorder", t("Rearrange")], ["dashboard", t("Customise my dashboard")], ["add_widgets", t("Add apps and widgets")],
   ["connection", t("Connection page")], ["display", t("Display page")], ["brightness", t("Brightness")], ["system", t("System buttons")],
-  ["rooms", t("Rooms")], ["devices", t("Devices")], ["panel", t("Panel settings")], ["project", t("Project")]];
+  ["rooms", t("Rooms and floors")], ["devices", t("Devices")], ["panel", t("Panel settings")], ["project", t("Project")]];
 // Pages of the panel's settings screen: the guest never opens it.
 const PAGE_CAPS = new Set(["connection", "display", "brightness", "system"]);
-const BUILT_IN = { lang: "en", theme: "light", screensaver: { idle_seconds: 60, dim_brightness: 10 }, app_return_seconds: 300,
+const BUILT_IN = { lang: "en", theme: "light", screensaver: { idle_seconds: 60, dim_brightness: 10, style: "sky", weather: true, moon: true }, app_return_seconds: 300,
   kiosk_lock: true, maintenance_minutes: 10, adb_open: false, home_title: "" };
 const LOCKS = [["on", t("Locked")], ["off", t("Not locked")]];
+const SAVER_STYLES = [["sky", t("Sky by time of day")], ["clock", t("Clock only")]];
+const SHOWN = [["on", t("Shown")], ["off", t("Hidden")]];
 const ADBS = [["closed", t("Closed")], ["open", t("Open")]];
 
 // A choice, as on the panel: a few in a joined bar; more folded to the chosen one, opening
@@ -2429,7 +2471,12 @@ const SETTING_FIELDS = [
   { section: "display", key: "theme", label: () => t("Theme"), options: () => THEMES },
   { section: "display", key: "screensaver.idle_seconds", label: () => t("Screensaver after (seconds)"), min: 10 },
   { section: "display", key: "screensaver.dim_brightness", label: () => t("Dimmed brightness (%)"), min: 0, max: 100 },
-  { section: "display", key: "app_return_seconds", label: () => t("Back to the dashboard after (seconds)"), min: 30, max: 3600 },
+  // The screensaver's sky (docs/panel-redesign-plan.md §11), as on the panel's Display page.
+  { section: "display", key: "screensaver.style", label: () => t("Screensaver style"), options: () => SAVER_STYLES },
+  { section: "display", key: "screensaver.weather", label: () => t("Weather on the screensaver"), options: () => SHOWN, yes: "on" },
+  { section: "display", key: "screensaver.moon", label: () => t("Moon on the screensaver"), options: () => SHOWN, yes: "on" },
+  // In Apps, as on the panel: when the panel comes back from an app it opened.
+  { section: "apps", key: "app_return_seconds", label: () => t("Back from other apps after (seconds)"), min: 30, max: 3600 },
   // The full lock, where the panel's app is the Android device owner (docs/kiosk-plan.md, K3).
   { section: "lock", key: "kiosk_lock", label: () => t("Full lock (device owner panels)"), options: () => LOCKS, yes: "on" },
   { section: "lock", key: "maintenance_minutes", label: () => t("Maintenance lifts the lock for (minutes)"), min: 1, max: 120 },
@@ -2874,7 +2921,7 @@ function renderProject(view) {
   if (current === "widgets") return renderSources(body);
   if (current === "intercom") return renderIntercom(body);
   if (current === "airplay") return renderAirPlay(body);
-  if (current === "apps") return managedApps(body);
+  if (current === "apps") { body.append(projectSettingsBox("apps")); return managedApps(body); }
   body.append(projectSettingsBox(current));
 }
 
@@ -3090,7 +3137,7 @@ function packageBox(a) {
     const s = pkgStateText(a, on, p);
     return el("tr", {}, el("td", {}, p?.name || pid), el("td", {}, stateLine(s.color, s.text)),
       el("td", { style: { textAlign: "end" } }, s.st === "not_owner" && p
-        ? el("button", { onclick: () => provisionSheet({ name: p.name }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")) : null));
+        ? el("button", { onclick: () => provisionSheet({ name: p.name, owner: true }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")) : null));
   });
   const optBox = el("div");
   const drawOpts = () => optBox.replaceChildren(...PKG_OPTIONS().map(([k, label, note]) =>
@@ -3377,7 +3424,7 @@ function ownersLine() {
   return el("div", { class: "row", style: { justifyContent: "space-between", marginBottom: "8px" } },
     stateLine(owners === known.length ? "var(--ok)" : "var(--muted)",
       t("{0} of {1} panels are Android's device owner: the full lock applies there.", owners, known.length)),
-    owners < known.length ? el("button", { onclick: () => provisionSheet() }, icon("mdi:usb-port"), " ", t("Set up a panel over adb")) : null);
+    owners < known.length ? el("button", { onclick: () => provisionSheet({ owner: true }) }, icon("mdi:usb-port"), " ", t("Set up a panel over adb")) : null);
 }
 
 function projectPins() {

@@ -507,7 +507,8 @@ class Store:
         """The files that could not be read and were moved aside, damaged (files.py) or of another
         format (get_layout, get_draft), under the data folder: the add-on's page says so."""
         folders = (self.dir, self.layouts_dir, self.drafts_dir, self.config_dir)
-        found = [p for d in folders for p in d.iterdir() if p.suffix in (DAMAGED, ".unread")]
+        # A folder removed while the hub runs holds nothing set aside: the page still opens.
+        found = [p for d in folders if d.is_dir() for p in d.iterdir() if p.suffix in (DAMAGED, ".unread")]
         return sorted(p.relative_to(self.dir).as_posix() for p in found)
 
     def clear_set_aside(self) -> None:
