@@ -1,0 +1,174 @@
+{
+ "about": "Material Design Icons for the pickers (docs/pictures-plan.md): the ones a home needs, by category, and words of the panel's languages that find an icon by its English name (a word is taken by its start, with no accents). A search looks through every icon.",
+ "categories": [
+  {
+   "key": "light",
+   "names": {
+    "en": "Lighting",
+    "ar": "إنارة",
+    "fr": "Éclairage",
+    "es": "Iluminación"
+   },
+   "icons": ["lightbulb", "lightbulb-outline", "lightbulb-on", "lightbulb-on-outline", "lightbulb-group", "lightbulb-multiple", "lightbulb-spot", "lightbulb-night", "ceiling-light", "ceiling-light-outline", "ceiling-light-multiple", "chandelier", "lamp", "lamps", "floor-lamp", "floor-lamp-dual", "floor-lamp-torchiere", "desk-lamp", "wall-sconce", "wall-sconce-flat", "wall-sconce-round", "wall-sconce-round-variant", "wall-sconce-flat-variant", "track-light", "spotlight", "spotlight-beam", "led-strip", "led-strip-variant", "string-lights", "light-recessed", "light-flood-down", "light-flood-up", "vanity-light", "outdoor-lamp", "coach-lamp", "coach-lamp-variant", "lava-lamp", "lightbulb-fluorescent-tube", "ceiling-fan-light", "globe-light", "dome-light", "post-lamp", "light-switch"]
+  },
+  {
+   "key": "climate",
+   "names": {
+    "en": "Climate and air",
+    "ar": "تكييف وهواء",
+    "fr": "Climat et air",
+    "es": "Clima y aire"
+   },
+   "icons": ["air-conditioner", "thermostat", "thermostat-box", "hvac", "heat-pump", "heat-pump-outline", "fan", "fan-off", "fan-speed-1", "fan-speed-2", "fan-speed-3", "fan-auto", "ceiling-fan", "radiator", "radiator-off", "snowflake", "fire", "thermometer", "sun-thermometer", "home-thermometer", "water-percent", "air-filter", "air-purifier", "air-humidifier", "heat-wave", "fireplace", "hot-tub", "weather-sunny", "weather-night"]
+  },
+  {
+   "key": "cover",
+   "names": {
+    "en": "Curtains and doors",
+    "ar": "ستائر وأبواب",
+    "fr": "Rideaux et portes",
+    "es": "Cortinas y puertas"
+   },
+   "icons": ["curtains", "curtains-closed", "blinds", "blinds-open", "blinds-horizontal", "blinds-vertical", "roller-shade", "roller-shade-closed", "window-shutter", "window-shutter-open", "window-open", "window-closed", "window-open-variant", "garage", "garage-open", "garage-variant", "garage-open-variant", "gate", "gate-open", "door", "door-open", "door-closed", "door-sliding", "door-sliding-open", "boom-gate", "boom-gate-up", "awning", "awning-outline", "window-closed-variant"]
+  },
+  {
+   "key": "media",
+   "names": {
+    "en": "Media",
+    "ar": "وسائط",
+    "fr": "Médias",
+    "es": "Medios"
+   },
+   "icons": ["television", "television-classic", "speaker", "speaker-wireless", "soundbar", "cast", "projector", "movie-open", "music", "radio", "gamepad-variant", "remote-tv", "theater", "audio-video", "play-circle", "star", "heart", "palette"]
+  },
+  {
+   "key": "room",
+   "names": {
+    "en": "Rooms",
+    "ar": "غرف",
+    "fr": "Pièces",
+    "es": "Habitaciones"
+   },
+   "icons": ["sofa", "sofa-outline", "bed", "bed-king", "bed-outline", "table-furniture", "desk", "stove", "fridge", "shower", "bathtub", "toilet", "home", "home-outline", "home-variant", "stairs", "pool", "flower", "tree", "pine-tree", "grass", "balcony", "silverware-fork-knife", "chef-hat", "baby-carriage", "wardrobe", "mirror", "coat-rack", "floor-plan", "home-floor-l"]
+  },
+  {
+   "key": "security",
+   "names": {
+    "en": "Security",
+    "ar": "أمان",
+    "fr": "Sécurité",
+    "es": "Seguridad"
+   },
+   "icons": ["lock", "lock-open", "lock-smart", "shield-home", "shield-lock", "cctv", "camera", "doorbell", "doorbell-video", "motion-sensor", "smoke-detector", "alarm-light", "alarm-panel", "bell", "key", "fingerprint", "water-alert", "fire-alert", "door-closed-lock", "lock-open-variant", "lock-outline"]
+  },
+  {
+   "key": "power",
+   "names": {
+    "en": "Power and appliances",
+    "ar": "طاقة وأجهزة",
+    "fr": "Énergie et appareils",
+    "es": "Energía y aparatos"
+   },
+   "icons": ["power-plug", "power-socket-eu", "flash", "lightning-bolt", "solar-panel", "solar-power", "battery-charging", "ev-station", "car-electric", "meter-electric", "gauge", "washing-machine", "dishwasher", "microwave", "kettle", "coffee-maker", "robot-vacuum", "water-boiler", "water-pump", "sprinkler", "valve", "router-wireless", "printer", "toggle-switch", "toggle-switch-outline", "water", "car"]
+  }
+ ],
+ "words": {
+  "ضو": "light lamp bulb",
+  "اضاء": "light lamp bulb",
+  "انار": "light lamp bulb",
+  "لمب": "bulb lamp light",
+  "مصباح": "lamp light",
+  "ثري": "chandelier",
+  "سبوت": "spotlight recessed track",
+  "شريط": "strip",
+  "مروح": "fan",
+  "مكيف": "air-conditioner hvac thermostat heat-pump",
+  "تكييف": "air-conditioner hvac thermostat",
+  "حرار": "thermo heat fire",
+  "تدفئ": "radiator heat fire",
+  "ستار": "curtain blind shade",
+  "شتر": "shutter",
+  "نافذ": "window",
+  "باب": "door",
+  "بواب": "gate",
+  "كراج": "garage",
+  "مظل": "awning",
+  "تلفا": "television",
+  "تلفز": "television",
+  "سماع": "speaker",
+  "موسيق": "music",
+  "قفل": "lock",
+  "كاميرا": "camera cctv",
+  "جرس": "bell doorbell",
+  "حرك": "motion",
+  "دخان": "smoke",
+  "انذار": "alarm",
+  "شجر": "tree",
+  "حديق": "flower tree grass sprinkler",
+  "مسبح": "pool",
+  "سرير": "bed",
+  "كنب": "sofa",
+  "مطبخ": "stove fridge microwave kettle chef",
+  "حمام": "shower bathtub toilet",
+  "درج": "stairs",
+  "مقبس": "plug socket",
+  "كهرب": "flash lightning power meter",
+  "شمس": "solar sun",
+  "ماء": "water",
+  "غسال": "washing dishwasher",
+  "قهو": "coffee",
+  "شاحن": "ev-station car-electric",
+  "بيت": "home",
+  "منزل": "home",
+  "lampe": "lamp light bulb",
+  "lumi": "light lamp bulb",
+  "ampoule": "bulb",
+  "lustre": "chandelier",
+  "plafon": "ceiling",
+  "ventil": "fan",
+  "clim": "air-conditioner hvac thermostat",
+  "chauff": "radiator heat fire",
+  "rideau": "curtain blind shade",
+  "volet": "shutter",
+  "store": "blind shade awning",
+  "fenetre": "window",
+  "porte": "door",
+  "portail": "gate",
+  "prise": "plug socket",
+  "serrure": "lock",
+  "sonnette": "doorbell",
+  "fume": "smoke",
+  "piscine": "pool",
+  "lit": "bed",
+  "cuisine": "stove fridge chef",
+  "escalier": "stairs",
+  "jardin": "flower tree grass sprinkler",
+  "eau": "water",
+  "maison": "home",
+  "lave": "washing dishwasher",
+  "cafe": "coffee",
+  "luz": "light lamp bulb",
+  "luces": "light lamp bulb",
+  "bombilla": "bulb",
+  "arana": "chandelier",
+  "techo": "ceiling",
+  "aire": "air-conditioner hvac",
+  "calef": "radiator heat fire",
+  "cortina": "curtain blind shade",
+  "persiana": "shutter blind",
+  "toldo": "awning",
+  "ventana": "window",
+  "puerta": "door",
+  "porton": "gate",
+  "enchufe": "plug socket",
+  "cerradura": "lock",
+  "timbre": "doorbell bell",
+  "humo": "smoke",
+  "cama": "bed",
+  "cocina": "stove fridge chef",
+  "escalera": "stairs",
+  "agua": "water",
+  "casa": "home",
+  "lavadora": "washing"
+ }
+}

@@ -1,5 +1,5 @@
 {
-  "$comment": "Card registry. One card per function: a kind's main card is named as the kind (light, cover...), its other cards kind.name (scene.bar, room.card); what a device can do (dimming, colours, tilt, speeds) comes from Home Assistant, what the installer chooses is an option. Sizes are in cells of the fine grid (12x8 on a 10\" panel, each a quarter of the 6x4 grid's cell). free_size: any WxH from min_size up to the grid (12x8), vertical ones too (2x6...), the content fitted to the space; sizes are only presets. The add-on validates layouts against it and builds the editor's card picker and property fields from it; the app mirrors the kinds in CardKind, PanelLayout.kt (a unit test keeps them in step). common_icons: the icons an icon picker shows before a search, the designer's and the panel's (EditMode.kt mirrors them, a unit test keeps them in step). entities.domains '*' accepts any domain. Options of type 'entity' must be named *_entity. An option with 'requires' is offered only for a card of one device that can do it (dimming: a light with a colour mode other than on/off; plain: a light with no white tones or colours of its own; speeds: a fan with HA's SET_SPEED feature; numeric: a sensor with a unit or a state class). all_devices: every device of the card can do it; group: offered only for a card of 2 or more devices.",
+  "$comment": "Card registry. One card per function: a kind's main card is named as the kind (light, cover...), its other cards kind.name (scene.bar, room.card); what a device can do (dimming, colours, tilt, speeds) comes from Home Assistant, what the installer chooses is an option. Sizes are in cells of the fine grid (12x8 on a 10\" panel, each a quarter of the 6x4 grid's cell). free_size: any WxH from min_size up to the grid (12x8), vertical ones too (2x6...), the content fitted to the space; sizes are only presets. The add-on validates layouts against it and builds the editor's card picker and property fields from it; the app mirrors the kinds in CardKind, PanelLayout.kt (a unit test keeps them in step). The icons an icon picker shows are in icons.json. entities.domains '*' accepts any domain. Options of type 'entity' must be named *_entity. An option with 'requires' is offered only for a card of one device that can do it (dimming: a light with a colour mode other than on/off; plain: a light with no white tones or colours of its own; speeds: a fan with HA's SET_SPEED feature; numeric: a sensor with a unit or a state class). all_devices: every device of the card can do it; group: offered only for a card of 2 or more devices. values_from: an enum's values are the keys of another registry (fixtures: the light fittings, fixtures.json; devices: the 3D devices, devices.json), filled in by the hub (cards.py). list: some of the values Home Assistant gives in the device's attribute 'from', less 'without'. chosen: what another option was set to decides instead of the device. only_when: a bool option on, or the values of another option.",
   "version": 3,
   "sizes": [
     "1x1",
@@ -140,42 +140,7 @@
       "options": {
         "fixture": {
           "type": "enum",
-          "values": [
-            "ch_beyond",
-            "ch_alabaster",
-            "ch_bocci",
-            "pend_ic",
-            "ch_rings",
-            "ch_linear",
-            "ch_sputnik",
-            "pendant",
-            "ring",
-            "square",
-            "panel",
-            "spot",
-            "grille",
-            "strip",
-            "track",
-            "track_pend",
-            "magnetic_spots",
-            "magnetic_linear",
-            "magnetic",
-            "magnetic_mix",
-            "wall",
-            "wall_ic",
-            "wall_disc",
-            "wall_cross",
-            "stair_strip",
-            "stair_spot",
-            "lawn",
-            "tree",
-            "bollard",
-            "post",
-            "floor",
-            "table",
-            "ceiling",
-            "chandelier"
-          ],
+          "values_from": "fixtures",
           "retired": ["chandelier", "ceiling"]
         },
         "on_color": {
@@ -195,6 +160,7 @@
           "all_devices": true
         },
         "on_look": {
+          "needs_icon": true,
           "or_empty": "modes",
           "type": "enum",
           "values": [
@@ -246,6 +212,7 @@
           "default": false
         },
         "lamp_look": {
+          "needs_icon": true,
           "only_when": "lamp_bars",
           "type": "enum",
           "values": [
@@ -283,6 +250,10 @@
       "min_size": "1x1",
       "free_size": true,
       "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "power_entity": {
           "type": "entity",
           "domains": [
@@ -310,30 +281,55 @@
       "min_size": "2x1",
       "free_size": true,
       "options": {
+        "cover_type": {
+          "type": "enum",
+          "values": ["curtain", "shutter", "blind", "shade", "awning", "screen", "garage", "gate", "door", "window", "skylight", "pergola", "barrier"]
+        },
+        "cover_look": {
+          "with_icon": "drawn",
+          "type": "enum",
+          "values": ["3d", "drawn"],
+          "default": "3d",
+          "chosen": {"cover_type": ["curtain", "shutter", "blind", "shade", "garage", "gate"]}
+        },
         "curtain_color": {
           "type": "enum",
           "values": ["snow", "silver", "mist", "sage", "rose", "lilac"],
           "default": "silver",
           "requires": "curtain",
-          "any_device": true
+          "any_device": true,
+          "chosen": {"cover_type": ["curtain", "shade"]},
+          "only_when": {"cover_look": ["drawn"]}
         },
         "shutter_color": {
           "type": "enum",
           "values": ["snow", "silver", "stone", "slate", "anthracite", "black"],
           "default": "anthracite",
           "requires": "shutter",
-          "any_device": true
+          "any_device": true,
+          "chosen": {"cover_type": ["shutter", "garage", "gate"]},
+          "only_when": {"cover_look": ["drawn"]}
         },
         "blind_color": {
           "type": "enum",
           "values": ["snow", "silver", "titanium", "steel", "graphite", "black"],
           "default": "silver",
           "requires": "blind",
-          "any_device": true
+          "any_device": true,
+          "chosen": {"cover_type": ["blind"]},
+          "only_when": {"cover_look": ["drawn"]}
         },
         "quick_positions": {
           "type": "string",
-          "pattern": "^\\s*([^,:]{1,20}:)?\\d{1,3}(\\s*,\\s*([^,:]{1,20}:)?\\d{1,3}){0,7}\\s*$"
+          "pattern": "^\\s*([^,:]{1,20}:)?\\d{1,3}(\\s*,\\s*([^,:]{1,20}:)?\\d{1,3}){0,7}\\s*$",
+          "requires": "position",
+          "any_device": true
+        },
+        "tilt_control": {
+          "type": "bool",
+          "default": true,
+          "requires": "tilt",
+          "any_device": true
         }
       },
       "targets": [
@@ -356,6 +352,22 @@
       "default_size": "2x2",
       "min_size": "2x1",
       "free_size": true,
+      "options": {
+        "hvac_shown": {
+          "type": "list",
+          "from": "hvac_modes",
+          "without": ["off"]
+        },
+        "fan_shown": {
+          "type": "list",
+          "from": "fan_modes"
+        },
+        "swing_control": {
+          "type": "bool",
+          "default": true,
+          "requires": "swing"
+        }
+      },
       "targets": [
         "android",
         "esp32",
@@ -375,6 +387,10 @@
       "min_size": "2x1",
       "free_size": true,
       "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "speeds": {
           "type": "bool",
           "default": true,
@@ -399,6 +415,12 @@
       "default_size": "2x2",
       "min_size": "2x1",
       "free_size": true,
+      "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        }
+      },
       "targets": [
         "android",
         "esp32",
@@ -423,6 +445,10 @@
         "phone"
       ],
       "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "hold_to_run": {
           "type": "bool",
           "default": false
@@ -470,6 +496,10 @@
         "phone"
       ],
       "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "hold_to_run": {
           "type": "bool",
           "default": false
@@ -488,6 +518,12 @@
       "default_size": "2x2",
       "min_size": "1x1",
       "free_size": true,
+      "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        }
+      },
       "targets": [
         "android",
         "esp32",
@@ -515,6 +551,10 @@
         "phone"
       ],
       "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "warn_levels": {
           "type": "bool",
           "default": true
@@ -779,14 +819,5 @@
         "android"
       ]
     }
-  },
-  "common_icons": [
-    "lightbulb", "lightbulb-outline", "ceiling-light", "chandelier", "floor-lamp", "desk-lamp", "lamp", "wall-sconce", "led-strip-variant", "spotlight-beam",
-    "light-recessed", "string-lights", "power-socket-eu", "power-plug", "toggle-switch", "fan", "ceiling-fan", "air-conditioner", "radiator", "heat-wave",
-    "thermometer", "water-boiler", "water-pump", "valve", "window-shutter", "blinds", "curtains", "roller-shade", "garage", "garage-variant",
-    "gate", "door", "window-closed-variant", "lock", "lock-open-variant", "television", "speaker", "washing-machine", "fridge", "stove",
-    "coffee-maker", "robot-vacuum", "sprinkler", "pool", "home", "sofa", "bed", "silverware-fork-knife", "shower", "toilet",
-    "desk", "flower", "car", "alarm-light", "cctv", "motion-sensor", "smoke-detector", "water", "flash", "solar-power",
-    "weather-sunny", "weather-night", "palette", "movie-open", "music", "gamepad-variant", "play-circle", "star", "heart"
-  ]
+  }
 }

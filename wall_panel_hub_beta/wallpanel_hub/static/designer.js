@@ -105,27 +105,19 @@ const OPTION_NAMES = {
   fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
   curtain_color: t("Curtain colour"), shutter_color: t("Shutter colour"), blind_color: t("Blind colour"),
   hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
+  picture: t("Device picture"), cover_type: t("Type"), cover_look: t("Look on the card"), tilt_control: t("Slat tilt control"),
+  hvac_shown: t("AC modes"), fan_shown: t("Fan speeds"), swing_control: t("Air direction button"),
 };
 // A line under a setting's name, where it says more than the name.
 const OPTION_NOTES = {
   modes: t("The popup always shows all"), group_members: t("Only for a Home Assistant group"),
   quick_positions: t("Up to 8, comma separated: 75, 50, Privacy:30"),
+  cover_type: t("Decides the picture and the drawing. Automatic: as Home Assistant says"), cover_look: t("You can go back to the other at any time"),
+  hvac_shown: t("On the card and in the popup, of what the device can do"), fan_shown: t("On the card and in the popup, of what the device can do"),
 };
 // A setting's values: their names and icons (a light card's modes).
 const OPTION_VALUES = {
   brightness: [t("Brightness"), "mdi:brightness-6"], white: [t("Tone"), "mdi:thermometer"], color: [t("Colour"), "mdi:palette"],
-  ceiling: [t("Ceiling")], floor: [t("Floor lamp")], table: [t("Table lamp")], chandelier: [t("Chandelier")],
-  // The light fittings' pictures (docs/panel-redesign-plan.md §3), in fixtures.json's order.
-  ch_beyond: [t("Crystal ring chandelier")], ch_alabaster: [t("Modern brass chandelier")], ch_bocci: [t("Glass globe cascade")],
-  pend_ic: [t("Globe pendant")], ch_rings: [t("Ring chandelier")], ch_linear: [t("Linear chandelier")], ch_sputnik: [t("Sputnik chandelier")],
-  pendant: [t("Dome pendant")], ring: [t("Ring light")], square: [t("Square ring light")], panel: [t("LED ceiling panel")],
-  spot: [t("Downlight")], grille: [t("Linear grille spot")], strip: [t("LED strip")], track: [t("Classic track: spots")],
-  track_pend: [t("Classic track: pendants and spot")], magnetic_spots: [t("Magnetic track: spots")],
-  magnetic_linear: [t("Magnetic track: linear")], magnetic: [t("Magnetic track: spots and linear")],
-  magnetic_mix: [t("Magnetic track: pendants and spot")], wall: [t("Up-and-down wall light")], wall_ic: [t("Globe wall light")],
-  wall_disc: [t("Round wall disc")], wall_cross: [t("Crossed linear wall light")], stair_strip: [t("Stairs: LED strip")],
-  stair_spot: [t("Stairs: wall step lights")], lawn: [t("Lawn: spike spots")], tree: [t("Tree: uplight")],
-  bollard: [t("Garden bollard")], post: [t("Garden post lantern")],
   glow: [t("Glow")], cone: [t("Light cone")],
   average: [t("The average")], min: [t("The lowest")], max: [t("The highest")],
   amber: [t("Amber")], warm: [t("Warm white")], neutral: [t("Neutral white")], cool: [t("Cool white")],
@@ -133,6 +125,12 @@ const OPTION_VALUES = {
   snow: [t("White")], silver: [t("Silver")], mist: [t("Misty blue")], sage: [t("Sage")], rose: [t("Rose")], lilac: [t("Lilac")],
   stone: [t("Stone")], slate: [t("Slate")], anthracite: [t("Anthracite")], black: [t("Black")],
   titanium: [t("Titanium")], steel: [t("Steel blue")], graphite: [t("Graphite")],
+  "3d": [t("3D"), "mdi:cube-outline"], drawn: [t("Current drawing"), "mdi:shape-outline"],
+};
+// Home Assistant's words for an AC's modes and speeds; any other is shown as it is.
+const HA_WORDS = {
+  cool: t("Cooling"), heat: t("Heating"), dry: t("Drying"), fan_only: t("Fan only"), auto: t("Automatic"), heat_cool: t("Heat and cool"),
+  low: t("Low"), medium: t("Medium"), high: t("High"), quiet: t("Quiet"), turbo: t("Turbo"),
 };
 const KIND_NAMES = {
   light: t("Lights"), switch: t("Switches"), cover: t("Covers"), climate: t("Climate"), fan: t("Fans"), lock: t("Locks"),
@@ -338,6 +336,12 @@ function lightCardModes(c) {
 // The icon a card shows (off state), close to the app's cardIcon.
 // Light fittings' icons, one source with the panel (schema/fixtures.json, copied here).
 let FIXTURES = null;
+// The devices' 3D pictures and Home Assistant's icons for the pickers, one source with the
+// panel too (schema/devices.json and icons.json, copied here).
+let DEVICES = null, ICONS = null;
+// A name in the page's language, from the panel's own lists.
+const named = (names) => names?.[LANG] || names?.en || "";
+const pictureName = (key) => named((FIXTURES?.renders?.pictures[key] || DEVICES?.devices[key])?.names) || key;
 
 // A light card's fitting, as the panel picks it: the card's own icon first, then its option,
 // then HA's icon for the light, else the fitting its name suggests.
@@ -359,11 +363,45 @@ function fixturePicture(key, size) {
     style: { width: size, height: size, objectFit: "contain" } });
 }
 
-// A card's icon: its light fitting drawn as on the panel, else its Material icon.
+// A device's picture, or null for none.
+function devicePicture(key, size) {
+  if (!DEVICES?.devices[key]) return null;
+  return el("img", { src: ASSETS + "devices/" + key + ".webp", alt: "", class: "fixture-pic", decoding: "async",
+    style: { width: size, height: size, objectFit: "contain" } });
+}
+const COVERS_DRAWN = ["curtain", "shutter", "blind", "shade", "garage", "gate"];
+// The pictures of devices known by their type, the same as the panel's (ui/DevicePictures.kt).
+const SWITCH_PICTURES = { outlet: "socket", heater: "heater", boiler: "boiler", pump: "pump", valve: "valve", fan: "fan_stand" };
+const DETECTOR_PICTURES = {
+  door: "contact", opening: "contact", garage_door: "garage", window: "window", motion: "motion", occupancy: "presence", presence: "presence",
+  smoke: "smoke", gas: "gas", carbon_monoxide: "co", moisture: "leak", vibration: "vibration", tamper: "vibration", lock: "lock",
+};
+// The 3D picture a card that is no light shows, as the panel picks it: what was chosen, else
+// a cover's type or the device's own.
+function deviceOf(c) {
+  const kind = kindOfCard(c.card);
+  if (c.icon) return null;
+  if (kind !== "cover") {
+    if (c.options?.picture) return c.options.picture;
+    const id = c.entities[0] || "", type = device(id)?.type;
+    return { lock: "lock", fan: "fan", climate: "ac", switch: SWITCH_PICTURES[type] || (c.options?.power_entity ? "socket" : null),
+      sensor: domainOf(id) === "binary_sensor" ? DETECTOR_PICTURES[type] : null }[kind] || null;
+  }
+  const type = c.options?.cover_type;
+  if (c.options?.cover_look === "drawn" && (!type || COVERS_DRAWN.includes(type))) return null;
+  const own = device(c.entities[0] || "")?.type;
+  return type || (DEVICES?.devices[own] ? own : "shutter");
+}
+
+// A picture beside an icon's size: larger, as it fills less of its square.
+const pictureSize = (attrs) => `min(calc(${attrs.style?.fontSize || "1em"} * 2.6), 84px)`;
+// A card's icon: its light fitting or its device's picture as on the panel, else its Material icon.
 function cardGlyph(c, attrs = {}) {
+  const shown = deviceOf(c) && devicePicture(deviceOf(c), pictureSize(attrs));
+  if (shown) return shown;
   const key = fixtureOf(c);
   if (!key) return icon(cardIcon(c), attrs);
-  const picture = fixturePicture(key, `calc(${attrs.style?.fontSize || "1em"} * 1.6)`);
+  const picture = fixturePicture(key, pictureSize(attrs));
   if (picture) return picture;
   const line = FIXTURES.fixtures[key] ? key : FIXTURES.renders.pictures[key].icon;
   const NS = "http://www.w3.org/2000/svg";
@@ -1697,29 +1735,96 @@ function iconInput(value, placeholder, onCommit) {
     value ? el("button", { type: "button", title: t("Back to the default icon"), onclick: () => onCommit("") }, t("Default")) : null);
 }
 
-// The icon picker, over the page or a sheet: common home icons first (the registry's
-// common_icons, the same the panel shows), a search over every icon.
-function iconPicker(current, onPick) {
-  const common = (R.common_icons || []).filter((n) => CODEPOINTS[n] !== undefined);
-  const all = Object.keys(CODEPOINTS).sort();
+// A word as it is searched, as the panel does (ui/IconSearch.kt): no accents, one form of each Arabic letter.
+const plainWord = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f\u0640\u064b-\u0655]/g, "")
+  .replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي");
+const wordForms = (w) => { const m = /^(?:وال|بال|لل|ال|و)(.{2,})$/.exec(w); return m ? [w, m[1]] : [w]; };
+const wordsOf = (text) => plainWord(text).split(/[\s\-_:،,()]+/).filter(Boolean);
+// Whether what is typed finds these words: each word of it starts one of them.
+const finds = (typed, words) => wordsOf(typed).every((w) => wordForms(w).some((f) => words.some((x) => x.startsWith(f))));
+// The icons a search finds: by their English name, or a word of the page's languages for it.
+function searchIcons(typed, names) {
+  const parts = wordsOf(typed.trim().replace(/^mdi:/, "")).map((w) => [w, ...wordForms(w).flatMap((f) =>
+    Object.entries(ICONS?.words || {}).filter(([k]) => f.startsWith(plainWord(k)) || (f.length > 1 && plainWord(k).startsWith(f))).flatMap(([, v]) => v.split(" ")))]);
+  return names.filter((n) => parts.every((any) => any.some((x) => n.includes(x))));
+}
+
+// A picker over the page or a sheet: a search and categories over a grid. [find] gives what a
+// search shows, [tile] a choice's button; categories are [key, name, has(item)].
+function pickerLayer(title, hint, categories, find, tile, start = "") {
+  let category = start;
   const grid = el("div", { class: "icongrid" });
-  const search = el("input", { placeholder: t("Search icons (light, fan…)"), dir: "ltr", oninput: () => fill() });
+  const bar = el("div", { class: "chips pickcats" });
+  const search = el("input", { placeholder: hint, oninput: () => { category = ""; fill(); } });
   const close = () => layer.remove();
   const fill = () => {
-    const q = search.value.trim().toLowerCase().replace(/^mdi:/, "");
-    const names = !q ? common : all.filter((n) => n.includes(q)).sort((a, b) => (a.startsWith(q) ? 0 : 1) - (b.startsWith(q) ? 0 : 1)).slice(0, 240);
-    grid.replaceChildren(...(names.length ? names.map((n) => el("button", { type: "button", class: "mdi:" + n === current ? "on" : "", title: n,
-      onclick: () => { close(); onPick("mdi:" + n); } }, icon("mdi:" + n), el("span", {}, n))) : [el("p", { class: "muted" }, t("No icon found."))]));
+    const found = find(search.value);
+    const of = (key) => key ? found.filter(categories.find(([k]) => k === key)[2]) : found;
+    bar.replaceChildren(...[["", t("All")], ...categories].map(([key, name]) =>
+      el("span", { class: "chip" + (key === category ? " on" : ""), onclick: () => { category = key; fill(); } }, name, el("small", {}, String(of(key).length)))));
+    const shown = of(category);
+    grid.replaceChildren(...(shown.length ? shown.map((x) => tile(x, close)) : [el("p", { class: "muted" }, t("No icon found."))]));
   };
   const layer = el("div", { class: "iconlayer", onclick: (e) => { if (e.target === layer) close(); },
     onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
     el("div", { class: "iconbox" },
-      el("div", { class: "row", style: { flexWrap: "nowrap" } }, el("h3", { style: { margin: 0 } }, t("Choose an icon")), el("span", { class: "spacer" }),
+      el("div", { class: "row", style: { flexWrap: "nowrap" } }, el("h3", { style: { margin: 0 } }, title), el("span", { class: "spacer" }),
         el("button", { type: "button", onclick: close }, t("Cancel"))),
-      search, grid));
+      search, bar, grid));
   fill();
   document.body.append(layer);
   search.focus();
+}
+
+// The 3D pictures a card may take ([keys], the hub's to say): a light's fittings or devices.
+function picturePicker(light, keys, current, onPick) {
+  const list = light ? FIXTURES.renders : DEVICES;
+  const items = light ? list.pictures : list.devices;
+  const all = (list.order || Object.keys(items)).filter((k) => keys.includes(k) && items[k]);
+  const words = Object.fromEntries(all.map((k) => [k, wordsOf([...Object.values(items[k].names), items[k].words || "", k].join(" ")).flatMap(wordForms)]));
+  const categories = Object.entries(list.categories).filter(([c]) => all.some((k) => items[k].cat === c)).map(([c, names]) => [c, named(names), (k) => items[k].cat === c]);
+  pickerLayer(t("3D icons"), light ? t("Search: tree, chandelier, magnetic…") : t("Search: curtain, lock, fridge…"), categories,
+    (q) => all.filter((k) => finds(q, words[k])),
+    (k, close) => el("button", { type: "button", class: "pic" + (k === current ? " on" : ""), title: named(items[k].names), onclick: () => { close(); onPick(k); } },
+      light ? fixturePicture(k, "72px") : devicePicture(k, "72px"), el("span", {}, named(items[k].names))));
+}
+
+// A card's icon: its picture large with its name, and what it can be changed to: a 3D picture,
+// a cover's own drawing, or an icon of Home Assistant's.
+const ICON_CATEGORY = { light: "light", cover: "cover", climate: "climate", fan: "climate", media: "media", lock: "security", switch: "power" };
+function cardIconField(c, offered, edit) {
+  const kind = kindOfCard(c.card);
+  const key = kind === "light" ? "fixture" : kind === "cover" ? "cover_type" : "picture";
+  const put = (name, v) => { c.options = { ...(c.options || {}), [name]: v }; };
+  const drop = (name) => { if (c.options) { delete c.options[name]; if (!Object.keys(c.options).length) delete c.options; } };
+  const fitting = fixtureOf(c);
+  const shown = deviceOf(c) || (fitting && (FIXTURES.renders.pictures[fitting] ? fitting : FIXTURES.renders.shows[fitting]));
+  const drawn = kind === "cover" && !c.icon && !shown;
+  const caption = shown ? `${t("3D")} · ${pictureName(shown)}` : drawn ? t("Current drawing") : `Home Assistant · ${cardIcon(c).replace("mdi:", "")}`;
+  const chosen = c.icon || c.options?.[key] || c.options?.cover_look;
+  return el("div", { class: "cardicon" },
+    el("div", { class: "big" }, cardGlyph(c, { style: { fontSize: "46px" } })),
+    el("div", { class: "grow" },
+      el("div", { class: "muted" }, caption),
+      el("div", { class: "chips" },
+        offered[key] ? el("span", { class: "chip" + (shown ? " on" : ""), onclick: () => picturePicker(kind === "light", offered[key].values, shown,
+          (k) => edit(() => { delete c.icon; drop("cover_look"); put(key, k); })) }, icon("mdi:cube-outline"), t("3D")) : null,
+        offered.cover_look ? el("span", { class: "chip" + (drawn ? " on" : ""), onclick: () => edit(() => { delete c.icon; put("cover_look", "drawn"); }) },
+          icon("mdi:shape-outline"), t("Current drawing")) : null,
+        el("span", { class: "chip" + (c.icon ? " on" : ""), onclick: () => iconPicker(c.icon, (v) => edit(() => { c.icon = v; }), ICON_CATEGORY[kind]) },
+          icon("mdi:home-assistant"), t("Home Assistant icons")),
+        chosen ? el("span", { class: "chip", onclick: () => edit(() => { delete c.icon; drop(key); drop("cover_look"); }) }, icon("mdi:restore"), t("Default")) : null)));
+}
+
+// The icon picker: the icons a home needs by category (schema/icons.json, as on the panel), a
+// search over every icon in the page's languages.
+function iconPicker(current, onPick, start) {
+  const common = [...new Set((ICONS?.categories || []).flatMap((c) => c.icons))].filter((n) => CODEPOINTS[n] !== undefined);
+  const all = Object.keys(CODEPOINTS).sort();
+  pickerLayer(t("Home Assistant icons"), t("Search: fan, curtain, lamp…"), (ICONS?.categories || []).map((c) => [c.key, named(c.names), (n) => c.icons.includes(n)]),
+    (q) => q.trim() ? [...new Set([...searchIcons(q, common), ...searchIcons(q, all)])].slice(0, 400) : common,
+    (n, close) => el("button", { type: "button", class: "mdi:" + n === current ? "on" : "", title: n,
+      onclick: () => { close(); onPick("mdi:" + n); } }, icon("mdi:" + n), el("span", {}, n)), current ? "" : start);
 }
 
 // A free size: width and height in cells, each up to the grid's.
@@ -1754,7 +1859,8 @@ async function cardSheet(index) {
   const redraw = () => cardSheet(page.cards.indexOf(c));
   const edit = (fn) => { change(() => fn()); redraw(); };
   const variants = variantsFor(c);
-  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered);
+  // The picture is chosen with the icon.
+  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered && !["fixture", "picture"].includes(key));
   const optionField = ([key, opt]) => {
     const value = c.options?.[key];
     const set = (v) => edit(() => {
@@ -1774,6 +1880,24 @@ async function cardSheet(index) {
         set(next.length === fit.length ? undefined : next);
       }))));
     }
+    // The device's own values (an AC's modes): all of them when none is stored, never none.
+    if (opt.type === "list") {
+      const fit = offered[key].values;
+      const kept = (value || []).filter((v) => fit.includes(v));
+      const now = kept.length ? kept : fit;
+      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => el("span", { class: "chip" + (now.includes(v) ? " on" : ""), onclick: () => {
+        const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
+        if (next.length) set(next.length === fit.length ? undefined : next);
+      } }, HA_WORDS[v] || v))));
+    }
+    // With an icon of Home Assistant's, neither look: choosing one takes the icon off.
+    if (key === "cover_look") {
+      const now = c.icon ? null : value ?? opt.default;
+      return optionRow(label, note, el("div", { class: "chips" }, offered[key].values.map((v) => valueChip(v, v === now, false, () => {
+        delete c.icon;
+        set(v === opt.default ? undefined : v);
+      }))));
+    }
     // One of the values; drawn from a set ("of"): only those chosen there.
     if (opt.type === "enum" && opt.of) {
       const { values: fit, enabled: among } = offered[key];
@@ -1785,8 +1909,7 @@ async function cardSheet(index) {
     if (opt.type === "enum") {
       const fit = offered[key].values || opt.values;
       const shown = value && !fit.includes(value) ? [...fit, value] : fit;
-      const name = (v) => (OPTION_VALUES[v] || [v])[0];
-      const labelOf = key === "fixture" ? (v) => el("span", { class: "fixture-chip" }, fixturePicture(v, "40px"), name(v)) : name;
+      const labelOf = (v) => key === "cover_type" ? pictureName(v) : (OPTION_VALUES[v] || [v])[0];
       return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...shown.map((v) => [v, labelOf(v)])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
     }
     if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
@@ -1816,7 +1939,7 @@ async function cardSheet(index) {
       : field(t("Size"), chips(R.sizes.map((v) => [v, SIZES[v], !spec.sizes.includes(v)]), sizeOf(c), (v) => edit(() => { c.size = v; }))),
     field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
       onchange: (e) => edit(() => { const v = e.target.value.trim(); v ? c.label = v : delete c.label; }) })),
-    field(t("Icon"), iconInput(c.icon, cardIcon({ ...c, icon: undefined }), (v) => edit(() => { v && validIcon(v) ? c.icon = v : delete c.icon; }))),
+    field(t("Icon"), cardIconField(c, offered, edit)),
     // A camera does nothing to confirm.
     kindOfCard(c.card) === "camera" ? null : field(t("Ask before acting"), chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
       (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
@@ -4192,7 +4315,7 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#notes, #bell
 
 (async () => {
   const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
-  FIXTURES = await fetch(ASSETS + "fixtures.json").then((r) => r.json()).catch(() => null);
+  [FIXTURES, DEVICES, ICONS] = await Promise.all(["fixtures.json", "devices.json", "icons.json"].map((f) => fetch(ASSETS + f).then((r) => r.json()).catch(() => null)));
   CODEPOINTS = cp;
   $("bell").prepend(icon("mdi:bell-outline"));
   const reg = await api("api/editor/cards");

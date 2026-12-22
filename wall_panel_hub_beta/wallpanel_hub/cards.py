@@ -8,7 +8,27 @@ import json
 import re
 from pathlib import Path
 
-REGISTRY: dict = json.loads((Path(__file__).parent / "schema" / "cards.json").read_text(encoding="utf-8"))
+
+
+def _load(name: str) -> dict:
+    return json.loads((Path(__file__).parent / "schema" / name).read_text(encoding="utf-8"))
+
+
+def _registry() -> dict:
+    """cards.json, an option's "values_from" filled in: the light fittings' keys and the 3D
+    devices' have their own registries, with their names and pictures."""
+    registry = _load("cards.json")
+    fixtures = _load("fixtures.json")
+    pictures = fixtures["renders"]["order"]
+    lists = {"fixtures": pictures + [k for k in fixtures["order"] if k not in pictures], "devices": list(_load("devices.json")["devices"])}
+    for spec in registry["cards"].values():
+        for opt in spec.get("options", {}).values():
+            if "values_from" in opt:
+                opt["values"] = lists[opt.pop("values_from")]
+    return registry
+
+
+REGISTRY: dict = _registry()
 KINDS: dict = REGISTRY["kinds"]
 CARDS: dict = REGISTRY["cards"]
 
@@ -114,11 +134,12 @@ def check_card(card: dict) -> str | None:
     return None
 
 
-def offered_options(card: dict, features_of) -> dict:
+def offered_options(card: dict, features_of, values_of=lambda entity, attribute: []) -> dict:
     """What a card's settings offer, for every card type: the panel and the designer draw this and
     decide nothing. {key: {"values": [...], "enabled": [...]}}, the values only for an option that
     has some, "enabled" only for an enum drawn from a set ("of": the values chosen there).
-    [features_of] gives an entity's features (catalog.features).
+    [features_of] gives an entity's features (catalog.features), [values_of] what Home Assistant
+    lists in one of its attributes (a "list" option: an AC's modes).
 
     An option is left out when it means nothing for this card: "requires" a feature of its device,
     of any of its devices with "any_device", of all of them with "all_devices"; "not_empty": the set
@@ -128,15 +149,25 @@ def offered_options(card: dict, features_of) -> dict:
     "retired": values still valid, and drawn where they are stored, but offered no more (another
     value now shows the same).
     "group": offered only for a card of 2 or more devices (a group of sensors: its value).
+    "chosen": once another option is set, its value decides instead of the device (a cover drawn as
+    a garage door takes a garage door's colours).
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
-    about what a bool option offered and on shows. What is stored for an option left out stays
+    about what a bool option offered and on shows, or another option at one of the values named.
+    "needs_icon": only while the card shows an icon of Home Assistant's, its own or its device's: a
+    light's glow or cone, which a light fitting's picture does not have. "with_icon": what this
+    option stands at while the card has such an icon (a cover keeps its drawing in its window).
+    What is stored for an option left out stays
     stored: a device may only be away, and a setting is never lost for that.
     """
     card_spec = CARDS.get(card.get("card"), {})
     spec = card_spec.get("options", {})
     entities = card.get("entities", [])
-    stored = card.get("options") or {}
+    stored = dict(card.get("options") or {})
     alone = len(entities) == 1
+    icon = bool(card.get("icon"))
+    if icon:
+        stored |= {key: opt["with_icon"] for key, opt in spec.items() if "with_icon" in opt}
+    drawn_icon = icon or ("fixture" not in stored and bool(entities) and "own_icon" in features_of(entities[0]))
     size = _cells(card.get("size") or card_spec.get("default_size", "1x1"))
 
     def can(opt: dict) -> bool:
@@ -157,8 +188,14 @@ def offered_options(card: dict, features_of) -> dict:
             continue
         if opt.get("group") and len(entities) < 2:
             continue
+        if opt.get("needs_icon") and not drawn_icon:
+            continue
         emptied = "or_empty" in opt and stored.get(opt["or_empty"]) == []
-        if "requires" in opt and not emptied and not can(opt):
+        set_to = [stored[other] in values for other, values in opt.get("chosen", {}).items() if other in stored]
+        if set_to:
+            if not all(set_to):
+                continue
+        elif "requires" in opt and not emptied and not can(opt):
             continue
         if "not_empty" in opt and stored.get(opt["not_empty"]) == []:
             continue
@@ -167,6 +204,10 @@ def offered_options(card: dict, features_of) -> dict:
         if opt["type"] == "set":
             values = fit(opt)
             if values:
+                out[key] = {"values": values}
+        elif opt["type"] == "list":
+            values = [v for v in (values_of(entities[0], opt["from"]) if alone else []) if v not in opt.get("without", ())]
+            if len(values) > 1:
                 out[key] = {"values": values}
         elif "of" in opt:
             values = fit(spec[opt["of"]])
@@ -177,8 +218,11 @@ def offered_options(card: dict, features_of) -> dict:
             out[key] = {"values": [v for v in opt["values"] if v not in opt.get("retired", ())]}
         else:
             out[key] = {}
-    def showing(other: str) -> bool:
-        return other in out and stored.get(other, spec[other].get("default"))
+
+    def showing(rule) -> bool:
+        if isinstance(rule, dict):
+            return all(other in out and stored.get(other, spec[other].get("default")) in values for other, values in rule.items())
+        return bool(rule in out and stored.get(rule, spec[rule].get("default")))
 
     for key, opt in spec.items():
         if ("not_when" in opt and showing(opt["not_when"])) or ("only_when" in opt and not showing(opt["only_when"])):
@@ -213,6 +257,11 @@ def _check_option(opt: dict, value) -> str | None:
             return "must be a list of distinct values"
         bad = [v for v in value if v not in opt["values"]]
         return f"must be among {', '.join(opt['values'])}" if bad else None
+    if kind == "list":
+        # Of the values Home Assistant gave; the device may name others later, so any short words.
+        if not isinstance(value, list) or len(value) > 40 or len(set(map(str, value))) != len(value):
+            return "must be a list of distinct values"
+        return None if all(isinstance(v, str) and 0 < len(v) <= 40 for v in value) else "must be a list of words"
     if kind == "entity":
         if not isinstance(value, str) or not ENTITY.match(value):
             return "must be an entity id"

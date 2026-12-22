@@ -37,15 +37,17 @@ MEDIA_PAUSE, MEDIA_VOLUME_SET, MEDIA_MUTE, MEDIA_PREVIOUS, MEDIA_NEXT = 1, 4, 8,
 MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY = 128, 256, 16384
 # What a device's features are read from.
 FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
-                 "unit_of_measurement", "state_class")
+                 "unit_of_measurement", "state_class", "swing_modes", "icon")
+# What a cover is, by HA's device_class: the 3D picture its card shows until the installer picks one (cover_type).
+COVER_TYPES = ("curtain", "shutter", "blind", "shade", "awning", "garage", "gate", "door", "window")
 # What a card draws, for a device not on the panel yet (a preview): the catalog's copy of a state.
 # Named one by one: what else HA holds (a camera's access token, its picture) never leaves the hub.
 CARD_ATTRS = FEATURE_ATTRS + (
-    "friendly_name", "icon", "color_mode", "brightness", "color_temp_kelvin", "hs_color",
+    "friendly_name", "color_mode", "brightness", "color_temp_kelvin", "hs_color",
     "min_color_temp_kelvin", "max_color_temp_kelvin", "effect", "effect_list", "percentage", "percentage_step",
     "current_tilt_position", "temperature", "temperature_unit", "target_temp_low", "target_temp_high",
     "target_temp_step", "min_temp", "max_temp", "current_temperature", "humidity", "current_humidity",
-    "hvac_modes", "hvac_action", "fan_mode", "fan_modes", "swing_mode", "swing_modes", "preset_mode", "preset_modes",
+    "hvac_modes", "hvac_action", "fan_mode", "fan_modes", "swing_mode", "preset_mode", "preset_modes",
     "last_triggered", "media_title", "media_artist", "media_album_name", "media_duration", "media_position",
     "media_position_updated_at", "volume_level", "is_volume_muted", "app_name", "source", "entity_picture",
 )
@@ -72,6 +74,9 @@ def features(entity_id: str, attrs: dict) -> list[str]:
     # A Home Assistant group (a light group): its members in entity_id.
     if domain == "light" and isinstance(attrs.get("entity_id"), list) and attrs["entity_id"]:
         found.append("group")
+    # An icon of its own in Home Assistant: its card shows it, not a light fitting (on_look).
+    if domain == "light" and str(attrs.get("icon") or "").startswith("mdi:"):
+        found.append("own_icon")
     if domain == "fan" and int(attrs.get("supported_features") or 0) & 1:  # FanEntityFeature.SET_SPEED
         found.append("speeds")
     # How a cover is drawn, so which colours it takes (the app's coverStyle).
@@ -80,6 +85,8 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         bits = int(known or 0)
         tilts = bits & (COVER_OPEN_TILT | COVER_SET_TILT)
         found.append("curtain" if attrs.get("device_class") == "curtain" else "blind" if tilts else "shutter")
+        shown = attrs.get("device_class")
+        found.append("type_" + (shown if shown in COVER_TYPES else found[0]))
         # A device that does not say still shows where it is.
         if bits & COVER_SET_POSITION or (known is None and "current_position" in attrs):
             found.append("position")
@@ -89,6 +96,8 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         if known is not None and not bits & (COVER_OPEN | COVER_CLOSE | COVER_SET_POSITION) and \
                 bits & (COVER_SET_TILT | COVER_OPEN_TILT | COVER_CLOSE_TILT):
             found.append("tilt_only")
+    if domain == "climate" and attrs.get("swing_modes"):
+        found.append("swing")
     # A reading in numbers (a unit, or HA's state class): a group of them shows one value.
     if domain == "sensor" and (attrs.get("unit_of_measurement") or attrs.get("state_class")):
         found.append("numeric")
@@ -205,6 +214,16 @@ def features_of(catalog: dict):
     """An entity's features by the catalog: none for one HA does not have now."""
     known = {e["entity_id"]: e["features"] for e in catalog["entities"]}
     return lambda entity_id: known.get(entity_id, [])
+
+
+def values_of(catalog: dict):
+    """What Home Assistant lists in an entity's attribute (an AC's hvac_modes): data, read as it is."""
+    known = {e["entity_id"]: e["attributes"] for e in catalog["entities"]}
+
+    def values(entity_id: str, attribute: str) -> list:
+        found = known.get(entity_id, {}).get(attribute)
+        return [str(v) for v in found] if isinstance(found, list) else []
+    return values
 
 
 def build(floors: list, areas: list, devices: list, registry: list, states: list) -> dict:

@@ -23,7 +23,7 @@ from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from .intercom import ECHO, IntercomInvalid
 from .intercom import addresses as intercom_addresses
-from .catalog import CatalogCache, device_types, features_of, with_types
+from .catalog import CatalogCache, device_types, features_of, values_of, with_types
 from .config import DEFAULT_ACCESS, ConfigInvalid
 from .pins import PinInvalid, hash_pin
 from .gateway import Gateway, public, refused_in_clear
@@ -330,7 +330,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         except Exception as e:  # HA down: the sheet says so
             log.warning("catalog failed: %s", e)
             return web.json_response({"error": str(e)}, status=502)
-        return web.json_response(offered_options((await request.json()).get("card") or {}, features_of(cat)))
+        return web.json_response(offered_options((await request.json()).get("card") or {}, features_of(cat), values_of(cat)))
 
     async def editor_state(_):
         return web.json_response({"panels": [

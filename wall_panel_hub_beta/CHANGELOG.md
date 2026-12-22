@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.84.0
+
+Carries the panel app 0.95.0: 3D pictures of the devices, and a new card settings window.
+
+- 3D pictures for lights and devices: 96 light fittings and 97 devices (covers, doors and gates,
+  climate, security, power and water, media, kitchen, outdoors, hotel), listed by category with a
+  search in English, Arabic, French and Spanish.
+- What has a percentage moves with it: curtains, shutters, blinds and their slats, shades,
+  awnings, projection screens, garage doors, gates, doors, windows, skylights, pergolas,
+  barriers, tanks, batteries and valves are drawn at the real position, and move smoothly to a
+  new one.
+- A lit light shows its real colour on the picture. A light with colours has a dot on its card
+  in the colour it has now: a tap opens the light's window on Colour.
+- A cover's Type (curtain, shutter, blind, shade, awning, screen, garage, gate, door, window,
+  skylight, pergola, barrier) is chosen in its card's settings; Automatic is as Home Assistant says.
+- The drawings of before stay for the curtain, the shutter, the blind, the shade, the garage and
+  the gate, with their colours: Look on the card chooses 3D or Current drawing, at any time.
+  Covers show 3D until Current drawing is chosen.
+- The card settings window on the panel is new: the card as it will look beside its settings, its
+  sizes as tiles, and its icon from the 3D pictures or Home Assistant's icons by category.
+- New settings: the AC's modes and fan speeds that show, the button for the air's direction, and
+  the control of a blind's slats. Only what the device can do is offered.
+- The screen designer has the same settings, pictures and icon pickers.
+- Update this add-on before the panel app. The layout format is the same as before.
+
 ## 0.83.0
 
 Carries the panel app 0.94.0: the last differences from the approved redesign.

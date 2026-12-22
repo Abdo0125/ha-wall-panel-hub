@@ -40,7 +40,7 @@ from . import relay as sound
 from . import door_open
 from .access import EditRefused, role_caps
 from .cards import REGISTRY, offered_options
-from .catalog import DeviceFeatures, device_types, features_of, with_types
+from .catalog import DeviceFeatures, device_types, features_of, values_of, with_types
 from . import panel_settings, project_settings
 from .config import ConfigInvalid
 from .pins import PinInvalid
@@ -571,7 +571,7 @@ class PanelConnection:
         except Exception as e:  # HA restarting...
             await self.send(_error(mid, "unavailable", str(e)))
             return
-        await self.send({"id": mid, "type": "result", "success": True, "result": offered_options(card, features_of(cat))})
+        await self.send({"id": mid, "type": "result", "success": True, "result": offered_options(card, features_of(cat), values_of(cat))})
 
     async def push_config(self) -> None:
         config = self.gateway.store.effective_config(self.panel_id)
