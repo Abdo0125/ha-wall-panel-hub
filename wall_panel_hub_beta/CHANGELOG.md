@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.83.0
+
+Carries the panel app 0.94.0: the last differences from the approved redesign.
+
+- A room's name at the top opens a short list of the rooms to go to one. On Home and on the
+  Rooms page the title is plain: the Rooms button opens the rooms.
+- The Rooms page: after the floors, Scenes and Groups, every room's scenes and groups (a card of
+  several lights or covers) in one place, each once. Nothing new is stored.
+- Edit mode: + Add at the top adds a card in the first free spot of the screen shown, and
+  "Screen 1 of 2" shows beside the dots.
+- The curtain window: Closed, its positions from low to high, then Open.
+- The light window: the brightness bar in the redesign's bright orange for every light, coloured
+  ones too; the white mode is called Tone; the kelvin is no longer in the state line (it stays
+  beside the level and on the Tone bar).
+- The AC card shows four modes, as the redesign; all of them are in its window. The swing mode
+  "both" reads Both, as Home Assistant names it.
+- A picture of its own for the floor lamp (fixture floor), rendered as the other fittings: the
+  card no longer shows a small line icon. The screen designer shows it too.
+
 ## 0.82.0
 
 Carries the panel app 0.93.0.

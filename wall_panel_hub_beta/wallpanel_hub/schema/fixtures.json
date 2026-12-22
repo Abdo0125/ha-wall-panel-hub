@@ -14,7 +14,7 @@
   },
   "renders": {
     "about": "Pictures of light fittings rendered in Blender (docs/panel-redesign-plan.md §3), in assets/panel/fixtures: {key}_off.webp and {key}_{tone}_100.webp, 512 x 512. box: the fitting's body in its picture (left, top, right, bottom, 0 to 1, thin cords left out), placed the same way in every card. icon: the line icon drawn instead where a picture would be too small. shows: older values drawn with another key's picture. tones: the picture for a light's colour, the first rule that holds (hue in degrees, from and to, round past 360; saturation 0 to 1). on_color: the picture for each fixed colour of the option on_color.",
-    "order": ["ch_beyond", "ch_alabaster", "ch_bocci", "pend_ic", "ch_rings", "ch_linear", "ch_sputnik", "pendant", "ring", "square", "panel", "spot", "grille", "strip", "track", "track_pend", "magnetic_spots", "magnetic_linear", "magnetic", "magnetic_mix", "wall", "wall_ic", "wall_disc", "wall_cross", "stair_strip", "stair_spot", "lawn", "tree", "bollard", "post"],
+    "order": ["ch_beyond", "ch_alabaster", "ch_bocci", "pend_ic", "ch_rings", "ch_linear", "ch_sputnik", "pendant", "ring", "square", "panel", "spot", "grille", "strip", "track", "track_pend", "magnetic_spots", "magnetic_linear", "magnetic", "magnetic_mix", "wall", "wall_ic", "wall_disc", "wall_cross", "floor", "stair_strip", "stair_spot", "lawn", "tree", "bollard", "post"],
     "pictures": {
       "ch_beyond": {"icon": "chandelier", "box": [0.143, 0.059, 0.857, 0.703]},
       "ch_alabaster": {"icon": "chandelier", "box": [0.08, 0.158, 0.92, 0.639]},
@@ -40,6 +40,7 @@
       "wall_ic": {"icon": "wall", "box": [0.045, 0.055, 0.941, 0.947]},
       "wall_disc": {"icon": "wall", "box": [0.258, 0.258, 0.742, 0.742]},
       "wall_cross": {"icon": "wall", "box": [0.109, 0.521, 0.891, 0.566]},
+      "floor": {"icon": "floor", "box": [0.389, 0.162, 0.611, 0.932]},
       "stair_strip": {"icon": "strip", "box": [0.121, 0.051, 0.879, 0.949]},
       "stair_spot": {"icon": "spot", "box": [0.121, 0.051, 0.879, 0.949]},
       "lawn": {"icon": "spot", "box": [0.049, 0.256, 0.951, 0.732]},
