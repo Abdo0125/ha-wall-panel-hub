@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.92.0
+
+Carries the panel app 0.102.0: names whole and levels readable on small cards, on a 4" panel above all.
+Update the add-on first, then the app.
+
+- A long name is written whole wherever the card has room for it: a little smaller, or on two lines (three
+  in a narrow card). It is never broken inside a word; with no room at all it ends after a whole word.
+  This holds for every card, and for each light, cover and speaker in a group.
+- A level's percentage no longer meets the end of its bar. On a bar too short for both, the percentage
+  stands above a slim bar, in the same place and with the same touch area; on a longer one it moves to
+  the side that has room. Lights, covers, groups and volume, from 0 to 100.
+- A sensor two cells wide and one high shows its name over its value: on a 4" panel the name was missing.
+- The buttons at the foot of a tall air conditioning card are no longer cut on a 4" panel.
+
 ## 0.91.0
 
 Carries the panel app 0.101.0: the panel's new menu, with the rooms you choose in it. Update the add-on
