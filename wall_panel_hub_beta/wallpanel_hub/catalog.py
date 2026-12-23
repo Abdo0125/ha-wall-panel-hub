@@ -38,6 +38,8 @@ MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY = 128, 256, 16384
 # What a device's features are read from.
 FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
                  "unit_of_measurement", "state_class", "swing_modes", "icon")
+# What HA and Hue give every light group: nobody chose it, so it is no icon of the group's own.
+GROUP_ICON = "mdi:lightbulb-group"
 # What a cover is, by HA's device_class: the 3D picture its card shows until the installer picks one (cover_type).
 COVER_TYPES = ("curtain", "shutter", "blind", "shade", "awning", "garage", "gate", "door", "window")
 # What a card draws, for a device not on the panel yet (a preview): the catalog's copy of a state.
@@ -75,7 +77,7 @@ def features(entity_id: str, attrs: dict) -> list[str]:
     if domain == "light" and isinstance(attrs.get("entity_id"), list) and attrs["entity_id"]:
         found.append("group")
     # An icon of its own in Home Assistant: its card shows it, not a light fitting (on_look).
-    if domain == "light" and str(attrs.get("icon") or "").startswith("mdi:"):
+    if domain == "light" and str(attrs.get("icon") or "").startswith("mdi:") and attrs["icon"] != GROUP_ICON:
         found.append("own_icon")
     if domain == "fan" and int(attrs.get("supported_features") or 0) & 1:  # FanEntityFeature.SET_SPEED
         found.append("speeds")

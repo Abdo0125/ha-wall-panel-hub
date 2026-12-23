@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.86.0
+
+Carries the panel app 0.97.0: group cards take the 3D pictures.
+
+- A group of lights shows a light fitting at every size where one light does, in its popup, in the
+  card settings and in the screen designer: the one chosen for it (it was ignored before), else what
+  its name says, else the fitting all its lights have, else a ceiling light. The card says how many
+  are on, with a dot for each light, and large cards list the lights, each with its own picture.
+- A group of covers shows the 3D pictures at every size: each cover's own, as large as fits, else one
+  for all with how many are open. On a large card a touch on one cover moves it alone. The drawings
+  stay as they were where they are chosen.
+- Groups of switches, doors and windows, and readings show what all their devices are: a group of
+  pumps a pump, a group of windows a window.
+- The same for a Home Assistant group. The icon Home Assistant gives every light group no longer
+  counts as one you chose.
+- A Home Assistant group whose devices are not all on the panel is drawn as one, from its own state,
+  and says how many devices it has. A group of covers said "Unavailable" before.
+- A light group's card two cells wide and high has no brightness bar now, as one light's card: a long
+  press opens the brightness.
+- The layout format is the same as before. Update this add-on before the panel app.
+
 ## 0.85.0
 
 Carries the panel app 0.96.0: pictures that fill their card at every size, and a new switch card.

@@ -336,6 +336,9 @@
   .card.pictured .pwr .mdi { font-size: 14px; }
   .card.pictured .bar { flex: none; width: 90%; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--active) 30%, transparent); }
   .card.pictured .kind { display: none; }
+  /* A group: how many devices it holds, at the corner its power button leaves. */
+  .card.pictured .cnt { position: absolute; top: 5px; inset-inline-start: 5px; padding: 0 6px; border-radius: 8px; font-size: 11px; line-height: 18px; color: #f2f2f2; background: rgb(11 11 11 / .72); }
+  .card.pictured.tiny .cnt { inset-inline: auto 3px; top: 3px; }
   /* A room card on a page: as in the rooms menu, its name at the bottom. */
   .card.rtile, .card.rtile.wide { flex-direction: column; align-items: flex-start; justify-content: flex-end; text-align: start; padding: 10px; }
   .card.rtile .ricon { top: 22px; font-size: 28px; }

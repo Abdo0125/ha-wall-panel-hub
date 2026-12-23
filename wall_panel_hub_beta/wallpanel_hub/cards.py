@@ -154,7 +154,8 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
     about what a bool option offered and on shows, or another option at one of the values named.
     "needs_icon": only while the card shows an icon of Home Assistant's, its own or its device's: a
-    light's glow or cone, which a light fitting's picture does not have. "with_icon": what this
+    light's glow or cone, which a light fitting's picture does not have (a group of the panel's own
+    has a picture, whatever icons its lights have). "with_icon": what this
     option stands at while the card has such an icon (a cover keeps its drawing in its window).
     What is stored for an option left out stays
     stored: a device may only be away, and a setting is never lost for that.
@@ -167,7 +168,7 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
     icon = bool(card.get("icon"))
     if icon:
         stored |= {key: opt["with_icon"] for key, opt in spec.items() if "with_icon" in opt}
-    drawn_icon = icon or ("fixture" not in stored and bool(entities) and "own_icon" in features_of(entities[0]))
+    drawn_icon = icon or ("fixture" not in stored and alone and "own_icon" in features_of(entities[0]))
     size = _cells(card.get("size") or card_spec.get("default_size", "1x1"))
 
     def can(opt: dict) -> bool:

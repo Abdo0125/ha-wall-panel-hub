@@ -343,15 +343,39 @@ let DEVICES = null, ICONS = null;
 const named = (names) => names?.[LANG] || names?.en || "";
 const pictureName = (key) => named((FIXTURES?.renders?.pictures[key] || DEVICES?.devices[key])?.names) || key;
 
+// A group's devices, the panel's own (several on one card) or a Home Assistant group's; null for a card of one device.
+function membersOf(c) {
+  if (c.entities.length > 1) return c.entities;
+  const ids = entities()[c.entities[0]]?.attributes?.entity_id;
+  return Array.isArray(ids) && ids.length ? ids : null;
+}
+// Those of them the panel can read: a Home Assistant group's, only where they have a card of their own.
+function readMembers(c) {
+  if (c.entities.length > 1) return c.entities;
+  const shown = new Set((L()?.pages || []).flatMap((p) => p.cards.flatMap((x) => x.entities)));
+  return membersOf(c).filter((id) => shown.has(id));
+}
+// What [of] says of every one of them, when it is the same; null when they differ or none says.
+function sharedBy(ids, of) {
+  const found = new Set(ids.map(of).filter(Boolean));
+  return found.size === 1 ? [...found][0] : null;
+}
+// What Home Assistant and Hue give every light group: nobody chose it, so it is no icon of its own.
+const GROUP_ICON = "mdi:lightbulb-group";
+const ownIcon = (id) => { const own = device(id).icon; return own === GROUP_ICON ? null : own; };
+const fixtureNamed = (name) => FIXTURES.order.find((k) => (FIXTURES.fixtures[k].words || []).some((w) => (name || "").toLowerCase().includes(w.toLowerCase())));
+
 // A light card's fitting, as the panel picks it: the card's own icon first, then its option,
-// then HA's icon for the light, else the fitting its name suggests.
+// then HA's icon for the light, else the fitting its name suggests. A group's: what its own name
+// says, else the fitting all its lights have.
 function fixtureOf(c) {
-  if (!FIXTURES || kindOfCard(c.card) !== "light" || c.entities.length !== 1 || c.icon) return null;
+  if (!FIXTURES || kindOfCard(c.card) !== "light" || !c.entities.length || c.icon) return null;
   const chosen = c.options?.fixture;
   if (FIXTURES.fixtures[chosen] || FIXTURES.renders?.pictures[chosen]) return chosen;
-  if (device(c.entities[0])?.icon) return null;
-  const name = (cardLabel(c) || "").toLowerCase();
-  return FIXTURES.order.find((k) => (FIXTURES.fixtures[k].words || []).some((w) => name.includes(w.toLowerCase()))) || "ceiling";
+  const alone = c.entities.length === 1;
+  if (alone && ownIcon(c.entities[0])) return null;
+  return fixtureNamed(c.label || (alone ? device(c.entities[0]).name : ""))
+    || (membersOf(c) && sharedBy(readMembers(c), (id) => fixtureOf({ card: "light", entities: [id] }))) || "ceiling";
 }
 
 // A light fitting's picture, off (docs/panel-redesign-plan.md §3), or null for a fitting that has none.
@@ -384,9 +408,11 @@ function guessedPicture(name) {
   return Object.entries(DEVICES?.guess || {}).find(([, terms]) => terms.some((term) => wordsOf(term).every((w) => said(wordForms(w).at(-1)))))?.[0] || null;
 }
 // What a switch switches: its kind in Home Assistant, what its name says, a measured outlet, else a wall
-// switch; none where Home Assistant gives it an icon of its own and nothing else tells.
+// switch; none where Home Assistant gives it an icon of its own and nothing else tells. A group's:
+// what its name says, else what all its switches are.
 function switchPicture(c) {
-  const id = c.entities[0] || "", d = c.entities.length === 1 ? device(id) : null;
+  if (c.entities.length > 1) return (c.label && guessedPicture(c.label)) || sharedBy(c.entities, (id) => switchPicture({ entities: [id] })) || "switch";
+  const id = c.entities[0] || "", d = id ? device(id) : null;
   return SWITCH_PICTURES[d?.type] || guessedPicture(c.label || d?.name || id.split(".").pop())
     || (c.options?.power_entity ? "socket" : d?.icon ? null : "switch");
 }
@@ -397,13 +423,14 @@ function deviceOf(c) {
   if (c.icon) return null;
   if (kind !== "cover") {
     if (c.options?.picture) return c.options.picture;
-    const id = c.entities[0] || "", type = device(id)?.type;
+    const id = c.entities[0] || "", type = c.entities.length > 1 ? sharedBy(c.entities, (x) => device(x).type) : device(id)?.type;
     return { lock: "lock", fan: "fan", climate: "ac", switch: kind === "switch" ? switchPicture(c) : null,
       sensor: domainOf(id) === "binary_sensor" ? DETECTOR_PICTURES[type] : null }[kind] || null;
   }
   const type = c.options?.cover_type;
   if (c.options?.cover_look === "drawn" && (!type || COVERS_DRAWN.includes(type))) return null;
-  const own = device(c.entities[0] || "")?.type;
+  // A group's: its first cover's.
+  const own = device((membersOf(c) && readMembers(c).length === membersOf(c).length ? readMembers(c) : c.entities)[0] || "")?.type;
   return type || (DEVICES?.devices[own] ? own : "shutter");
 }
 
@@ -1142,8 +1169,10 @@ function cardCell(pl, page) {
   const pictured = kindOfCard(c.card) !== "climate" && shown && (devicePicture(deviceOf(c), "100%") || fixturePicture(shown, "100%"));
   const cls = ["cell", "card", pictured ? "pictured" : lamp ? "lamp" : "", pictured && pl.w >= 2 * pl.h ? "across" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
     tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
+  const members = membersOf(c);
   const body = pictured
     ? [el("span", { class: "stage3" }, pictured), el("span", { class: "lbl" }, cardLabel(c)),
+       members ? el("span", { class: "cnt" }, `\u2066×${members.length}\u2069`) : null,
        lamp ? el("span", { class: "pwr" }, icon("mdi:power")) : null,
        barred && pl.w >= 4 && pl.h >= 4 ? el("span", { class: "bar" }) : null]
     : lamp
