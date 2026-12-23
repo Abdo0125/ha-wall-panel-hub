@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.88.0
+
+Carries the panel app 0.98.0: 3D pictures that were grey show their real material.
+
+- Wood with its natural grain, a different one from picture to picture: the lit shelves (frame,
+  shelves and back), the wardrobe, the kitchen fronts, the bed's frame and floor, the unit under the
+  TV light, the wall slats, the house's cladding, the blades of both ceiling fans, the standing desk,
+  the fireplace's mantel and logs, the hot tub, and the doors of the lock, the door contact and the
+  entrance.
+- Natural stone in its own colours: the wall washer, the in-ground uplights and the gate pillar.
+- Also, for the same reason: the pool, the two pool waterfalls, the fountain, the stepping stones of
+  the path lights, the lanterns' deck, the tripod lamp's legs, the stair handrail and the floor under
+  the curtain light. The marble of the stairs is as before.
+- Off, the material shows in neutral light. On, the light falls on it in the lamp's real colour, and
+  only the lit parts take that colour.
+- Same view, size and place on the card, and the same motion for the door, the desk and the fans.
+
 ## 0.87.0
 
 Carries the panel app 0.97.0, the same as before: only the add-on needs the update.
