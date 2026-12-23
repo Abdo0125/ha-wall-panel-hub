@@ -376,6 +376,20 @@ const DETECTOR_PICTURES = {
   door: "contact", opening: "contact", garage_door: "garage", window: "window", motion: "motion", occupancy: "presence", presence: "presence",
   smoke: "smoke", gas: "gas", carbon_monoxide: "co", moisture: "leak", vibration: "vibration", tamper: "vibration", lock: "lock",
 };
+// What a device's name says it is, as the panel reads it (guessed in ui/IconSearch.kt): the first of
+// devices.json's guesses with a term whose words are all in the name, each as it is or with an ending.
+function guessedPicture(name) {
+  const words = wordsOf(name).flatMap(wordForms);
+  const said = (term) => words.some((w) => w === term || (term.length >= 4 && w.startsWith(term) && w.length <= term.length + 2));
+  return Object.entries(DEVICES?.guess || {}).find(([, terms]) => terms.some((term) => wordsOf(term).every((w) => said(wordForms(w).at(-1)))))?.[0] || null;
+}
+// What a switch switches: its kind in Home Assistant, what its name says, a measured outlet, else a wall
+// switch; none where Home Assistant gives it an icon of its own and nothing else tells.
+function switchPicture(c) {
+  const id = c.entities[0] || "", d = c.entities.length === 1 ? device(id) : null;
+  return SWITCH_PICTURES[d?.type] || guessedPicture(c.label || d?.name || id.split(".").pop())
+    || (c.options?.power_entity ? "socket" : d?.icon ? null : "switch");
+}
 // The 3D picture a card that is no light shows, as the panel picks it: what was chosen, else
 // a cover's type or the device's own.
 function deviceOf(c) {
@@ -384,7 +398,7 @@ function deviceOf(c) {
   if (kind !== "cover") {
     if (c.options?.picture) return c.options.picture;
     const id = c.entities[0] || "", type = device(id)?.type;
-    return { lock: "lock", fan: "fan", climate: "ac", switch: SWITCH_PICTURES[type] || (c.options?.power_entity ? "socket" : null),
+    return { lock: "lock", fan: "fan", climate: "ac", switch: kind === "switch" ? switchPicture(c) : null,
       sensor: domainOf(id) === "binary_sensor" ? DETECTOR_PICTURES[type] : null }[kind] || null;
   }
   const type = c.options?.cover_type;
@@ -1123,9 +1137,16 @@ function cardCell(pl, page) {
   const tiny = pl.w < 2 || pl.h < 2;
   // One unit high (two cells): no room for the kind tag above the content.
   const small = pl.h <= 2;
-  const cls = ["cell", "card", lamp ? "lamp" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
+  // Its picture fills the card, as on the panel (ui/DeviceCard.kt): over its name, or beside it where the card is wide.
+  const shown = deviceOf(c) || fixtureOf(c);
+  const pictured = kindOfCard(c.card) !== "climate" && shown && (devicePicture(deviceOf(c), "100%") || fixturePicture(shown, "100%"));
+  const cls = ["cell", "card", pictured ? "pictured" : lamp ? "lamp" : "", pictured && pl.w >= 2 * pl.h ? "across" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
     tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
-  const body = lamp
+  const body = pictured
+    ? [el("span", { class: "stage3" }, pictured), el("span", { class: "lbl" }, cardLabel(c)),
+       lamp ? el("span", { class: "pwr" }, icon("mdi:power")) : null,
+       barred && pl.w >= 4 && pl.h >= 4 ? el("span", { class: "bar" }) : null]
+    : lamp
     ? [el("span", { class: "pad" }, padded ? el("span", { class: "fill" }) : cardGlyph(c)),
        el("span", { class: "pwr" }, icon("mdi:power")), el("span", { class: "lbl" }, cardLabel(c))]
     : dial

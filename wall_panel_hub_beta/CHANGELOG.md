@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.85.0
+
+Carries the panel app 0.96.0: pictures that fill their card at every size, and a new switch card.
+
+- The pictures of lights, switches, covers, fans, locks and scenes are as large as their card lets
+  them be, at every size from one cell up, and clear of the name, the state and the buttons. They
+  had one fixed size before, whatever the card's.
+- Switches have a new card: a large 3D picture, lit from behind while on, the name and state under
+  it, or beside it with a power button on a wide card. Without a picture chosen it shows what the
+  switch's name says (a waterfall, a fan, a pump, a water heater...), in English, Arabic, French or
+  Spanish, else a wall switch. An icon set in Home Assistant still counts.
+- Setting a cover by touch on its 3D picture: its edge is now exactly under the finger, and stops
+  there. It went further than the finger before, up to a tenth on a shutter. A touch sets the place
+  touched, as on the drawings, instead of opening or closing it whole; the buttons do that.
+- While a cover moves, its state says where to: "Opening... 40% → 75%".
+- The card of a light that dims, two cells wide and four high, has its picture too.
+- The screen designer shows the same pictures at the same sizes.
+- The layout format is the same as before. Update this add-on before the panel app.
+
 ## 0.84.0
 
 Carries the panel app 0.95.0: 3D pictures of the devices, and a new card settings window.
