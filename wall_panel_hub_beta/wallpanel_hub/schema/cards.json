@@ -607,7 +607,7 @@
         "4x4"
       ],
       "default_size": "4x2",
-      "min_size": "2x2",
+      "min_size": "1x1",
       "free_size": true,
       "targets": [
         "android",

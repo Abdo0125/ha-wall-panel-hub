@@ -349,9 +349,12 @@ function membersOf(c) {
   const ids = entities()[c.entities[0]]?.attributes?.entity_id;
   return Array.isArray(ids) && ids.length ? ids : null;
 }
-// Those of them the panel can read: a Home Assistant group's, only where they have a card of their own.
+// The kinds whose card shows each of a group's devices, a Home Assistant group's too (catalog.GROUP_DOMAINS in the hub).
+const GROUP_KINDS = ["light", "cover", "media"];
+// Those of them the panel can read: of another Home Assistant group, only those with a card of their own.
 function readMembers(c) {
   if (c.entities.length > 1) return c.entities;
+  if (GROUP_KINDS.includes(kindOfCard(c.card))) return membersOf(c).filter((id) => domainOf(id) === domainOf(c.entities[0]));
   const shown = new Set((L()?.pages || []).flatMap((p) => p.cards.flatMap((x) => x.entities)));
   return membersOf(c).filter((id) => shown.has(id));
 }
@@ -367,7 +370,7 @@ const fixtureNamed = (name) => FIXTURES.order.find((k) => (FIXTURES.fixtures[k].
 
 // A light card's fitting, as the panel picks it: the card's own icon first, then its option,
 // then HA's icon for the light, else the fitting its name suggests. A group's: what its own name
-// says, else the fitting all its lights have.
+// says, else the fitting all its lights have, else the first light's that says what it is.
 function fixtureOf(c) {
   if (!FIXTURES || kindOfCard(c.card) !== "light" || !c.entities.length || c.icon) return null;
   const chosen = c.options?.fixture;
@@ -375,7 +378,8 @@ function fixtureOf(c) {
   const alone = c.entities.length === 1;
   if (alone && ownIcon(c.entities[0])) return null;
   return fixtureNamed(c.label || (alone ? device(c.entities[0]).name : ""))
-    || (membersOf(c) && sharedBy(readMembers(c), (id) => fixtureOf({ card: "light", entities: [id] }))) || "ceiling";
+    || (membersOf(c) && (sharedBy(readMembers(c), (id) => fixtureOf({ card: "light", entities: [id] }))
+      || readMembers(c).map((id) => !ownIcon(id) && fixtureNamed(device(id).name)).find(Boolean))) || "ceiling";
 }
 
 // A light fitting's picture, off (docs/panel-redesign-plan.md §3), or null for a fitting that has none.
@@ -416,6 +420,13 @@ function switchPicture(c) {
   return SWITCH_PICTURES[d?.type] || guessedPicture(c.label || d?.name || id.split(".").pop())
     || (c.options?.power_entity ? "socket" : d?.icon ? null : "switch");
 }
+// A speaker's picture, as the panel picks it (speakerPicture in ui/Speakers.kt): a TV's sound bar, else a speaker.
+const SOUNDBARS = ["soundbar", "sound bar", "playbar", "playbase", "beam", "ساوند", "barre de son", "barra de sonido", "تلفاز", "تلفزيون"];
+function speakerPicture(c) {
+  if (membersOf(c)) return "speaker";
+  const d = device(c.entities[0] || ""), name = (c.label || d?.name || "").toLowerCase();
+  return d?.type === "tv" || SOUNDBARS.some((w) => name.includes(w)) || /\btv\b/.test(name) ? "soundbar" : "speaker";
+}
 // The 3D picture a card that is no light shows, as the panel picks it: what was chosen, else
 // a cover's type or the device's own.
 function deviceOf(c) {
@@ -425,6 +436,7 @@ function deviceOf(c) {
     if (c.options?.picture) return c.options.picture;
     const id = c.entities[0] || "", type = c.entities.length > 1 ? sharedBy(c.entities, (x) => device(x).type) : device(id)?.type;
     return { lock: "lock", fan: "fan", climate: "ac", switch: kind === "switch" ? switchPicture(c) : null,
+      media: kind === "media" && c.entities.length ? speakerPicture(c) : null,
       sensor: domainOf(id) === "binary_sensor" ? DETECTOR_PICTURES[type] : null }[kind] || null;
   }
   const type = c.options?.cover_type;
@@ -1148,6 +1160,28 @@ function renderDesign(view) {
   for (const m of issues) view.append(el("div", { class: "msg error" }, m));
 }
 
+// A group's devices on its card, as the panel shows them at this size (ui/GroupParts.kt): a segment for
+// each, then their pictures, then a row for each with its name (covers: their pictures large). Null for a
+// strip one unit high, which has no room for them.
+function groupMarks(c, pl, ids) {
+  const card = kindOfCard(c.card);
+  const one = (id) => ({ card, entities: [id], options: { cover_look: c.options?.cover_look } });
+  const picture = (id) => cardGlyph(one(id), { style: { fontSize: "10px" } });
+  const more = (n) => el("span", { class: "more" }, `\u2066+${n}\u2069`);
+  const some = (cls, room, draw) => {
+    const shown = ids.length > room ? room - 1 : ids.length;
+    return el("span", { class: "marks " + cls }, ...ids.slice(0, shown).map(draw), ids.length > shown ? more(ids.length - shown) : null);
+  };
+  const named = (id) => el("span", {}, picture(id), el("i", {}, device(id)?.name || id));
+  if (pl.h >= 4 && pl.w >= 2) {
+    if (card === "cover" && pl.w >= 4) return some("tiles", 8, named);
+    const two = pl.w >= 4 && ids.length > 4;
+    return some(two ? "rows two" : "rows", two ? 8 : pl.w >= 4 ? 4 : 3, named);
+  }
+  if (pl.w >= 4 && pl.h >= 2 && card !== "media") return some("minis", 5, (id) => el("span", {}, picture(id)));
+  return pl.h >= 2 || pl.w < 2 ? el("span", { class: "marks segs" }, ...ids.slice(0, 12).map(() => el("span"))) : null;
+}
+
 function cardCell(pl, page) {
   const c = pl.card;
   const index = page.cards.indexOf(c);
@@ -1170,9 +1204,14 @@ function cardCell(pl, page) {
   const cls = ["cell", "card", pictured ? "pictured" : lamp ? "lamp" : "", pictured && pl.w >= 2 * pl.h ? "across" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
     tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
   const members = membersOf(c);
+  const marks = pictured && members && GROUP_KINDS.includes(kindOfCard(c.card)) ? groupMarks(c, pl, readMembers(c)) : null;
+  // Covers large are their own pictures: no picture of the group beside them.
+  const tiles = marks?.classList.contains("tiles");
   const body = pictured
-    ? [el("span", { class: "stage3" }, pictured), el("span", { class: "lbl" }, cardLabel(c)),
-       members ? el("span", { class: "cnt" }, `\u2066×${members.length}\u2069`) : null,
+    ? [tiles ? null : el("span", { class: "stage3" }, pictured),
+       el("span", { class: "words" }, el("span", { class: "lbl" }, cardLabel(c)), pl.w >= 2 * pl.h ? marks : null),
+       pl.w >= 2 * pl.h ? null : marks,
+       members && !marks ? el("span", { class: "cnt" }, `\u2066×${members.length}\u2069`) : null,
        lamp ? el("span", { class: "pwr" }, icon("mdi:power")) : null,
        barred && pl.w >= 4 && pl.h >= 4 ? el("span", { class: "bar" }) : null]
     : lamp

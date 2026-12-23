@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.89.0
+
+Carries the panel app 0.99.0: a new sound card, and new group cards for lights, covers and speakers.
+Update the add-on first, then the app.
+
+- Every size: the picture has its own space with no text or button over it (a cover's artwork is the
+  exception), the name and the state are on two lines, and the main button is on the name's line
+  where there is room. A group shows its devices as small segments, then as small pictures, then as
+  full rows, as its card grows.
+- Sound: the artwork fills the card and fades into a colour taken from it, with play and volume
+  under it. With no artwork, the 3D speaker. It can now be as small as 1x1.
+- Speakers: a group shows each speaker with its own volume. A touch adds a speaker to the group or
+  takes it out, where Home Assistant can join it (Sonos, HEOS, Music Assistant); any other speaker is
+  played or paused by itself. The volume of all keeps the difference between the rooms.
+- Lights: each lamp shows its own picture and state in place of the white marks, and is dimmed in its
+  row. White temperature and colour are beside the brightness bar.
+- Covers: one large picture on a small card, each cover's own on a large one. Open, stop and close
+  are one capsule that is never cut.
+- A Home Assistant group of speakers shows and controls each of its speakers, as groups of lights and
+  covers do. A panel may join only speakers that are on its own cards.
+- The screen designer draws these cards as the panel does.
+- In Arabic, a percentage inside a sentence reads the right way round.
+
 ## 0.88.0
 
 Carries the panel app 0.98.0: 3D pictures that were grey show their real material.

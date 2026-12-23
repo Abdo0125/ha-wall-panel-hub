@@ -34,7 +34,7 @@ COVER_OPEN, COVER_CLOSE, COVER_SET_POSITION = 1, 2, 4
 COVER_OPEN_TILT, COVER_CLOSE_TILT, COVER_SET_TILT = 16, 32, 128
 # HA's MediaPlayerEntityFeature: what a player's buttons need.
 MEDIA_PAUSE, MEDIA_VOLUME_SET, MEDIA_MUTE, MEDIA_PREVIOUS, MEDIA_NEXT = 1, 4, 8, 16, 32
-MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY = 128, 256, 16384
+MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY, MEDIA_GROUPING = 128, 256, 16384, 524288
 # What a device's features are read from.
 FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
                  "unit_of_measurement", "state_class", "swing_modes", "icon")
@@ -51,7 +51,7 @@ CARD_ATTRS = FEATURE_ATTRS + (
     "target_temp_step", "min_temp", "max_temp", "current_temperature", "humidity", "current_humidity",
     "hvac_modes", "hvac_action", "fan_mode", "fan_modes", "swing_mode", "preset_mode", "preset_modes",
     "last_triggered", "media_title", "media_artist", "media_album_name", "media_duration", "media_position",
-    "media_position_updated_at", "volume_level", "is_volume_muted", "app_name", "source", "entity_picture",
+    "media_position_updated_at", "volume_level", "is_volume_muted", "group_members", "app_name", "source", "entity_picture",
 )
 
 
@@ -118,15 +118,19 @@ def features(entity_id: str, attrs: dict) -> list[str]:
             found.append("mute")
         if bits & (MEDIA_TURN_ON | MEDIA_TURN_OFF):
             found.append("power")
+        # Plays in step with other speakers of its system (Sonos, HEOS, Music Assistant...): a
+        # speaker of the card joins them and leaves them. A Home Assistant group's list is fixed.
+        if bits & MEDIA_GROUPING:
+            found.append("join")
     return found
 
 
 # The Home Assistant groups whose card shows each of their devices.
-GROUP_DOMAINS = ("light", "cover")
+GROUP_DOMAINS = ("light", "cover", "media_player")
 
 
 def group_members(entity_id: str, attrs: dict) -> set[str]:
-    """The devices of a Home Assistant group of lights or covers: those of its own kind that its
+    """The devices of a Home Assistant group of lights, covers or speakers: those of its own kind that its
     entity_id names. A scene's entity_id lists devices too: it is no group."""
     domain = entity_id.split(".", 1)[0]
     listed = attrs.get("entity_id")

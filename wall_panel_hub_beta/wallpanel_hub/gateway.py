@@ -69,7 +69,8 @@ READS = {("homeassistant", "update_entity")}
 CAMERA_VIDEO = {"camera/stream", "camera/webrtc/offer", "camera/webrtc/candidate", "camera/webrtc/get_client_config"}
 
 # The services a panel may call, by its device's type: what its cards do, nothing that writes
-# files (camera.snapshot), reaches other devices (media_player.join) or changes HA.
+# files (camera.snapshot) or changes HA. A call that names other devices in its data (join) names
+# the panel's own only (NAMED).
 _ONOFF = {"turn_on", "turn_off", "toggle"}
 SERVICES = {
     "light": _ONOFF,
@@ -82,14 +83,17 @@ SERVICES = {
     "climate": _ONOFF | {"set_temperature", "set_hvac_mode", "set_fan_mode", "set_swing_mode", "set_preset_mode",
                          "set_humidity"},
     "lock": {"lock", "unlock", "open"},
-    # A player's buttons and volume; nothing that plays a file or joins players (media_player.join).
+    # A player's buttons and volume, and playing with other speakers; nothing that plays a file.
     "media_player": _ONOFF | {"media_play_pause", "media_play", "media_pause", "media_next_track",
-                              "media_previous_track", "volume_set", "volume_mute"},
+                              "media_previous_track", "volume_set", "volume_mute", "join", "unjoin"},
     "scene": {"turn_on"},
     "script": _ONOFF,
     "button": {"press"},
     "input_button": {"press"},
 }
+
+# Data that names devices besides the target: each must be the panel's own too, of the same kind.
+NAMED = {("media_player", "join"): "group_members"}
 
 # Commands that wait on HA, a camera or a door. Each runs on its own, up to MAX_SLOW at once, so the
 # panel's taps, its SIP and its call's sound go on meanwhile; everything else is answered in order.
@@ -181,6 +185,14 @@ def check_command(msg: dict, allowed: set[str], readable: set[str] | None = None
                 return None, f"{msg.get('domain')}.{msg.get('service')} cannot target {e}"
             if msg.get("service") not in SERVICES.get(msg.get("domain"), ()):
                 return None, f"{msg.get('domain')}.{msg.get('service')} is not allowed for panels"
+        named = NAMED.get((msg.get("domain"), msg.get("service")))
+        if named:
+            others = data.get(named)
+            if not isinstance(others, list) or not others:
+                return None, f"{named} is required"
+            for e in others:
+                if not (isinstance(e, str) and e in allowed and e.startswith(f"{msg.get('domain')}.")):
+                    return None, f"{e} is not on this panel"
         return msg, None
 
     return None, f"{kind} is not allowed for panels"
@@ -250,7 +262,7 @@ class PanelConnection:
     @property
     def controlled(self) -> set[str]:
         """The devices the panel commands: its own ([allowed]), and those of the Home Assistant groups
-        of lights or covers among them, which the group's card shows one by one. Only while the group
+        of lights, covers or speakers among them, which the group's card shows one by one. Only while the group
         is on the panel; a group inside a group is one device of it. Nothing else opens with it: what
         an edit or a camera may name stays [allowed]."""
         allowed = self.allowed
@@ -849,9 +861,10 @@ class PanelConnection:
         elif kind in ("wallpanel/camera/snapshot", "wallpanel/camera/stream", "wallpanel/camera/stop"):
             await self.camera(mid, kind, msg)
         elif kind == "wallpanel/media/art":
-            # A player's cover, for the players of this panel's layout only: the panel has no HA token.
+            # A player's cover, for the players of this panel only (a group's speakers too: the group
+            # itself has no cover): the panel has no HA token.
             eid = str(msg.get("entity_id") or "")
-            if not (eid.startswith("media_player.") and eid in self.allowed):
+            if not (eid.startswith("media_player.") and eid in self.controlled):
                 await self.send(_error(mid, "unauthorized", "not a player of this panel"))
                 return
             try:
