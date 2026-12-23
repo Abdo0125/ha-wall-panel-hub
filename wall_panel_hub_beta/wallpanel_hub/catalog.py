@@ -73,8 +73,8 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         found.append("white")
     if domain == "light" and any(m in ("hs", "xy", "rgb", "rgbw", "rgbww") for m in modes):
         found.append("color")
-    # A Home Assistant group (a light group): its members in entity_id.
-    if domain == "light" and isinstance(attrs.get("entity_id"), list) and attrs["entity_id"]:
+    # A Home Assistant group whose card shows its devices: its members in entity_id.
+    if domain in GROUP_DOMAINS and isinstance(attrs.get("entity_id"), list) and attrs["entity_id"]:
         found.append("group")
     # An icon of its own in Home Assistant: its card shows it, not a light fitting (on_look).
     if domain == "light" and str(attrs.get("icon") or "").startswith("mdi:") and attrs["icon"] != GROUP_ICON:

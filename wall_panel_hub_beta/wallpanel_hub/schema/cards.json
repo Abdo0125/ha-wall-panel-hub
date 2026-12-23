@@ -609,6 +609,18 @@
       "default_size": "4x2",
       "min_size": "1x1",
       "free_size": true,
+      "options": {
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
+        "speaker_pictures": {
+          "type": "map",
+          "domains": ["media_player"],
+          "values_from": "devices",
+          "members": true
+        }
+      },
       "targets": [
         "android",
         "phone"

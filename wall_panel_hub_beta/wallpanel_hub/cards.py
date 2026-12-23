@@ -33,6 +33,8 @@ KINDS: dict = REGISTRY["kinds"]
 CARDS: dict = REGISTRY["cards"]
 
 DOMAIN_KIND = {d: kind for kind, spec in KINDS.items() for d in spec["domains"]}
+# The most a "map" option holds: a Home Assistant group may be larger than a card of its own.
+MAP_MAX = 64
 ENTITY = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 
 
@@ -149,6 +151,8 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
     "retired": values still valid, and drawn where they are stored, but offered no more (another
     value now shows the same).
     "group": offered only for a card of 2 or more devices (a group of sensors: its value).
+    "members": offered only for a card that shows several devices, its own or those of a Home
+    Assistant group: a choice for each of them ("map": {entity: value}).
     "chosen": once another option is set, its value decides instead of the device (a cover drawn as
     a garage door takes a garage door's colours).
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
@@ -188,6 +192,8 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
         if opt.get("required"):
             continue
         if opt.get("group") and len(entities) < 2:
+            continue
+        if opt.get("members") and alone and "group" not in features_of(entities[0]):
             continue
         if opt.get("needs_icon") and not drawn_icon:
             continue
@@ -263,6 +269,14 @@ def _check_option(opt: dict, value) -> str | None:
         if not isinstance(value, list) or len(value) > 40 or len(set(map(str, value))) != len(value):
             return "must be a list of distinct values"
         return None if all(isinstance(v, str) and 0 < len(v) <= 40 for v in value) else "must be a list of words"
+    if kind == "map":
+        # A choice for each device the card shows; one that left the card, or is away, keeps its own.
+        if not isinstance(value, dict) or not 0 < len(value) <= MAP_MAX:
+            return f"must be 1..{MAP_MAX} choices by entity id"
+        bad = [e for e in value if not ENTITY.match(e) or domain_of(e) not in opt["domains"]]
+        if bad:
+            return f"must name {'/'.join(opt['domains'])} entities, not {bad[0]}"
+        return None if all(isinstance(v, str) and v in opt["values"] for v in value.values()) else "names a value there is not"
     if kind == "entity":
         if not isinstance(value, str) or not ENTITY.match(value):
             return "must be an entity id"

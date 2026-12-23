@@ -102,7 +102,7 @@ const OPTION_NAMES = {
   modes: t("Modes on the card"), start_mode: t("Starts on"), show_values: t("Show % and K"),
   lamp_bars: t("Lamp and upright bars"), lamp_look: t("When on"),
   long_press: t("Long press opens the popup"), group_members: t("Group lights in the popup"),
-  fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
+  speaker_pictures: t("Each speaker's picture"), fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
   curtain_color: t("Curtain colour"), shutter_color: t("Shutter colour"), blind_color: t("Blind colour"),
   hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
   picture: t("Device picture"), cover_type: t("Type"), cover_look: t("Look on the card"), tilt_control: t("Slat tilt control"),
@@ -423,10 +423,14 @@ function switchPicture(c) {
 // A speaker's picture, as the panel picks it (speakerPicture in ui/Speakers.kt): a TV's sound bar, else a speaker.
 const SOUNDBARS = ["soundbar", "sound bar", "playbar", "playbase", "beam", "ساوند", "barre de son", "barra de sonido", "تلفاز", "تلفزيون"];
 function speakerPicture(c) {
-  if (membersOf(c)) return "speaker";
+  // A group's: the one chosen for all its speakers when it is the same.
+  const members = membersOf(c), chosen = members && new Set(members.map((id) => c.options?.speaker_pictures?.[id]));
+  if (members) return (chosen.size === 1 && [...chosen][0]) || "speaker";
   const d = device(c.entities[0] || ""), name = (c.label || d?.name || "").toLowerCase();
   return d?.type === "tv" || SOUNDBARS.some((w) => name.includes(w)) || /\btv\b/.test(name) ? "soundbar" : "speaker";
 }
+// One of a group's speakers as a card of its own, with the picture chosen for it.
+const speakerOf = (c, id) => ({ card: "media", entities: [id], options: { picture: c.options?.speaker_pictures?.[id] } });
 // The 3D picture a card that is no light shows, as the panel picks it: what was chosen, else
 // a cover's type or the device's own.
 function deviceOf(c) {
@@ -1165,7 +1169,7 @@ function renderDesign(view) {
 // strip one unit high, which has no room for them.
 function groupMarks(c, pl, ids) {
   const card = kindOfCard(c.card);
-  const one = (id) => ({ card, entities: [id], options: { cover_look: c.options?.cover_look } });
+  const one = (id) => card === "media" ? speakerOf(c, id) : { card, entities: [id], options: { cover_look: c.options?.cover_look } };
   const picture = (id) => cardGlyph(one(id), { style: { fontSize: "10px" } });
   const more = (n) => el("span", { class: "more" }, `\u2066+${n}\u2069`);
   const some = (cls, room, draw) => {
@@ -1866,7 +1870,7 @@ function pickerLayer(title, hint, categories, find, tile, start = "") {
 }
 
 // The 3D pictures a card may take ([keys], the hub's to say): a light's fittings or devices.
-function picturePicker(light, keys, current, onPick) {
+function picturePicker(light, keys, current, onPick, start = "") {
   const list = light ? FIXTURES.renders : DEVICES;
   const items = light ? list.pictures : list.devices;
   const all = (list.order || Object.keys(items)).filter((k) => keys.includes(k) && items[k]);
@@ -1875,7 +1879,30 @@ function picturePicker(light, keys, current, onPick) {
   pickerLayer(t("3D icons"), light ? t("Search: tree, chandelier, magnetic…") : t("Search: curtain, lock, fridge…"), categories,
     (q) => all.filter((k) => finds(q, words[k])),
     (k, close) => el("button", { type: "button", class: "pic" + (k === current ? " on" : ""), title: named(items[k].names), onclick: () => { close(); onPick(k); } },
-      light ? fixturePicture(k, "72px") : devicePicture(k, "72px"), el("span", {}, named(items[k].names))));
+      light ? fixturePicture(k, "72px") : devicePicture(k, "72px"), el("span", {}, named(items[k].names))),
+    items[current]?.cat === start || !items[current] ? start : "");
+}
+// Where the 3D pictures open for a card, while the one it shows is there, as on the panel (PICTURE_CATEGORY in ui/CardSettings.kt).
+const PICTURE_CATEGORY = { media: "me" };
+
+// The speakers of a group, each with its picture: a touch on one picks another.
+function speakerPicturesField(c, offered, edit) {
+  const put = (id, k) => edit(() => {
+    const all = { ...(c.options?.speaker_pictures || {}) };
+    if (k) all[id] = k; else delete all[id];
+    c.options = { ...(c.options || {}), speaker_pictures: all };
+    if (!Object.keys(all).length) delete c.options.speaker_pictures;
+    if (!Object.keys(c.options).length) delete c.options;
+  });
+  return field(OPTION_NAMES.speaker_pictures, el("div", { class: "speakers" }, membersOf(c).map((id) => {
+    const shown = deviceOf(speakerOf(c, id));
+    return el("div", { class: "speaker" },
+      el("button", { type: "button", title: pictureName(shown), onclick: () => picturePicker(false, offered.values, shown, (k) => put(id, k), PICTURE_CATEGORY.media) },
+        devicePicture(shown, "44px") || icon("mdi:speaker"),
+        el("span", { class: "grow" }, el("span", {}, device(id)?.name || id), el("small", { class: "muted" }, pictureName(shown))),
+        icon("mdi:pencil-outline")),
+      c.options?.speaker_pictures?.[id] ? el("button", { type: "button", title: t("Default"), onclick: () => put(id, null) }, icon("mdi:restore")) : null);
+  })));
 }
 
 // A card's icon: its picture large with its name, and what it can be changed to: a 3D picture,
@@ -1897,7 +1924,7 @@ function cardIconField(c, offered, edit) {
       el("div", { class: "muted" }, caption),
       el("div", { class: "chips" },
         offered[key] ? el("span", { class: "chip" + (shown ? " on" : ""), onclick: () => picturePicker(kind === "light", offered[key].values, shown,
-          (k) => edit(() => { delete c.icon; drop("cover_look"); put(key, k); })) }, icon("mdi:cube-outline"), t("3D")) : null,
+          (k) => edit(() => { delete c.icon; drop("cover_look"); put(key, k); }), PICTURE_CATEGORY[kind]) }, icon("mdi:cube-outline"), t("3D")) : null,
         offered.cover_look ? el("span", { class: "chip" + (drawn ? " on" : ""), onclick: () => edit(() => { delete c.icon; put("cover_look", "drawn"); }) },
           icon("mdi:shape-outline"), t("Current drawing")) : null,
         el("span", { class: "chip" + (c.icon ? " on" : ""), onclick: () => iconPicker(c.icon, (v) => edit(() => { c.icon = v; }), ICON_CATEGORY[kind]) },
@@ -1949,7 +1976,7 @@ async function cardSheet(index) {
   const edit = (fn) => { change(() => fn()); redraw(); };
   const variants = variantsFor(c);
   // The picture is chosen with the icon.
-  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered && !["fixture", "picture"].includes(key));
+  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered && !["fixture", "picture", "speaker_pictures"].includes(key));
   const optionField = ([key, opt]) => {
     const value = c.options?.[key];
     const set = (v) => edit(() => {
@@ -2029,6 +2056,7 @@ async function cardSheet(index) {
     field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
       onchange: (e) => edit(() => { const v = e.target.value.trim(); v ? c.label = v : delete c.label; }) })),
     field(t("Icon"), cardIconField(c, offered, edit)),
+    offered.speaker_pictures && membersOf(c) ? speakerPicturesField(c, offered.speaker_pictures, edit) : null,
     // A camera does nothing to confirm.
     kindOfCard(c.card) === "camera" ? null : field(t("Ask before acting"), chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
       (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),

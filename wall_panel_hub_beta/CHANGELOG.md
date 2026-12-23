@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.90.0
+
+Carries the panel app 0.100.0: the 3D picture of a speaker can be chosen. Update the add-on first,
+then the app.
+
+- A sound card's settings offer the 3D pictures, as the other cards' do. Without a choice, the
+  picture stays the automatic one.
+- A speaker group, the panel's own or a Home Assistant group: its settings list each speaker, and a
+  touch on one picks its picture. It shows in the group's rows, in its window and in the speaker's own
+  window. When all the speakers have the same picture, the group shows it too.
+- Five new pictures, each off and playing: bookshelf, floor-standing, ceiling, in-wall and outdoor
+  speaker. Beside them: smart speaker, soundbar, audio receiver and television.
+- The same choice is in the screen designer.
+- A speaker group can be made on the panel (New group), and its speakers added or removed in its
+  settings, as for lights and covers.
+- An icon of Home Assistant's chosen for a sound card now shows on the panel too.
+- A track without artwork after one with artwork shows the speaker's picture where Home Assistant
+  sends the artwork as empty.
+- An app older than 0.100.0 keeps the choices when it saves, and shows the automatic picture.
+
 ## 0.89.0
 
 Carries the panel app 0.99.0: a new sound card, and new group cards for lights, covers and speakers.
