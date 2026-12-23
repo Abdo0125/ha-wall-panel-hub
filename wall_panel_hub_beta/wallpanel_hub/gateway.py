@@ -3,8 +3,9 @@
 A panel speaks the normal HA WebSocket API to the hub, authenticated with its own key.
 The hub opens its own connection to HA and forwards only what the panel may do:
 
-- commands only on entities in the panel's layout, with the entity's own domain;
-- state subscriptions limited to those entities;
+- commands only on entities in the panel's layout and the devices of the Home Assistant groups of
+  lights or covers in it, with the entity's own domain;
+- state subscriptions limited to those entities, and the project's sources, read only;
 - the states of those entities (get_states), and HA's rooms and devices (wallpanel/catalog/get) for a
   role that may add some;
 - wallpanel/* commands (layout, configuration, card registry), answered by the hub itself;
@@ -40,7 +41,7 @@ from . import relay as sound
 from . import door_open
 from .access import EditRefused, role_caps
 from .cards import REGISTRY, offered_options
-from .catalog import DeviceFeatures, device_types, features_of, values_of, with_types
+from .catalog import GROUP_DOMAINS, DeviceFeatures, device_types, features_of, group_members, values_of, with_types
 from . import panel_settings, project_settings
 from .config import ConfigInvalid
 from .pins import PinInvalid
@@ -116,7 +117,8 @@ def _ids(value) -> list[str]:
 
 def only_allowed(event: dict, allowed: set[str]) -> dict | None:
     """A subscribe_entities event cut to [allowed]: a subscription made before the panel's
-    layout lost a device sends nothing more of it. None when nothing is left."""
+    layout lost a device sends nothing more of it. None when nothing is left; whole states are
+    answered even then, a subscription's first event says it is in place."""
     out = {}
     for key in ("a", "c"):
         if isinstance(event.get(key), dict):
@@ -127,15 +129,20 @@ def only_allowed(event: dict, allowed: set[str]) -> dict | None:
         kept = [e for e in event["r"] if e in allowed]
         if kept:
             out["r"] = kept
-    if not out and any(event.get(k) for k in ("a", "c", "r")):
+    if not out and event.get("a"):
+        return {"a": {}}
+    if not out and any(event.get(k) for k in ("c", "r")):
         return None
     return out
 
 
-def check_command(msg: dict, allowed: set[str], readable: set[str] | None = None) -> tuple[dict | None, str | None]:
+def check_command(msg: dict, allowed: set[str], readable: set[str] | None = None,
+                  members: tuple[str, ...] = ()) -> tuple[dict | None, str | None]:
     """Returns (message to forward, None) or (None, reason it is refused). [readable]: the devices
-    whose states the panel may follow, [allowed] and the project's sources; commands go to
-    [allowed] only."""
+    whose states the panel may follow, [allowed] and the project's sources; commands go to [allowed]
+    only. [members]: the kinds of device a Home Assistant group of which the panel may have. Those
+    asked for are followed before the hub knows their group, whose state comes in the same event:
+    what goes to the panel is cut to [readable] then (only_allowed)."""
     kind = msg.get("type")
     readable = allowed if readable is None else readable
 
@@ -144,10 +151,10 @@ def check_command(msg: dict, allowed: set[str], readable: set[str] | None = None
 
     if kind == "subscribe_entities":
         wanted = _ids(msg.get("entity_ids")) or sorted(readable)
-        ids = [e for e in wanted if e in readable]
         # An empty list means "everything" to HA: never forward it.
-        if not ids:
+        if not any(e in readable for e in wanted):
             return None, "empty"
+        ids = [e for e in wanted if e in readable or e.split(".", 1)[0] in members]
         return {**msg, "entity_ids": ids}, None
 
     if kind in CAMERA_VIDEO:
@@ -196,6 +203,8 @@ class PanelConnection:
         self.too_old = False
         # What each of its devices can do, added to the states going to it.
         self.features = DeviceFeatures(self.device_types)
+        # The devices of each Home Assistant group it follows, as the groups' states say (learn).
+        self.groups: dict[str, set[str]] = {}
         # Its subscribe_entities, for a change that does not come from HA.
         self.entity_subs: set = set()
         self._types: tuple[int, dict] | None = None
@@ -215,6 +224,7 @@ class PanelConnection:
         # [allowed] as last read, and what it was read from.
         self._allowed: tuple[tuple, set[str]] | None = None
         self._readable: tuple[tuple, set[str]] | None = None
+        self._controlled: tuple[tuple, set[str]] | None = None
 
     @property
     def allowed(self) -> set[str]:
@@ -228,13 +238,41 @@ class PanelConnection:
 
     @property
     def readable(self) -> set[str]:
-        """The devices whose states the panel follows: its own, and the project's sources (weather,
-        outdoor temperature, power) for its top bar and screensaver, read only."""
+        """The devices whose states the panel follows: those it controls, and the project's sources
+        (weather, outdoor temperature, power) for its top bar and screensaver, read only."""
         store = self.gateway.store
-        if self._readable is None or self._readable[0] != (store.generation, id(self.allowed)):
+        read = store.generation, self.controlled
+        if self._readable is None or self._readable[0] != read:
             sources = {v for v in (store.effective_config(self.panel_id).get("sources") or {}).values() if isinstance(v, str)}
-            self._readable = (store.generation, id(self.allowed)), self.allowed | sources
+            self._readable = read, self.controlled | sources
         return self._readable[1]
+
+    @property
+    def controlled(self) -> set[str]:
+        """The devices the panel commands: its own ([allowed]), and those of the Home Assistant groups
+        of lights or covers among them, which the group's card shows one by one. Only while the group
+        is on the panel; a group inside a group is one device of it. Nothing else opens with it: what
+        an edit or a camera may name stays [allowed]."""
+        allowed = self.allowed
+        read = allowed, self.groups
+        if self._controlled is None or self._controlled[0] != read:
+            self._controlled = read, allowed.union(*(m for g, m in self.groups.items() if g in allowed))
+        return self._controlled[1]
+
+    def learn(self, event: dict) -> None:
+        """Which devices each group has now, from a subscribe_entities event of Home Assistant's."""
+        groups = dict(self.groups)
+        for eid, state in (event.get("a") or {}).items():
+            groups[eid] = group_members(eid, state.get("a") or {})
+        for eid, change in (event.get("c") or {}).items():
+            attrs = (change.get("+") or {}).get("a") or {}
+            if "entity_id" in attrs:
+                groups[eid] = group_members(eid, attrs)
+            elif "entity_id" in ((change.get("-") or {}).get("a") or []):
+                groups.pop(eid, None)
+        for eid in event.get("r") or []:
+            groups.pop(eid, None)
+        self.groups = {g: m for g, m in groups.items() if m}
 
     def device_types(self) -> dict:
         """The types the project's device list gives (read again only after something was saved)."""
@@ -1231,6 +1269,7 @@ class Gateway:
                 if entity_subs and '"event"' in m.data:
                     msg = json.loads(m.data)
                     if msg.get("type") == "event" and msg.get("id") in entity_subs:
+                        conn.learn(msg.get("event") or {})
                         event = only_allowed(msg.get("event") or {}, conn.readable)
                         if event is not None:
                             await ws.send_json({**msg, "event": conn.features.add_to_event(event)})
@@ -1261,7 +1300,7 @@ class Gateway:
                 if str(msg.get("type", "")).startswith("wallpanel/"):
                     await conn.dispatch(msg)
                     continue
-                forward, reason = check_command(msg, conn.allowed, conn.readable)
+                forward, reason = check_command(msg, conn.controlled, conn.readable, GROUP_DOMAINS)
                 if forward is not None:
                     if forward.get("type") == "get_states":
                         state_requests.add(forward.get("id"))

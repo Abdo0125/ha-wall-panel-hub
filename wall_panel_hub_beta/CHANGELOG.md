@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.87.0
+
+Carries the panel app 0.97.0, the same as before: only the add-on needs the update.
+
+- The card of a Home Assistant group of lights or covers shows each of its devices, with its own
+  picture and state, also when they have no card of their own on that panel. Before, such a group was
+  drawn as one device.
+- Each of them can be controlled alone from the group's card and its popup, as in a group made on the
+  panel: a touch, the brightness, ▲ ▼ and the position. The group's own buttons still control all.
+- What a panel may read and control grows by exactly this: the lights of a light group and the covers
+  of a cover group that has a card on that panel, for as long as it has one and they are in the group.
+  Not the devices of a scene, of a group inside a group, or of any other kind of group. What may be
+  put on a card, and who may edit it, is as before.
+
 ## 0.86.0
 
 Carries the panel app 0.97.0: group cards take the 3D pictures.

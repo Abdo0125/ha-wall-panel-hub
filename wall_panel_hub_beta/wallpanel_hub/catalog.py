@@ -121,6 +121,20 @@ def features(entity_id: str, attrs: dict) -> list[str]:
     return found
 
 
+# The Home Assistant groups whose card shows each of their devices.
+GROUP_DOMAINS = ("light", "cover")
+
+
+def group_members(entity_id: str, attrs: dict) -> set[str]:
+    """The devices of a Home Assistant group of lights or covers: those of its own kind that its
+    entity_id names. A scene's entity_id lists devices too: it is no group."""
+    domain = entity_id.split(".", 1)[0]
+    listed = attrs.get("entity_id")
+    if domain not in GROUP_DOMAINS or not isinstance(listed, list):
+        return set()
+    return {m for m in listed if isinstance(m, str) and m.startswith(domain + ".")}
+
+
 def hide_tokens(attrs: dict) -> dict:
     """A state's attributes as a panel gets them: no key into HA. A camera's access_token goes, and a
     picture address with a token in it (a player's cover, a camera's) becomes its fingerprint, which
