@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.91.0
+
+Carries the panel app 0.101.0: the panel's new menu, with the rooms you choose in it. Update the add-on
+first, then the app.
+
+- The menu shows icons only, and the name of the open page. Home, Rooms (a block across the menu), the
+  rooms chosen for this panel, the apps, the intercom and Settings. Nothing moves when a page opens. An
+  upright or square screen has it at the bottom.
+- Each panel has its own rooms in the menu, or none, which is how it starts. Choose them on the panel
+  (Settings, Side menu) or here (Panels, the panel, Settings, Side menu): tap a room to add or remove it,
+  drag to order, tap its icon to change it. Saved at once.
+- The page says how many rooms fit on the panel. More can be kept: they wait, and open from Rooms. A room
+  deleted from the panel leaves its menu.
+- A room's icon comes from its icon in Home Assistant, then from its name. One chosen here is for every
+  panel; on a panel, for every panel with the project permission, else for that panel only.
+- On the panel, the menu stays beside the settings, and closing them returns to the page you were on.
+- About lists the licences of the icons and the fonts. The menu's icons are Phosphor Icons (MIT).
+- Messages at the bottom of this page are centred.
+
 ## 0.90.0
 
 Carries the panel app 0.100.0: the 3D picture of a speaker can be chosen. Update the add-on first,

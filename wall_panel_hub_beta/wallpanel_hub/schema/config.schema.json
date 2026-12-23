@@ -68,6 +68,10 @@
         "apps": {
           "$ref": "#/$defs/apps"
         },
+        "menu_rooms": {
+          "$ref": "#/$defs/menu_rooms",
+          "description": "The rooms in this panel's menu, its own alone (docs/side-menu-plan.md). Left out: none. More than its screen fits are kept."
+        },
         "access_known": {
           "description": "The permissions the add-on offered when access was saved. A newer one is not in this list and takes its default, so saving an older panel's access never turns it off.",
           "type": "array",
@@ -198,6 +202,14 @@
         },
         "floors": {
           "$ref": "#/$defs/floors"
+        },
+        "menu_rooms": {
+          "$ref": "#/$defs/menu_rooms",
+          "description": "The rooms in this panel's menu: those of its list it still has."
+        },
+        "room_icons": {
+          "$ref": "#/$defs/room_icons",
+          "description": "Every room's icon in the menu: the one chosen, else the one its icon or name says."
         }
       }
     },
@@ -276,7 +288,32 @@
             "type": "string",
             "pattern": "^mdi:[a-z0-9-]+$"
           }
+        },
+        "room_icons": {
+          "$ref": "#/$defs/room_icons",
+          "description": "Icons chosen for rooms in the panels' menu, by room (page) id; the one the room's name says where none is given."
         }
+      }
+    },
+    "menu_rooms": {
+      "description": "Rooms (page ids of the panel's layout) in the panel's menu, in their order.",
+      "type": "array",
+      "maxItems": 40,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9_]+$"
+      }
+    },
+    "room_icons": {
+      "description": "An icon of menu_icons.json (rooms) by room (page) id.",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9_]+$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[a-z_]+$"
       }
     },
     "devices": {

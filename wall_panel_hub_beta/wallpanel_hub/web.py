@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import backup, install_link, packages, panel_app, provision
+from . import backup, install_link, packages, panel_app, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from .intercom import ECHO, IntercomInvalid
@@ -251,8 +251,9 @@ async def _keep_assets(request: web.Request, handler):
     return response
 
 
-# Set by naming a floor (store.name_floor), never by the page's forms: a form's save keeps them.
-FLOOR_KEYS = ("floor_names", "floor_icons")
+# Set one by one (store.name_floor, store.set_room_icon), never by the page's forms: a form's save
+# keeps them.
+FLOOR_KEYS = ("floor_names", "floor_icons", "room_icons")
 
 
 def _with_floors(sent: dict | None, before: dict | None) -> dict:
@@ -415,6 +416,9 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
                     "app": gateway.updates.for_panel(p.id),
                     # Its card grid [columns, rows] (app 0.88.0); null: not said.
                     "grid": p.grid or None,
+                    # Its screen in dp, and its menu's space for rooms (app 0.101.0); null: not said.
+                    "screen": p.screen or None,
+                    "menu": p.menu or None,
                     # Its app reads a layout format this add-on no longer serves (docs/audit-10-compat.md, 2).
                     "app_too_old": gateway.app_too_old(p.id),
                 }
@@ -671,7 +675,9 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         pid = _panel(request)
         return web.json_response({
             "config": _without_pins(store.get_panel_config(pid)),
-            "effective": _without_pins(store.effective_config(pid)),
+            "effective": _without_pins(store.sent_config(pid)),
+            # Its rooms, for its menu's settings.
+            "rooms": [{"id": r["id"], "title": r["title"]} for r in (store.get_layout(pid) or {}).get("pages", [])],
             "installed_apps": gateway.installed_apps.get(pid, []),
             "installed_widgets": gateway.installed_widgets.get(pid, []),
             # The presets the page offers for each PIN: the hub's own defaults per role.
@@ -745,6 +751,26 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         return web.Response(body=base64.b64decode(picture["data"]), content_type=picture["type"],
                             headers={"Cache-Control": "no-store"})
 
+    async def panel_menu(request: web.Request):
+        """The rooms in this panel's menu ("rooms", with the ones the page had: "before"), or a room's
+        icon there ("room", "icon"; null: the one its name says), on every panel. Answers what the
+        panel is sent; 409 when the list was changed meanwhile, on the panel or in another window."""
+        pid = _panel(request)
+        body = await _body(request)
+        every = False
+        if "before" in body and body["before"] != store.sent_config(pid)["menu_rooms"]:
+            return web.json_response({"error": "changed meanwhile"}, status=409)
+        try:
+            if "rooms" in body:
+                store.set_menu_rooms(pid, body["rooms"])
+            if "room" in body:
+                every = store.set_room_icon(pid, str(body["room"]), body.get("icon"), True)
+        except (ConfigInvalid, room_menu.Unknown) as e:
+            return _invalid(e)
+        await gateway.notify_config(None if every else pid)
+        sent = store.sent_config(pid)
+        return web.json_response({"menu_rooms": sent["menu_rooms"], "room_icons": sent["room_icons"]})
+
     async def panel_floor(request: web.Request):
         """A floor's name and icon on this panel, or for all panels (all); a new floor (wp_ id) too."""
         pid = _panel(request)
@@ -776,6 +802,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_get("/api/editor/area_picture/{aid}", area_picture)
     app.router.add_get("/api/editor/camera/{eid}", camera_picture)
     app.router.add_post("/api/panels/{pid}/floor", panel_floor)
+    app.router.add_post("/api/panels/{pid}/menu", panel_menu)
     app.router.add_put("/api/editor/panels/{pid}/draft", put_draft)
     app.router.add_delete("/api/editor/panels/{pid}/draft", delete_draft)
     app.router.add_post("/api/editor/panels/{pid}/send", send_draft)

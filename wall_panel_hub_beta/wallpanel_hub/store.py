@@ -13,6 +13,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from . import config as panel_config
+from . import room_menu
 from .access import EditRefused, check_panel_edit, role_caps
 from .cards import card_entities, check_card, kind_of_card
 from .files import DAMAGED, read_json, remove, write_json
@@ -174,6 +175,10 @@ class Panel:
     # Its card grid, [columns, rows], as its screen lays it out (app 0.88.0): the designer draws
     # the same grid. Empty: not said (the designer takes a 10" panel's 12 x 8).
     grid: list[int] = field(default_factory=list)
+    # Its screen [width, height] in dp, and its menu there: {"fit": rooms it has space for, "bottom":
+    # a bar under the page, not at its side} (app 0.101.0, docs/side-menu-plan.md). Empty: not said.
+    screen: list[int] = field(default_factory=list)
+    menu: dict = field(default_factory=dict)
     # Connected on the hub's encrypted port once (docs/lan-tls-plan.md, 3.4): its key is refused on the
     # plain port from then on, Home Assistant's integration on this machine aside.
     tls: bool = False
@@ -471,6 +476,13 @@ class Store:
             panel.grid = grid
             self._save_panels()
 
+    def save_screen(self, panel_id: str, screen: list[int], menu: dict | None) -> None:
+        """The panel's screen in dp, and its menu there: written only when it changed."""
+        panel = self.panels.get(panel_id)
+        if panel is not None and (panel.screen, panel.menu) != (screen, menu or panel.menu):
+            panel.screen, panel.menu = screen, menu or panel.menu
+            self._save_panels()
+
     def rename(self, panel_id: str, name: str) -> None:
         self.panels[panel_id].name = name[:60]
         self._save_panels()
@@ -553,6 +565,45 @@ class Store:
     def effective_config(self, panel_id: str) -> dict:
         panel = self.panels.get(panel_id)
         return panel_config.effective(self.get_site(), self.get_panel_config(panel_id), panel.name if panel else "")
+
+    def sent_config(self, panel_id: str) -> dict:
+        """What the panel is sent: its effective configuration, with its menu's rooms and every
+        room's icon (room_menu.py), which follow its layout."""
+        return {**self.effective_config(panel_id),
+                **room_menu.shown(self.get_site(), self.get_panel_config(panel_id), self.get_layout(panel_id))}
+
+    def set_menu_rooms(self, panel_id: str, rooms) -> None:
+        """The rooms in this panel's menu, in their order. Raises room_menu.Unknown."""
+        kept = room_menu.rooms(rooms, self.get_layout(panel_id))
+        self.save_panel_config(panel_id, {**self.get_panel_config(panel_id), "menu_rooms": kept})
+
+    def set_room_icon(self, panel_id: str, room: str, icon: str | None, everywhere: bool) -> bool:
+        """A room's icon in the menu: on every panel ([everywhere], no panel keeping its own), else on
+        this one. None: the one its name says. Returns whether it is every panel's: a room with no
+        name of its own never is. Raises room_menu.Unknown."""
+        value = room_menu.icon_for(room, icon, self.get_layout(panel_id))
+        everywhere = everywhere and room_menu.everywhere(room)
+
+        def put(settings: dict | None, value: str | None) -> dict:
+            icons = {k: v for k, v in ((settings or {}).get("room_icons") or {}).items() if k != room}
+            if value:
+                icons[room] = value
+            return {**{k: v for k, v in (settings or {}).items() if k != "room_icons"}, **({"room_icons": icons} if icons else {})}
+
+        if everywhere:
+            site = self.get_site()
+            self.save_site({**site, "defaults": put(site.get("defaults"), value)})
+        for pid in self.panels if everywhere else [panel_id]:
+            doc = self.get_panel_config(pid)
+            own = put(doc.get("overrides"), None if everywhere else value or self._project_icon(room, icon))
+            if own != (doc.get("overrides") or {}):
+                self.save_panel_config(pid, {**doc, "overrides": own})
+        return everywhere
+
+    def _project_icon(self, room: str, icon: str | None) -> str | None:
+        """On one panel, the room's own icon again where the project gives it another: kept, or the
+        project's would show."""
+        return icon if room in ((self.get_site().get("defaults") or {}).get("room_icons") or {}) else None
 
     # ---- drafts (editor) ----
 

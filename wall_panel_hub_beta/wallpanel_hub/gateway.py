@@ -333,6 +333,7 @@ class PanelConnection:
 
     async def panel_settings(self, mid, kind: str, msg: dict) -> None:
         store = self.gateway.store
+        all_panels = False
         try:
             role = panel_settings.allowed(store, self.panel_id, msg.get("pin"))
             if kind == "wallpanel/panel/get":
@@ -359,8 +360,8 @@ class PanelConnection:
                             await self.gateway.packages.set_panel(str(pkg), self.panel_id, on is True)
                         except packages.Refused as e:
                             raise panel_settings.Refused(str(e)) from e
-                panel_settings.update(store, self.panel_id, role,
-                                      {k: v for k, v in changes.items() if k not in ("airplay", "packages")}, areas)
+                own = {k: v for k, v in changes.items() if k not in ("airplay", "packages")}
+                all_panels = panel_settings.update(store, self.panel_id, role, own, areas)
                 result = None
             elif kind == "wallpanel/panel/pin":
                 panel_settings.set_pin(store, self.panel_id, str(msg.get("role") or ""), msg.get("new_pin"), role)
@@ -386,7 +387,7 @@ class PanelConnection:
             return
         await self.send({"id": mid, "type": "result", "success": True, "result": result})
         if kind != "wallpanel/panel/get":
-            await self.gateway.notify_config(self.panel_id)
+            await self.gateway.notify_config(None if all_panels else self.panel_id)
 
     def camera_allowed(self, entity_id: str) -> bool:
         return entity_id.startswith("camera.") and entity_id in self.allowed
@@ -624,7 +625,7 @@ class PanelConnection:
         await self.send({"id": mid, "type": "result", "success": True, "result": offered_options(card, features_of(cat), values_of(cat))})
 
     async def push_config(self) -> None:
-        config = self.gateway.store.effective_config(self.panel_id)
+        config = self.gateway.store.sent_config(self.panel_id)
         for sub in list(self.config_subs):
             await self.send({"id": sub, "type": "event", "event": {"config": config}})
         # A device's type in the project's list changes what it can do.
@@ -804,6 +805,12 @@ class PanelConnection:
             cols, rows = grid.get("cols"), grid.get("rows")
             if all(isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= 24 for n in (cols, rows)):
                 self.gateway.store.save_grid(self.panel_id, [cols, rows])
+            # Its screen in dp, and how many rooms its menu has space for (app 0.101.0).
+            screen, menu = msg.get("screen"), msg.get("menu")
+            if isinstance(screen, list) and len(screen) == 2 and all(type(n) is int and 100 <= n <= 10000 for n in screen):
+                fit = menu.get("fit") if isinstance(menu, dict) else None
+                self.gateway.store.save_screen(self.panel_id, screen,
+                                               {"fit": fit, "bottom": menu.get("bottom") is True} if type(fit) is int and 0 <= fit <= 40 else None)
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
             await self.push_app()
         elif kind == "wallpanel/app/subscribe":
@@ -1181,6 +1188,8 @@ class Gateway:
     async def notify_layout(self, panel_id: str) -> None:
         for conn in list(self.connections.get(panel_id, ())):
             await conn.push_layout()
+            # Its menu's rooms and their icons follow the layout (room_menu.py).
+            await conn.push_config()
 
     async def notify_app(self, panel_id: str) -> None:
         """An update asked for: offered to the panel at once if it is connected."""

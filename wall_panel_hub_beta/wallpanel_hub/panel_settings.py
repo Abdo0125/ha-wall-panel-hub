@@ -5,6 +5,7 @@ permissions of each role, its own PINs, and unpairing. The add-on edits the same
 from .access import role_caps
 from .config import DEFAULT_ACCESS, DEFAULTS, ConfigInvalid
 from .pins import hash_pin
+from .room_menu import Unknown
 from .store import Store
 
 ROLES = ("guest", "user", "installer")
@@ -64,9 +65,10 @@ def below(role: str) -> set[str]:
     return set(ROLES) if role == "installer" else {r for r in ROLES if RANK[r] < RANK[role]}
 
 
-def update(store: Store, panel_id: str, role: str, changes: dict, area_ids: set[str]) -> None:
+def update(store: Store, panel_id: str, role: str, changes: dict, area_ids: set[str]) -> bool:
     """Applies what was changed. No role takes the panel permission away from itself here:
-    the way back would be lost on this panel (the add-on can still)."""
+    the way back would be lost on this panel (the add-on can still). Returns whether every
+    panel's settings changed (a room's icon, with the project permission)."""
     name = str(changes.get("name") or "").strip()[:60]
     if "name" in changes and not name:
         raise Refused("a panel needs a name")
@@ -113,6 +115,16 @@ def update(store: Store, panel_id: str, role: str, changes: dict, area_ids: set[
         store.rename(panel_id, name)
     if "area_id" in changes:
         store.place(panel_id, area)
+    try:
+        if "menu_rooms" in changes:
+            store.set_menu_rooms(panel_id, changes["menu_rooms"])
+        icon = changes.get("room_icon")
+        if isinstance(icon, dict):
+            project = "project" in role_caps(store.effective_config(panel_id), role)
+            return store.set_room_icon(panel_id, str(icon.get("room") or ""), icon.get("icon"), project)
+    except Unknown as e:
+        raise Refused(str(e)) from e
+    return False
 
 
 def set_pin(store: Store, panel_id: str, which: str, new_pin: str | None, role: str = "installer") -> None:

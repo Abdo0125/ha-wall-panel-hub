@@ -50,12 +50,13 @@ const refused = (r) => r.status !== 409;
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
 
 let toastTimer;
-function toast(text) {
+// [action]: a button in it, [name, what it does] (Undo); it stays longer then.
+function toast(text, action) {
   const box = $("toast");
-  box.textContent = text;
+  box.replaceChildren(text, action ? el("button", { class: "quiet sm", onclick: () => { box.hidden = true; action[1](); } }, action[0]) : "");
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 3500);
+  toastTimer = setTimeout(() => { box.hidden = true; }, action ? 6000 : 3500);
 }
 
 // ---------- icons (Material Design Icons webfont, same set as the panel) ----------
@@ -2840,7 +2841,7 @@ function sectionPage(view, groups, current, open) {
   const bar = el("div", { class: "chips secchips" });
   for (const [, items] of groups) {
     for (const s of items) {
-      bar.append(el("span", { class: "chip" + (s.id === current ? " on" : ""), onclick: () => open(s.id) },
+      bar.append(el("span", { class: "chip" + (s.id === current ? " on" : ""), dataset: { sec: s.id }, onclick: () => open(s.id) },
         icon(s.icon), s.label, s.badge ? el("span", { class: "own" }, s.badge) : null));
     }
   }
@@ -2853,9 +2854,10 @@ const SECTION_TITLES = () => ({ display: t("Display"), apps: t("Apps"), lock: t(
 
 // ---------- one panel's settings ----------
 
-const PANEL_SECTIONS = () => [
+const PANEL_SECTIONS = (p) => [
   { id: "panel", icon: "mdi:tablet-dashboard", label: t("Panel") },
   { id: "display", icon: "mdi:monitor", label: t("Display") },
+  { id: "menu", icon: p.menu?.bottom ? "mdi:dock-bottom" : "mdi:dock-left", label: menuTitle(p) },
   { id: "apps", icon: "mdi:apps", label: t("Apps") },
   { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
   { id: "security", icon: "mdi:shield-lock", label: t("PINs and permissions") },
@@ -2868,11 +2870,192 @@ function renderSettings(view, p) {
   const current = S.view.section || "panel";
   const ownPins = [cfg.config.installer_pin_set, cfg.config.user_pin_set].filter(Boolean).length;
   const count = (id) => (id === "security" ? ownPins : ownCount(own, id));
-  const items = PANEL_SECTIONS().map((s) => ({ ...s, badge: count(s.id) ? t("{0} own", count(s.id)) : "" }));
+  const items = PANEL_SECTIONS(p).map((s) => ({ ...s, badge: s.id === "menu" ? roomCount(cfg.effective.menu_rooms.length) : count(s.id) ? t("{0} own", count(s.id)) : "" }));
   const body = sectionPage(view, [["", items]], current, (id) => { S.view.section = id; render(); });
   if (current === "panel") panelSection(body, p);
   else if (current === "security") securitySection(body, p, cfg);
+  else if (current === "menu") menuSection(body, p);
   else body.append(panelSettingsBox(p, cfg, current));
+}
+
+// ---------- a panel's menu (docs/side-menu-plan.md) ----------
+
+// The menu's icons (schema/menu_icons.json, as on the panel): a line over a soft fill, or filled.
+let MENU = null;
+function menuGlyph(ic, open) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  if (!ic) return svg;
+  const [x, y, side] = ic.box;
+  svg.setAttribute("viewBox", `${x} ${y} ${side} ${side}`);
+  svg.setAttribute("class", "mg");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [d, o] of open ? [[ic.fill, 1]] : [[ic.soft, 0.2], [ic.line, 1]]) {
+    if (!d) continue;
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("d", d);
+    if (o !== 1) path.setAttribute("opacity", o);
+    svg.append(path);
+  }
+  return svg;
+}
+const roomGlyph = (key, open) => menuGlyph(MENU?.rooms[key] || MENU?.rooms.other, open);
+const menuTitle = (p) => (p.menu?.bottom ? t("Bottom menu") : t("Side menu"));
+
+// The rooms in this panel's menu, in their order, and every room to choose from; each touch is saved
+// at once. How many fit is the panel's to say (it reports it): an older app does not.
+function menuSection(body, p) {
+  const pid = p.id;
+  const box = el("div", { id: "menubox" });
+  body.append(box);
+  let choosing = null;
+  const state = () => {
+    const cfg = S.configs[pid];
+    const rooms = cfg.rooms.map((r) => ({ ...r, icon: cfg.effective.room_icons[r.id] }));
+    const pins = cfg.effective.menu_rooms.map((id) => rooms.find((r) => r.id === id)).filter(Boolean);
+    return { rooms, pins, fit: p.menu ? p.menu.fit : null };
+  };
+  const save = async (change) => {
+    const eff = S.configs[pid].effective;
+    const before = eff.menu_rooms;
+    // Shown at once, then as the hub has it.
+    if (change.rooms) eff.menu_rooms = change.rooms;
+    draw();
+    const r = await post(`api/panels/${enc(pid)}/menu`, change.rooms ? { ...change, before } : change);
+    if (r.ok) Object.assign(eff, r.body);
+    else {
+      toast(r.status === 409 ? t("The menu was changed on the panel meanwhile. It is shown as it is now.") : t("Not saved: ") + (r.body?.error || r.status));
+      await loadConfig(pid);
+    }
+    draw();
+    if (r.ok) renderChips();
+  };
+  const renderChips = () => { const own = document.querySelector("[data-sec=menu] .own"); if (own) own.textContent = roomCount(state().pins.length); };
+  const setRooms = (rooms) => save({ rooms });
+  const draw = () => {
+    const { rooms, pins, fit } = state();
+    const ids = pins.map((r) => r.id);
+    const cap = fit ?? Infinity;
+    const full = pins.length >= cap;
+    const shown = pins.slice(0, cap);
+    const icons = shown.map((r) => r.icon);
+    const note = !pins.length || pins.length > cap ? null
+      : full ? [t("Full. Remove a room to add another."), true]
+      : new Set(icons).size < icons.length ? [t("Two rooms share one icon. Tap an icon to change it."), true]
+      : pins.length > 1 ? [t("Drag the dots to change the order."), false] : null;
+    const row = (r, i) => el("div", { class: "mnr" + (i >= cap ? " off" : ""), dataset: { id: r.id } },
+      el("button", { class: "mng", disabled: pins.length < 2, "aria-label": t("Move {0}", r.title), onpointerdown: (e) => drag(e, i),
+        onkeydown: (e) => {
+          const to = i + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
+          if (to === i || to < 0 || to >= ids.length) return;
+          e.preventDefault();
+          setRooms(moved(ids, i, to));
+          box.querySelectorAll(".mng")[to]?.focus();
+        } }, icon("mdi:drag-vertical")),
+      el("button", { class: "mnk", "aria-expanded": String(choosing === r.id), "aria-label": t("Icon of {0}", r.title), onclick: () => { choosing = choosing === r.id ? null : r.id; draw(); } },
+        roomGlyph(r.icon), el("span", { class: "pen" }, icon("mdi:pencil"))),
+      el("b", {}, r.title),
+      el("button", { class: "mng", "aria-label": t("Remove {0}", r.title), onclick: () => {
+        choosing = null;
+        setRooms(ids.filter((x) => x !== r.id));
+        toast(t("Removed “{0}”", r.title), [t("Undo"), () => setRooms(ids)]);
+      } }, icon("mdi:close")),
+      choosing === r.id ? el("div", { class: "mni" }, (MENU?.picker || []).map((key) =>
+        el("button", { class: key === r.icon ? "on" : "", "aria-pressed": String(key === r.icon), title: MENU.rooms[key].names[LANG], "aria-label": MENU.rooms[key].names[LANG],
+          onclick: () => { choosing = null; S.configs[pid].effective.room_icons[r.id] = key; save({ room: r.id, icon: key }); } }, roomGlyph(key)))) : null);
+    const list = el("div", { class: "mnl" });
+    pins.forEach((r, i) => {
+      if (i === cap) list.append(el("div", { class: "mnd" }, t("No space on this panel. Open them from Rooms.")));
+      list.append(row(r, i));
+    });
+    const tile = (r) => {
+      const at = ids.indexOf(r.id);
+      return el("button", { class: "mnt" + (at < 0 ? (full ? " no" : "") : at < cap ? " in" : " wait"), "aria-pressed": String(at >= 0), onclick: () => {
+        choosing = null;
+        if (at >= 0) setRooms(ids.filter((x) => x !== r.id));
+        else if (!full) setRooms([...ids, r.id]);
+        else { const n = box.querySelector(".mnn"); n?.classList.remove("shake"); void n?.offsetWidth; n?.classList.add("shake"); }
+      } }, roomGlyph(r.icon, at >= 0 && at < cap), el("b", {}, r.title), el("span", { class: "bd" }, at >= 0 ? at + 1 : icon("mdi:plus")));
+    };
+    box.replaceChildren(...[
+      el("p", { class: "muted" }, t("Rooms that open with one tap on this panel. The panel changes as you go.")),
+      fit === null ? el("div", { class: "alert" }, icon("mdi:information-outline"), el("div", { class: "tx" },
+        t("This panel has not said how many rooms fit. It does once its app is 0.101.0 or newer and it has connected; until then its menu shows none."))) : null,
+      el("div", { class: "mns" },
+        el("div", { class: "box" },
+          el("div", { class: "mnh" }, el("h3", {}, t("In the menu")), el("span", { class: "muted" }, fit === null ? shown.length : t("{0} of {1}", shown.length, fit))),
+          fit ? el("div", { class: "mnm" }, Array.from({ length: fit }, (_, i) => el("i", { class: i < shown.length ? "on" : "" }))) : null,
+          note ? el("p", { class: "mnn" + (note[1] ? " hot" : "") }, note[0]) : null,
+          pins.length ? list : el("div", { class: "mne" }, el("span", {}, menuGlyph(MENU?.bar.rooms)), el("b", {}, t("No rooms in the menu")),
+            el("p", { class: "muted" }, t("The Rooms button opens every room. Tap a room to add it here.")))),
+        el("div", { class: "box" },
+          el("div", { class: "mnh" }, el("h3", {}, t("Choose rooms")), el("span", { class: "muted" }, t("Tap to add or remove"))),
+          rooms.length ? el("div", { class: "mngrid" }, rooms.map(tile)) : el("p", { class: "muted" }, t("This panel has no rooms yet."))),
+        p.menu && p.screen ? el("div", { class: "box" }, el("div", { class: "mnh" }, el("h3", {}, t("As it looks on the panel"))), menuPreview(p, shown)) : null),
+    ].filter(Boolean));
+  };
+  const moved = (ids, from, to) => { const out = [...ids]; out.splice(to, 0, out.splice(from, 1)[0]); return out; };
+  // The row follows the finger, the others make room; the order is saved when it lifts.
+  const drag = (e, from) => {
+    if (e.button) return;
+    e.preventDefault();
+    if (choosing) { choosing = null; draw(); }
+    const rows = [...box.querySelectorAll(".mnr")];
+    const tops = rows.map((r) => r.offsetTop);
+    const held = rows[from], y0 = e.clientY;
+    let to = from;
+    held.classList.add("held");
+    box.dataset.busy = "1";
+    const move = (ev) => {
+      const dy = Math.max(tops[0] - tops[from], Math.min(tops.at(-1) - tops[from], ev.clientY - y0));
+      held.style.transform = `translateY(${dy}px)`;
+      const at = tops[from] + dy;
+      to = tops.reduce((best, top, i) => (Math.abs(top - at) < Math.abs(tops[best] - at) ? i : best), 0);
+      rows.forEach((r, i) => {
+        if (i === from) return;
+        const slot = i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i;
+        r.style.transform = `translateY(${tops[slot] - tops[i]}px)`;
+      });
+    };
+    const end = (ev) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      delete box.dataset.busy;
+      if (to !== from && ev.type === "pointerup") setRooms(moved(S.configs[pid].effective.menu_rooms, from, to));
+      else draw();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  // A change on the panel shows here too.
+  box.redraw = draw;
+  draw();
+}
+
+const roomCount = (n) => (n === 1 ? t("1 room") : t("{0} rooms", n));
+
+// The panel's screen in small, its menu as the panel draws it (ui/MenuMetrics.kt), its cards as blocks.
+function menuPreview(p, pins) {
+  const [w, h] = p.screen;
+  const bottom = p.menu.bottom;
+  const compact = Math.min(w, h) < 600;
+  const small = bottom ? compact : w < 900;
+  // On its side: the screen's start, where the menu is, as wide as the box; upright: all of it.
+  const zoom = bottom ? Math.min(270 / w, 440 / h) : 440 / h;
+  const place = (ic, name, on, low) => el("div", { class: "mpi" + (on ? " on" : "") + (low ? " low" : "") }, menuGlyph(ic, on), on ? el("b", {}, name) : null);
+  const menu = el("div", { class: "mpm" + (bottom ? " bottom" : "") + (small ? " small" : "") },
+    place(MENU?.bar.home, t("Home"), true),
+    el("div", { class: "mpr" }, menuGlyph(MENU?.bar.rooms), el("b", {}, t("Rooms"))),
+    pins.map((r) => place(MENU?.rooms[r.icon] || MENU?.rooms.other)),
+    bottom ? null : el("span", { class: "gap" }), el("hr"),
+    place(MENU?.bar.intercom, "", false, true), el("hr"), place(MENU?.bar.settings, "", false, true));
+  const [cols, rows] = (p.grid || [12, 8]).map((n) => n / 2);
+  const cards = el("div", { class: "mpc", style: { gridTemplate: `repeat(${rows}, 1fr) / repeat(${cols}, 1fr)`, gap: (compact ? 8 : 12) + "px", padding: `${compact ? 52 : 64}px ${compact ? 10 : 16}px 20px` } },
+    Array.from({ length: Math.round(cols * rows) }, () => el("i")));
+  const screen = el("div", { class: "mps" + (bottom ? " bottom" : ""), style: { width: w + "px", height: h + "px", transform: `scale(${zoom})` } }, bottom ? [cards, menu] : [menu, cards]);
+  return el("div", { class: "mpv", "aria-hidden": "true", style: { width: w * zoom + "px", maxWidth: "100%", height: h * zoom + "px" } }, screen);
 }
 
 const savedToast = (p) => toast(p.online ? t("Saved and on the panel.") : t("Saved. The panel gets it when it connects."));
@@ -4410,6 +4593,14 @@ async function refresh() {
     // The pages that show every panel's state: drawn again with it.
     if (["home", "panels", "pair"].includes(S.view.kind) && $("veil").hidden && !(S.view.kind === "pair" && S.pairing?.step > 1)) renderView();
   }
+  // A panel's menu, changed on the panel itself meanwhile.
+  const menubox = $("menubox");
+  if (menubox && !menubox.dataset.busy) {
+    const pid = S.view.pid;
+    const had = JSON.stringify(S.configs[pid]?.effective);
+    await loadConfig(pid);
+    if (document.contains(menubox) && !menubox.dataset.busy && JSON.stringify(S.configs[pid]?.effective) !== had) menubox.redraw();
+  }
   if (S.view.kind === "panel" && !S.overview.panels.some((p) => p.id === S.view.pid)) { S.view = { kind: "home" }; renderView(); }
 }
 
@@ -4432,7 +4623,7 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#notes, #bell
 
 (async () => {
   const cp = await fetch(ASSETS + "vendor/mdi/codepoints.json").then((r) => r.json()).catch(() => ({}));
-  [FIXTURES, DEVICES, ICONS] = await Promise.all(["fixtures.json", "devices.json", "icons.json"].map((f) => fetch(ASSETS + f).then((r) => r.json()).catch(() => null)));
+  [FIXTURES, DEVICES, ICONS, MENU] = await Promise.all(["fixtures.json", "devices.json", "icons.json", "menu_icons.json"].map((f) => fetch(ASSETS + f).then((r) => r.json()).catch(() => null)));
   CODEPOINTS = cp;
   $("bell").prepend(icon("mdi:bell-outline"));
   const reg = await api("api/editor/cards");
