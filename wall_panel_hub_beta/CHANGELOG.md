@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.99.1
+
+An intercom that calls a panel and rings on after the panel answers. The panel app stays 0.109.0: only the
+add-on is updated.
+
+- A door station now gets its call's names back exactly as it wrote them. Asterisk wrote them anew: a monitor's
+  account 9901#0 came back as 9901%230, and an address lost its port. A door that compares the text did not take
+  the answer and rang on. Tried with a pretend Dahua door and the add-on's own Asterisk, not yet with a real one.
+- The add-on's log says whether the door took the answer: "the caller confirmed the answer", or "the caller does
+  not confirm the answer".
+- Calls from a panel to the intercom and between panels are as before, tried the same way with sound both ways.
+- Home Assistant builds the add-on a little longer this time.
+
 ## 0.99.0
 
 Carries the panel app 0.109.0: a garage door card for devices that are apart in Home Assistant.

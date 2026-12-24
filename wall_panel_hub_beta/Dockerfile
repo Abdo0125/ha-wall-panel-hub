@@ -4,6 +4,9 @@ FROM ${BUILD_FROM}
 WORKDIR /app
 # The intercom (intercom.py): Asterisk with pjsip; SRTP for panels over WebRTC.
 RUN apk add --no-cache asterisk asterisk-srtp
+# Its module for door stations that know their call only by the text they wrote (asterisk/).
+COPY asterisk /tmp/asterisk
+RUN sh /tmp/asterisk/build.sh /usr/lib/asterisk/modules && rm -r /tmp/asterisk
 # AirPlay (airplay.py): shairport-sync for each panel, run as its own unprivileged user;
 # avahi (over D-Bus) announces them on the home network.
 RUN apk add --no-cache shairport-sync avahi dbus su-exec && adduser -S -D -H -s /sbin/nologin airplay

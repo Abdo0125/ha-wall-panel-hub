@@ -350,7 +350,9 @@ UNUSED_MODULES = (
     "res_stun_monitor", "pbx_lua", "pbx_dundi", "pbx_ael", "cdr_csv", "cdr_manager", "cdr_sqlite3_custom",
     "cel_manager", "cel_sqlite3_custom", "cdr_custom", "cel_custom", "app_stasis", "res_config_sqlite3",
     "res_statsd", "res_clialiases", "res_pjsip_config_wizard", "res_websocket_client", "res_adsi",
-    "app_adsiprog", "app_getcpeid", *(f"res_ari_{name}" for name in ARI),
+    "app_adsiprog", "app_getcpeid",
+    # Asterisk's own debugging: its places in pjsip (32 modules at most) go to res_wallpanel_names.
+    "res_pjsip_history", "res_pjsip_maintenance", *(f"res_ari_{name}" for name in ARI),
 )
 
 # Asterisk's own settings it reads at each start, given here so it does not report them missing: no
