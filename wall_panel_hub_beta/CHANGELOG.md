@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.102.0
+
+Carries the panel app 0.112.0: scenes made on the panel or on the add-on's page. Update the add-on first, then the app.
+
+- New scene: set the devices as you want them, tick those to keep with their values of now, then give it a name and an
+  icon. Lights, covers, air conditioners, fans, switches, speakers and locks together, up to 300 devices. On a panel it
+  is in edit mode (Rooms > Scenes, or Add on any page) and takes the devices permission; on the add-on's page, Scenes.
+- Edit a scene: change a value, add or remove a device, take the values of now again, or set all off at once. Delete
+  asks first, and its cards leave every panel. A scene another panel shows needs the project permission to change.
+- Scenes are kept in the hub and go with the project's backup. Nothing is made or changed in Home Assistant; its own
+  scenes show and run as before, read only.
+- A tap runs a scene; Hold to run, for each scene, asks for a long press on every panel.
+- A scene never opens a door: doors, gates, garages and whatever opens one are left out, and named as you choose. It
+  can lock a lock, never unlock it. The hub checks this again as the scene runs.
+- A device that is away or refuses stops none of the others: the card says how many did not follow, the scene's page
+  which and why.
+- Fixed: a scene card set to confirm first ran without asking, and the smallest one ignored Hold to run.
+- Not fixed yet: a real Dahua door that rings on after a panel answered. What 0.99.1 changed has not been tried on it,
+  and what 0.100.1 changed is not its cause (see there).
+
 ## 0.101.0
 
 Carries the panel app 0.111.0: a group can hold a whole home. Update the add-on first, then the app.
@@ -15,10 +35,9 @@ Carries the panel app 0.111.0: a group can hold a whole home. Update the add-on 
 
 The panel app stays 0.110.0.
 
-- Intercom: more for a door that rings on after a panel answered. A real door's log showed it taking one answer and
-  not the next three, all written alike but for the name the call server makes up for each call. That name could
-  hold a "." or a "-"; it is now plain letters and digits, as most phones make it. Whether this was the cause shows
-  only on a real door: the log says "the caller confirmed the answer" when it takes it.
+- Intercom: the names the call server makes up for each call are now plain letters and digits, as most phones make
+  them. This was meant for a door that rings on after a panel answered, but the door's full log has since shown that
+  these names are not the cause: it left an answer with a plain one too. The cause is not known yet.
 
 ## 0.100.0
 

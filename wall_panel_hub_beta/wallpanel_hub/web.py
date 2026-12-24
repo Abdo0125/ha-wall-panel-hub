@@ -28,6 +28,7 @@ from .catalog import CatalogCache, device_types, features_of, values_of, with_ty
 from .config import DEFAULT_ACCESS, ConfigInvalid
 from .pins import PinInvalid, hash_pin
 from .gateway import Gateway, public, refused_in_clear
+from .scenes import SceneFailed, SceneInvalid
 from .settings import VERSION
 from .store import SETTINGS, LayoutConflict, LayoutInvalid, NotRevealed, PairingBusy, Store, layout_summary
 
@@ -323,7 +324,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         if catalog is None:
             raise web.HTTPServiceUnavailable(text="no Home Assistant connection")
         try:
-            cat = await catalog.get(refresh=request.query.get("refresh") == "1")
+            cat = gateway.scenes.in_catalog(await catalog.get(refresh=request.query.get("refresh") == "1"))
             return web.json_response(public(with_types(cat, device_types(store.get_site()))))
         except Exception as e:  # HA down, auth... shown in the editor's message pane
             log.warning("catalog failed: %s", e)
@@ -336,7 +337,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         if catalog is None:
             raise web.HTTPServiceUnavailable(text="no Home Assistant connection")
         try:
-            cat = with_types(await catalog.get(), device_types(store.get_site()))
+            cat = with_types(gateway.scenes.in_catalog(await catalog.get()), device_types(store.get_site()))
         except Exception as e:  # HA down: the sheet says so
             log.warning("catalog failed: %s", e)
             return web.json_response({"error": str(e)}, status=502)
@@ -474,6 +475,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         if getattr(gateway, "airplay", None) is not None:
             gateway.airplay.load()
             await gateway.airplay.apply()
+        gateway.scenes.load()
         if gateway.packages is not None:
             gateway.packages.load()
         if getattr(gateway, "repos", None) is not None:
@@ -1101,6 +1103,41 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         await gateway.airplay.apply()
         return web.json_response(airplay_view())
 
+    # The project's own scenes (scenes.py): made, changed, deleted and tried here as on a panel.
+    async def get_scenes(_):
+        return web.json_response({"scenes": await gateway.scenes.view()})
+
+    async def scene_devices(_):
+        try:
+            return web.json_response(await gateway.scenes.devices())
+        except SceneFailed as e:
+            return web.json_response({"error": str(e)}, status=502)
+
+    async def save_scene(request: web.Request):
+        try:
+            return web.json_response(await gateway.scenes.save(await _body(request)))
+        except SceneInvalid as e:
+            return _invalid(e)
+
+    async def delete_scene(request: web.Request):
+        try:
+            await gateway.delete_scene(request.match_info["sid"])
+        except SceneInvalid:
+            raise web.HTTPNotFound(text="this scene was deleted")
+        return web.json_response({"ok": True})
+
+    async def run_scene(request: web.Request):
+        try:
+            await gateway.scenes.run(request.match_info["sid"])
+        except SceneFailed as e:
+            return web.json_response({"error": str(e)}, status=502)
+        return web.json_response({"ok": True})
+
+    app.router.add_get("/api/scenes", get_scenes)
+    app.router.add_post("/api/scenes", save_scene)
+    app.router.add_get("/api/scenes/devices", scene_devices)
+    app.router.add_delete("/api/scenes/{sid}", delete_scene)
+    app.router.add_post("/api/scenes/{sid}/run", run_scene)
     app.router.add_get("/api/airplay", get_airplay)
     app.router.add_put("/api/airplay/{pid}", put_airplay)
     app.router.add_get("/api/intercom", get_intercom)

@@ -8,6 +8,7 @@ what each device can do. Its rules are the only ones:
 import asyncio
 import hashlib
 import json
+import re
 
 import aiohttp
 
@@ -37,7 +38,7 @@ MEDIA_PAUSE, MEDIA_VOLUME_SET, MEDIA_MUTE, MEDIA_PREVIOUS, MEDIA_NEXT = 1, 4, 8,
 MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY, MEDIA_GROUPING = 128, 256, 16384, 524288
 # What a device's features are read from.
 FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
-                 "unit_of_measurement", "state_class", "swing_modes", "icon")
+                 "unit_of_measurement", "state_class", "swing_modes", "icon", "hold")
 # What HA and Hue give every light group: nobody chose it, so it is no icon of the group's own.
 GROUP_ICON = "mdi:lightbulb-group"
 # What a cover is, by HA's device_class: the 3D picture its card shows until the installer picks one (cover_type).
@@ -52,7 +53,12 @@ CARD_ATTRS = FEATURE_ATTRS + (
     "hvac_modes", "hvac_action", "fan_mode", "fan_modes", "swing_mode", "preset_mode", "preset_modes",
     "last_triggered", "media_title", "media_artist", "media_album_name", "media_duration", "media_position",
     "media_position_updated_at", "volume_level", "is_volume_muted", "group_members", "app_name", "source", "entity_picture",
+    "missed",  # a scene of ours: how many devices did not follow (scenes.py)
 )
+
+
+# A scene made in the project, which the hub keeps and runs (scenes.py).
+OWN_SCENE = re.compile(r"scene\.dar_hub_[0-9a-f]{8}")
 
 
 def features(entity_id: str, attrs: dict) -> list[str]:
@@ -122,6 +128,11 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         # speaker of the card joins them and leaves them. A Home Assistant group's list is fixed.
         if bits & MEDIA_GROUPING:
             found.append("join")
+    if OWN_SCENE.fullmatch(entity_id):
+        found.append("own")
+        # Held to run, wherever it shows.
+        if attrs.get("hold"):
+            found.append("hold")
     return found
 
 

@@ -946,6 +946,8 @@ async function openPanel(pid, tab = "design") {
 
 function openProject(tab) {
   S.view = { kind: "project", tab };
+  // As they are now: a panel may have run or changed one since.
+  if (tab === "scenes") S.scenes = null;
   render();
 }
 
@@ -3626,6 +3628,7 @@ const PROJECT_SECTIONS = () => [
   [t("Project"), [
     { id: "general", icon: "mdi:information-outline", label: t("General") },
     { id: "display", icon: "mdi:monitor", label: t("Display") },
+    { id: "scenes", icon: "mdi:palette-outline", label: t("Scenes") },
     { id: "apps", icon: "mdi:apps", label: t("Apps") },
     { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
     { id: "pins", icon: "mdi:key-variant", label: t("PINs and permissions") }]],
@@ -3645,6 +3648,7 @@ function renderProject(view) {
   // (docs/app-repos-plan.md). A file of the installer's own goes in the Add an app file box.
   const actions = current === "apps" ? [el("button", { class: "primary", onclick: () => repoSheet() },
     icon("mdi:source-repository"), " ", t("Add from a repository"))]
+    : current === "scenes" && S.scenes ? [el("button", { class: "primary", onclick: () => sceneSheet(null) }, icon("mdi:plus"), " ", t("New scene"))]
     : current === "intercom" && intercom && !intercom.error ? intercomActions() : [];
   view.append(pageHead(section?.label || t("Project"), [icon("mdi:home-city-outline"), " ", S.site.name || t("Project"), " · ",
     ["display", "apps", "lock", "pins"].includes(current) ? t("for every panel, unless a panel has its own") : t("for the whole project")], ...actions));
@@ -3653,11 +3657,261 @@ function renderProject(view) {
   if (current === "general") return projectGeneral(body);
   if (current === "pins") return body.append(projectPins());
   if (current === "devices") return renderDevices(body);
+  if (current === "scenes") return renderScenes(body);
   if (current === "widgets") return renderSources(body);
   if (current === "intercom") return renderIntercom(body);
   if (current === "airplay") return renderAirPlay(body);
   if (current === "apps") { body.append(projectSettingsBox("apps")); return managedApps(body); }
   body.append(projectSettingsBox(current));
+}
+
+// ---------- the project's own scenes (scenes.py, docs/scenes-plan.md) ----------
+// Kept in the hub; nothing is made or changed in Home Assistant, whose own scenes are only listed.
+
+const SCENE_ICONS = ["mdi:palette-outline", "mdi:movie-open", "mdi:silverware-fork-knife", "mdi:weather-night", "mdi:weather-sunny", "mdi:home", "mdi:lock", "mdi:sofa", "mdi:bed"];
+const SCENE_WHY = {
+  missing: t("No longer in Home Assistant"), unavailable: t("Not available now"), refused: t("Home Assistant refused the command"),
+  no_answer: t("No response"), door: t("A door, gate or garage: no scene opens it"), opener: t("Opens a door: in no scene"),
+};
+// A mode of an AC, in words.
+const modeText = (m) => (m === "off" ? t("Off") : HA_WORDS[m] || m);
+const countDevices = (n) => (n === 1 ? t("1 device") : t("{0} devices", n));
+
+// What a device does in a scene, as the panel says it (sceneValue in ui/SceneSheets.kt).
+function sceneValueText(id, v) {
+  const percent = (key) => (v[key] === undefined ? null : `⁦${Math.round(v[key])}%⁩`);
+  const parts = {
+    light: () => (v.on ? [t("On"), percent("brightness"), v.kelvin ? `⁦${v.kelvin}K⁩` : null, v.hs ? t("Colour") : null] : [t("Off")]),
+    fan: () => [v.on ? t("On") : t("Off"), percent("percentage")],
+    cover: () => {
+      const at = v.position ?? (v.open === undefined ? null : v.open ? 100 : 0);
+      return [at === null ? null : at === 0 ? t("Closed") : at === 100 ? t("Open") : t("{0}% open", at), v.tilt === undefined ? null : t("tilt {0}%", v.tilt)];
+    },
+    climate: () => [modeText(v.mode), v.mode === "off" ? null : v.temperature !== undefined ? `⁦${v.temperature}°⁩` : v.low !== undefined ? `⁦${v.low}–${v.high}°⁩` : null, v.mode === "off" || !v.fan ? null : HA_WORDS[v.fan] || v.fan],
+    media_player: () => (v.on ? [t("Playing"), v.volume === undefined ? null : t("volume {0}%", v.volume)] : [t("Off")]),
+    lock: () => [t("Locked")],
+  }[domainOf(id)] || (() => [v.on ? t("On") : t("Off")]);
+  return parts().filter(Boolean).join(" · ");
+}
+
+// The level a device's bar sets: its key, or none (SceneValue.levelKey on the panel).
+const levelKeyOf = (id, can) => ({ light: "dimming", fan: "speeds", media_player: "volume" }[domainOf(id)] || "") in Object.fromEntries((can || []).map((f) => [f, 1]))
+  ? { light: "brightness", fan: "percentage", media_player: "volume" }[domainOf(id)] : null;
+
+// All that turns off is off; covers and locks as they were.
+function allOffValue(id, v) {
+  if (["cover", "lock"].includes(domainOf(id))) return v;
+  return domainOf(id) === "climate" ? { mode: "off" } : { on: false };
+}
+
+async function loadScenes() {
+  const r = await api("api/scenes");
+  if (r.ok) S.scenes = r.body.scenes;
+  return r.ok;
+}
+const areaNameOf = (id) => S.catalog?.areas.find((a) => a.id === id)?.name || t("No room");
+
+function renderScenes(view) {
+  if (!S.scenes || !S.catalog) {
+    if (S.catalogError) { view.append(el("div", { class: "box" }, el("p", { class: "muted" }, S.catalogError))); return; }
+    view.append(el("div", { class: "box" }, el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))));
+    Promise.all([S.scenes ? null : loadScenes(), S.catalog ? null : loadCatalog()]).then(() => { if (S.scenes && (S.catalog || S.catalogError)) render(); });
+    return;
+  }
+  const row = (s) => {
+    const troubles = s.devices.map((d) => [d.name, d.problem || s.missed[d.entity_id]]).filter(([, why]) => why);
+    const on = s.panels.map((pid) => S.overview.panels.find((p) => p.id === pid)?.name).filter(Boolean);
+    return el("div", { class: "scenerow" },
+      icon(s.icon, { style: { fontSize: "26px" } }),
+      el("div", { class: "grow" },
+        el("div", {}, el("b", {}, s.name), s.hold ? el("span", { class: "pill n" }, t("Hold to run")) : null),
+        el("div", { class: "muted" }, countDevices(s.devices.length), " · ", s.ran ? t("Last run {0}", sinceText((Date.now() - Date.parse(s.ran)) / 1000)) : t("Never run")),
+        el("div", { class: "muted" }, on.length ? t("On: {0}", on.join(", ")) : t("On no panel yet: add its card in a panel's design")),
+        troubles.length ? el("div", { class: "bad" }, t("To check: {0}", troubles.slice(0, 4).map(([n]) => n).join(", ") + (troubles.length > 4 ? ` +${troubles.length - 4}` : ""))) : null),
+      el("button", { onclick: async (e) => {
+        e.target.disabled = true;
+        const r = await post(`api/scenes/${enc(s.id)}/run`);
+        await loadScenes();
+        render();
+        toast(r.ok ? t("\"{0}\" ran", s.name) : t("Not run: ") + (r.body?.error || r.status));
+      } }, icon("mdi:play"), t("Run")),
+      el("button", { onclick: () => sceneSheet(s) }, icon("mdi:pencil-outline"), t("Edit")));
+  };
+  view.append(el("div", { class: "box", style: { maxWidth: "1000px" } },
+    el("p", { class: "muted", style: { marginTop: 0 } }, t("Kept in Dar Hub for every panel; nothing is made in Home Assistant.")),
+    S.scenes.length ? S.scenes.map(row) : el("p", { class: "muted" }, t("No scenes made yet."))));
+  const theirs = S.catalog.entities.filter((e) => domainOf(e.entity_id) === "scene" && !(e.features || []).includes("own"));
+  if (theirs.length) view.append(el("div", { class: "box", style: { maxWidth: "1000px" } },
+    el("h3", {}, t("Home Assistant's scenes")),
+    el("p", { class: "muted" }, t("Run as they are by their cards; changed in Home Assistant only.")),
+    theirs.map((e) => el("div", { class: "scenerow" }, icon(validIcon(e.icon) ? e.icon : "mdi:palette-outline", { style: { fontSize: "22px" } }),
+      el("div", { class: "grow" }, e.name), e.area_id ? el("span", { class: "muted" }, areaNameOf(e.area_id)) : null))));
+}
+
+// A scene made or changed: its devices ticked with their values of now, then its name and what it sets.
+function sceneSheet(saved) {
+  const draft = { name: saved?.name || "", icon: saved?.icon || SCENE_ICONS[0], hold: !!saved?.hold,
+    devices: new Map((saved?.devices || []).map((d) => [d.entity_id, d.value])) };
+  const names = new Map((saved?.devices || []).map((d) => [d.entity_id, d]));
+  let now = null, picking = !saved, note = "", bad = false, query = "";
+  const box = el("div", { class: "addwin" });
+  const nameOf = (id) => names.get(id)?.name || id;
+  const roomOf = (id) => areaNameOf(names.get(id)?.area_id);
+  // Rooms by name, what is in none at the end.
+  const byRoom = (rows, room) => {
+    const groups = new Map();
+    for (const r of rows) groups.set(room(r), [...(groups.get(room(r)) || []), r]);
+    return [...groups].sort(([a], [b]) => (a === t("No room")) - (b === t("No room")) || a.localeCompare(b));
+  };
+  const read = async (capture) => {
+    const r = await api("api/scenes/devices");
+    bad = !r.ok;
+    if (bad) { note = t("Home Assistant's devices could not be read: ") + (r.body?.error || r.status); return draw(); }
+    now = r.body;
+    note = "";
+    for (const d of now.devices) names.set(d.entity_id, d);
+    if (capture) {
+      for (const d of now.devices) if (draft.devices.has(d.entity_id) && d.value) draft.devices.set(d.entity_id, d.value);
+      if (!picking) note = t("The values of now were taken. They are kept with Save.");
+    }
+    draw();
+  };
+  const bar = (title, start, end) => el("div", { class: "addtop" }, start, el("h3", { class: "grow", style: { textAlign: "center" } }, title), end);
+  const said = () => (note ? el("p", { class: bad ? "bad" : "muted" }, note) : null);
+
+  function drawPick() {
+    const next = el("button", { class: "primary", onclick: () => { picking = false; note = ""; draw(); } }, saved ? t("Done") : t("Next"));
+    const count = el("b", {});
+    const list = el("div", { class: "addbody", "data-keep": "pick" });
+    const recount = () => { count.textContent = now ? t("{0} of {1}", draft.devices.size, now.most) : ""; next.disabled = !draft.devices.size || draft.devices.size > (now?.most || 0); };
+    const tick = (ids, on) => {
+      for (const id of ids) {
+        const d = names.get(id);
+        if (!on) draft.devices.delete(id);
+        else if (!draft.devices.has(id) && d?.value && draft.devices.size < now.most) draft.devices.set(id, d.value);
+      }
+      fill();
+    };
+    // A head's box: all of its devices, some, or none.
+    const head = (label, ids) => {
+      const had = ids.filter((id) => draft.devices.has(id)).length;
+      const check = el("input", { type: "checkbox", checked: had === ids.length, onchange: () => tick(ids, check.checked) });
+      check.indeterminate = had > 0 && had < ids.length;
+      return el("label", { class: "scenepick head" }, el("b", { class: "grow" }, label), el("span", { class: "muted" }, `⁦${had} / ${ids.length}⁩`), check);
+    };
+    const fill = () => {
+      recount();
+      if (!now) { list.replaceChildren(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); return; }
+      const all = now.devices.filter((d) => d.value || draft.devices.has(d.entity_id));
+      const shown = all.filter((d) => finds(query, wordsOf(d.name + " " + areaNameOf(d.area_id))));
+      const away = [...now.left_out.map((d) => [d.name, SCENE_WHY[d.why] || d.why]), ...now.devices.filter((d) => !all.includes(d)).map((d) => [d.name, SCENE_WHY.unavailable])];
+      const at = list.scrollTop;
+      list.replaceChildren(...[
+        shown.length ? head(t("All of them ({0})", shown.length), shown.map((d) => d.entity_id)) : el("p", { class: "muted" }, t("No device found.")),
+        ...byRoom(shown, (d) => areaNameOf(d.area_id)).flatMap(([room, ds]) => [head(room, ds.map((d) => d.entity_id)), ...ds.map((d) =>
+          el("label", { class: "scenepick" }, icon(cardIcon({ card: R.kinds[kindOf(d.entity_id)]?.default || "sensor", entities: [d.entity_id] })),
+            el("span", { class: "grow" }, d.name, el("small", { class: "muted" }, t("Now: {0}", sceneValueText(d.entity_id, d.value || draft.devices.get(d.entity_id))))),
+            el("input", { type: "checkbox", checked: draft.devices.has(d.entity_id), onchange: (e) => tick([d.entity_id], e.target.checked) })))]),
+        !query && away.length ? el("div", {}, el("h4", {}, t("Left out of scenes")), away.map(([n, why]) => el("div", { class: "scenepick" }, el("span", { class: "grow" }, n, el("small", { class: "muted" }, why))))) : null,
+      ].filter(Boolean));
+      list.scrollTop = at;
+    };
+    const search = el("input", { placeholder: t("Search by name"), value: query, oninput: () => { query = search.value; fill(); } });
+    box.replaceChildren(...[
+      bar(saved?.name || t("New scene"), saved ? el("button", { onclick: () => { picking = false; draw(); } }, t("Back")) : el("button", { onclick: closeSheet }, t("Cancel")), next),
+      el("div", { class: "addpane" }, el("p", { class: "muted", style: { margin: 0 } }, t("Set the devices as you want them, then tick what to keep. The values shown are those of now.")), said(),
+        el("div", { class: "row", style: { flexWrap: "nowrap" } }, count, el("span", { class: "spacer" }), el("button", { onclick: () => read(!saved) }, icon("mdi:refresh"), t("Read the values again"))),
+        search, list)]);
+    fill();
+  }
+
+  // What changes a device's value: by its kind, and what the hub says it can do.
+  function control(id, v, set) {
+    const d = names.get(id) || {};
+    const number = (value, min, max, step, on) => el("input", { type: "number", value, min, max, step, onchange: (e) => {
+      const n = Number(e.target.value);
+      if (e.target.value !== "" && Number.isFinite(n)) on(Math.min(max, Math.max(min, n)));
+    } });
+    const range = (value, on, off) => el("input", { type: "range", min: off ? 1 : 0, max: 100, value, onchange: (e) => on(Number(e.target.value)) });
+    if (domainOf(id) === "cover") return [
+      v.position !== undefined ? chips([[0, t("Closed")], [25, "25%"], [50, "50%"], [75, "75%"], [100, t("Open")]], v.position, (x) => set({ ...v, position: x }))
+        : v.open !== undefined ? chips([[false, t("Closed")], [true, t("Open")]], v.open, (x) => set({ ...v, open: x })) : null,
+      v.tilt !== undefined ? range(v.tilt, (x) => set({ ...v, tilt: x })) : null];
+    if (domainOf(id) === "climate") {
+      const modes = d.modes?.length ? d.modes : [v.mode];
+      const mode = selectEl(modes.map((m) => [m, modeText(m)]), v.mode);
+      // Turned on here: the temperature of now comes with the mode, if there is one.
+      const { mode: _m, ...of } = d.value || {};
+      mode.onchange = () => set(mode.value === "off" ? { mode: "off" } : { ...of, ...v, mode: mode.value });
+      return [mode, ...(v.mode === "off" ? [] : v.low !== undefined ? ["low", "high"] : v.temperature !== undefined ? ["temperature"] : [])
+        .map((key) => number(v[key], d.min ?? 7, d.max ?? 35, d.step ?? 0.5, (n) => set({ ...v, [key]: n, ...(key === "low" && n > v.high ? { high: n } : key === "high" && n < v.low ? { low: n } : {}) })))];
+    }
+    if (domainOf(id) === "lock") return [];
+    const key = levelKeyOf(id, d.features);
+    return [toggle(v.on, (on) => set(on ? (d.value?.on ? d.value : { on: true, ...(key && key !== "volume" ? { [key]: 100 } : {}) }) : { on: false })),
+      key && v.on ? range(v[key] ?? 100, (x) => set({ ...v, [key]: x }), key !== "volume") : null];
+  }
+
+  function drawSet() {
+    const save = el("button", { class: "primary", onclick: async () => {
+      save.disabled = true;
+      const r = await post("api/scenes", { ...(saved ? { id: saved.id } : {}), name: draft.name.trim(), icon: draft.icon, hold: draft.hold, devices: Object.fromEntries(draft.devices) });
+      if (!r.ok) { bad = true; note = t("Not saved: ") + (r.body?.error || r.status); return draw(); }
+      closeSheet();
+      // The palette and the previews have its name and icon from the catalog.
+      await Promise.all([loadScenes(), loadCatalog()]);
+      render();
+      toast(saved ? t("Saved, and on every panel.") : t("Saved. Add its card in a panel's design, under Scenes."));
+    } }, icon("mdi:check"), t("Save"));
+    const ready = () => { save.disabled = !draft.name.trim() || !draft.devices.size; };
+    const name = el("input", { value: draft.name, maxlength: 40, placeholder: t("E.g. Leaving home"), oninput: () => { draft.name = name.value; ready(); } });
+    const icons = draft.icon && !SCENE_ICONS.includes(draft.icon) ? [draft.icon, ...SCENE_ICONS] : SCENE_ICONS;
+    const problem = (id) => { const d = saved?.devices.find((x) => x.entity_id === id); return d?.problem || saved?.missed[id]; };
+    const deviceRow = (id) => {
+      const v = draft.devices.get(id), why = problem(id);
+      const line = el("div", { class: "scenerow" },
+        icon(cardIcon({ card: R.kinds[kindOf(id)]?.default || "sensor", entities: [id] }), { style: { fontSize: "22px" } }),
+        el("div", { class: "grow" }, nameOf(id), el("div", { class: "muted" }, sceneValueText(id, v)), why ? el("div", { class: "bad" }, SCENE_WHY[why] || why) : null),
+        el("div", { class: "scenectl" }, control(id, v, (to) => { draft.devices.set(id, to); line.replaceWith(deviceRow(id)); })),
+        el("button", { class: "iconbtn", title: t("Remove from the scene"), onclick: () => { draft.devices.delete(id); draw(); } }, icon("mdi:close")));
+      return line;
+    };
+    box.replaceChildren(
+      bar(saved?.name || t("New scene"), saved ? el("button", { onclick: closeSheet }, t("Cancel")) : el("button", { onclick: () => { picking = true; note = ""; draw(); } }, t("Back")), save),
+      el("div", { class: "addpane" }, el("div", { class: "addbody", "data-keep": "set" }, said(),
+        field(t("Scene name"), name),
+        el("div", { class: "chips", style: { marginTop: "12px" } },
+          icons.map((i) => el("span", { class: "chip" + (i === draft.icon ? " on" : ""), title: i.slice(4), onclick: () => { draft.icon = i; draw(); } }, icon(i, { style: { fontSize: "22px" } }))),
+          el("span", { class: "chip", onclick: () => iconPicker(draft.icon, (i) => { draft.icon = i; draw(); }) }, t("Another icon"))),
+        el("div", { style: { marginTop: "12px" } }, optionRow(t("Hold to run"), t("For scenes that should not run by a quick tap. On every panel."), toggle(draft.hold, (on) => { draft.hold = on; draw(); }))),
+        el("h3", { style: { marginTop: "16px" } }, t("What the scene sets · {0}", countDevices(draft.devices.size))),
+        el("div", { class: "row" },
+          el("button", { onclick: () => read(true) }, icon("mdi:camera-outline"), t("Capture again from now")),
+          el("button", { onclick: () => { picking = true; note = ""; draw(); } }, icon("mdi:plus"), t("Add or remove devices")),
+          el("button", { onclick: () => { for (const [id, v] of draft.devices) draft.devices.set(id, allOffValue(id, v)); draw(); } }, icon("mdi:power"), t("Set all off")),
+          saved ? el("button", { onclick: async () => {
+            if (!confirm(t("Delete the scene \"{0}\"?", saved.name) + "\n" + t("It is deleted from Dar Hub and from every panel at once. This cannot be undone."))) return;
+            const r = await api(`api/scenes/${enc(saved.id)}`, { method: "DELETE" });
+            if (!r.ok && r.status !== 404) { bad = true; note = t("Not deleted: ") + (r.body?.error || r.status); return draw(); }
+            closeSheet();
+            // Its cards went from the panels' layouts too.
+            await Promise.all([loadScenes(), loadCatalog(), loadEditor()]);
+            render();
+          } }, icon("mdi:delete-outline"), t("Delete")) : null),
+        byRoom([...draft.devices.keys()], roomOf).map(([room, ids]) => [el("h4", { class: "sceneroom" }, room), ids.map(deviceRow)]))));
+    ready();
+  }
+  function draw() {
+    const kept = Object.fromEntries([...box.querySelectorAll("[data-keep]")].map((n) => [n.dataset.keep, n.scrollTop]));
+    if (picking) drawPick(); else drawSet();
+    for (const n of box.querySelectorAll("[data-keep]")) n.scrollTop = kept[n.dataset.keep] || 0;
+  }
+  sheet(box);
+  $("veil").firstChild.classList.add("wide");
+  // Work in it is not lost to a touch beside it.
+  $("veil").onclick = null;
+  draw();
+  read(false);
 }
 
 // ---------- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----------

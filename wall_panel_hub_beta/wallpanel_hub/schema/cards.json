@@ -456,7 +456,8 @@
         },
         "hold_to_run": {
           "type": "bool",
-          "default": false
+          "default": false,
+          "not_feature": "hold"
         }
       }
     },

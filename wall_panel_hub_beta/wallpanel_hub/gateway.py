@@ -12,6 +12,8 @@ The hub opens its own connection to HA and forwards only what the panel may do:
 - the pictures of its cameras (wallpanel/camera/*), fetched from HA's HTTP API by the hub;
 - its speaker (wallpanel/speaker/*): its state for HA's integration, HA's commands to it.
 - the intercom (wallpanel/intercom/*): its SIP to Asterisk (intercom.py), carried here.
+- the project's own scenes (wallpanel/scenes/*, scenes.py): to a panel they are scenes among Home
+  Assistant's, which the hub adds to the states and runs itself. Home Assistant never hears of them.
 
 Layouts are stored in the current format (migrate.SCHEMA). A panel names the format its app
 reads with "schema" in wallpanel/layout/subscribe or /get. An app older than migrate.OLDEST gets
@@ -49,6 +51,7 @@ from .door_video import hidden, is_door_video
 from .access import EditRefused, role_caps
 from .cards import REGISTRY, cards_of, offered_options
 from .custom_card import CustomCards
+from .scenes import SceneFailed, SceneInvalid, Scenes, is_own
 from .catalog import GROUP_DOMAINS, DeviceFeatures, device_types, features_of, group_members, values_of, with_types
 from . import panel_settings, project_settings
 from .config import ConfigInvalid
@@ -120,6 +123,11 @@ SLOW = {
     "wallpanel/intercom/device/save",
     "wallpanel/intercom/device/remove",
     "wallpanel/intercom/device/check",
+    "wallpanel/scenes/get",
+    "wallpanel/scenes/devices",
+    "wallpanel/scenes/save",
+    "wallpanel/scenes/delete",
+    "wallpanel/scenes/run",
 }
 MAX_SLOW = 8
 
@@ -237,6 +245,10 @@ class PanelConnection:
         self.groups: dict[str, set[str]] = {}
         # Its subscribe_entities, for a change that does not come from HA.
         self.entity_subs: set = set()
+        # Those whose first event, the whole states, has not come: the project's scenes go with it.
+        self.first_event: set = set()
+        # Those of the project's scenes alone: Home Assistant knows nothing of them.
+        self.own_subs: set = set()
         self._types: tuple[int, dict] | None = None
         # Live cameras the panel watches, by the id of its wallpanel/camera/stream.
         self.streams: dict[int, asyncio.Task] = {}
@@ -752,7 +764,7 @@ class PanelConnection:
             await self.send(_error(mid, "unavailable", "no Home Assistant connection"))
             return
         try:
-            cat = with_types(await self.gateway.catalog.get(), self.device_types())
+            cat = with_types(await self.gateway.building(), self.device_types())
         except Exception as e:  # HA restarting...
             await self.send(_error(mid, "unavailable", str(e)))
             return
@@ -772,6 +784,107 @@ class PanelConnection:
             return
         log.info("panel %s: %s of card %s", self.panel_id, action, card["id"])
         await self.send({"id": mid, "type": "result", "success": True, "result": None})
+
+    async def scenes(self, mid, kind: str, msg: dict) -> None:
+        """The project's scenes, from a panel: with the devices permission, which may already put any
+        device on it. Changing one that other panels show needs the project permission."""
+        store, scenes = self.gateway.store, self.gateway.scenes
+        caps = role_caps(store.effective_config(self.panel_id), store.role_for(self.panel_id, msg.get("pin")))
+        if "devices" not in caps:
+            await self.send(_error(mid, "forbidden", "the scenes need the devices permission"))
+            return
+        given = msg.get("scene") if isinstance(msg.get("scene"), dict) else {}
+        sid = given.get("id") if kind == "wallpanel/scenes/save" else msg.get("scene_id")
+        own = scenes.by_id(sid)
+        if kind in ("wallpanel/scenes/save", "wallpanel/scenes/delete") and own and "project" not in caps and \
+                set(scenes.panels_with(own["entity_id"])) - {self.panel_id}:
+            await self.send(_error(mid, "other_panels", "other panels show this scene: changing it needs the project permission"))
+            return
+        try:
+            if kind == "wallpanel/scenes/get":
+                result = {"scenes": await scenes.view()}
+            elif kind == "wallpanel/scenes/devices":
+                result = await scenes.devices()
+            elif kind == "wallpanel/scenes/save":
+                result = await scenes.save(given)
+            elif kind == "wallpanel/scenes/delete":
+                await self.gateway.delete_scene(str(sid))
+                # Its cards went with it: an edit under way here goes on from this version.
+                result = {"version": (store.get_layout(self.panel_id) or {}).get("version")}
+            else:
+                await scenes.run(str(sid))
+                result = None
+        except SceneInvalid as e:
+            await self.send(_error(mid, "invalid_scene", str(e)))
+            return
+        except SceneFailed as e:
+            await self.send(_error(mid, "unavailable", str(e)))
+            return
+        await self.send({"id": mid, "type": "result", "success": True, "result": result})
+
+    async def run_scenes(self, mid, scenes: list[str], answer: bool) -> None:
+        """scene.turn_on of the project's scenes, each on this panel (check_command)."""
+        try:
+            for eid in scenes:
+                log.info("panel %s runs %s", self.panel_id, eid)
+                await self.gateway.scenes.run(eid.rsplit("_", 1)[-1])
+        except SceneFailed as e:
+            log.warning("panel %s: %s not run: %s", self.panel_id, ", ".join(scenes), e)
+            if answer:
+                await self.send(_error(mid, "not_done", str(e)))
+            return
+        if answer:
+            await self.send({"id": mid, "type": "result", "success": True, "result": None})
+
+    def without_own(self, msg: dict) -> dict | None:
+        """[msg], allowed already, as Home Assistant gets it: without the project's scenes, which the
+        hub answers for. None when nothing of it is Home Assistant's."""
+        kind, mid = msg.get("type"), msg.get("id")
+        if kind == "subscribe_entities":
+            theirs = [e for e in msg["entity_ids"] if not is_own(e)]
+            self.entity_subs.add(mid)
+            if theirs:
+                self.first_event.add(mid)
+                return {**msg, "entity_ids": theirs}
+            self.own_subs.add(mid)
+            self.spawn(self._answer_own_sub(mid))
+            return None
+        if kind == "unsubscribe_events" and msg.get("subscription") in self.own_subs:
+            self.own_subs.discard(msg["subscription"])
+            self.entity_subs.discard(msg["subscription"])
+            self.spawn(self.send({"id": mid, "type": "result", "success": True, "result": None}))
+            return None
+        if kind != "call_service":
+            return msg
+        target, data = msg.get("target") or {}, msg.get("service_data") or {}
+        ids = _ids(target.get("entity_id")) + _ids(data.get("entity_id"))
+        own = list(dict.fromkeys(e for e in ids if is_own(e)))
+        if not own:
+            return msg
+        theirs = [e for e in ids if not is_own(e)]
+        if msg.get("domain") == "scene":
+            self.spawn(self.run_scenes(mid, own, answer=not theirs))
+        elif not theirs:  # read again (READS): the hub's are always as they are
+            self.spawn(self.send({"id": mid, "type": "result", "success": True, "result": None}))
+        if not theirs:
+            return None
+        return {**msg, "target": {**target, "entity_id": theirs}, "service_data": {k: v for k, v in data.items() if k != "entity_id"}}
+
+    async def _answer_own_sub(self, mid) -> None:
+        await self.send({"id": mid, "type": "result", "success": True, "result": None})
+        await self.send({"id": mid, "type": "event", "event": self.features.add_to_event({"a": self.gateway.scenes.added(self.readable)})})
+
+    async def push_scenes(self, event: dict) -> None:
+        """What changed of the project's scenes: those this panel shows."""
+        shown = self.readable
+        event = {"a": {e: {**s, "a": dict(s["a"])} for e, s in (event.get("a") or {}).items() if e in shown},
+                 "r": [e for e in event.get("r") or [] if e in self.features.attrs]}
+        event = {k: v for k, v in event.items() if v}
+        if not event:
+            return
+        event = self.features.add_to_event(event)
+        for sub in self.entity_subs - self.first_event:
+            await self.send({"id": sub, "type": "event", "event": event})
 
     async def push_config(self) -> None:
         config = self.gateway.store.sent_config(self.panel_id)
@@ -807,13 +920,17 @@ class PanelConnection:
         elif len(self.slow) >= MAX_SLOW:
             await self.send(_error(msg.get("id"), "busy", f"at most {MAX_SLOW} such requests at once"))
         else:
-            task = asyncio.create_task(self._slow(msg))
-            self.slow.add(task)
-            task.add_done_callback(self.slow.discard)
+            self.spawn(self.handle_local(msg))
 
-    async def _slow(self, msg: dict) -> None:
+    def spawn(self, coro) -> None:
+        """[coro] on its own, for as long as the panel is connected."""
+        task = asyncio.create_task(self._alone(coro))
+        self.slow.add(task)
+        task.add_done_callback(self.slow.discard)
+
+    async def _alone(self, coro) -> None:
         try:
-            await self.handle_local(msg)
+            await coro
         except ConnectionResetError:  # the panel gone: its connection ends by itself
             pass
 
@@ -1002,7 +1119,7 @@ class PanelConnection:
                 await self.send(_error(mid, "unavailable", "no Home Assistant connection"))
                 return
             try:
-                cat = await self.gateway.catalog.get()
+                cat = await self.gateway.building()
             except Exception as e:  # HA restarting...
                 await self.send(_error(mid, "unavailable", str(e)))
                 return
@@ -1068,6 +1185,9 @@ class PanelConnection:
             await self.card_options(mid, msg)
         elif kind == "wallpanel/card/run":
             await self.card_run(mid, msg)
+        elif kind in ("wallpanel/scenes/get", "wallpanel/scenes/devices", "wallpanel/scenes/save", "wallpanel/scenes/delete",
+                      "wallpanel/scenes/run"):
+            await self.scenes(mid, kind, msg)
         else:
             await self.send(_error(mid, "unknown_command", f"{kind} is not known"))
 
@@ -1077,7 +1197,7 @@ async def _known(gateway) -> set[str] | None:
     if gateway.catalog is None:
         return None
     try:
-        return set((await gateway.catalog.get())["known"])
+        return set((await gateway.building())["known"])
     except Exception:
         return None
 
@@ -1175,6 +1295,10 @@ class Gateway:
         self.installed_widgets: dict[str, list[dict]] = {}
         # The buttons of the panels' custom cards (custom_card.py).
         self.custom = CustomCards(session, lambda: self.ha_http, lambda: self.ha_auth)
+        # The project's own scenes (scenes.py).
+        self.scenes = Scenes(store.dir, store, session, lambda: self.ha_http, lambda: self.ha_auth)
+        self.scenes.intercom, self.scenes.catalog = lambda: self.intercom, lambda: self.catalog
+        self.scenes.on_event = self.notify_scenes
         # The app updates asked for in the add-on (app_updates.py).
         self.updates = AppUpdates(store)
         # The other apps managed from the add-on (packages.Packages).
@@ -1194,6 +1318,24 @@ class Gateway:
         # The hub's certificate (tls.HubTls) and its encrypted port, once they serve.
         self.tls = None
         self.tls_port: int | None = None
+
+    async def building(self, refresh: bool = False) -> dict:
+        """HA's rooms and devices, with the project's own scenes among them."""
+        return self.scenes.in_catalog(await self.catalog.get(refresh=refresh))
+
+    async def notify_scenes(self, event: dict) -> None:
+        """A scene of the project's changed, ran or was deleted: the panels that show it hear."""
+        for conns in list(self.connections.values()):
+            for conn in list(conns):
+                try:
+                    await conn.push_scenes(event)
+                except ConnectionResetError:  # that panel gone
+                    pass
+
+    async def delete_scene(self, sid: str) -> None:
+        """Deleted, its cards with it: the panels that showed it get their layout again."""
+        for pid in await self.scenes.delete(sid):
+            await self.notify_layout(pid)
 
     def tls_offer(self) -> dict:
         """The encrypted port and the hub's pin, told to panels (auth_ok, /api/info). For information:
@@ -1473,6 +1615,10 @@ class Gateway:
                     if msg.get("type") == "event" and msg.get("id") in entity_subs:
                         conn.learn(msg.get("event") or {})
                         event = only_allowed(msg.get("event") or {}, conn.readable)
+                        if msg["id"] in conn.first_event:
+                            conn.first_event.discard(msg["id"])
+                            event = event or {}
+                            event["a"] = {**(event.get("a") or {}), **self.scenes.added(conn.readable)}
                         if event is not None:
                             await ws.send_json({**msg, "event": conn.features.add_to_event(event)})
                         continue
@@ -1482,7 +1628,8 @@ class Gateway:
                         state_requests.discard(msg["id"])
                         if isinstance(msg.get("result"), list):
                             allowed = conn.readable
-                            msg["result"] = conn.features.add_to_states([s for s in msg["result"] if s.get("entity_id") in allowed])
+                            msg["result"] = conn.features.add_to_states(
+                                [s for s in msg["result"] if s.get("entity_id") in allowed] + self.scenes.states(allowed))
                         await ws.send_json(msg)
                         continue
                 await ws.send_str(m.data)
@@ -1508,10 +1655,11 @@ class Gateway:
                     continue
                 forward, reason = check_command(msg, conn.controlled, conn.readable, GROUP_DOMAINS)
                 if forward is not None:
+                    forward = conn.without_own(forward)
+                    if forward is None:
+                        continue
                     if forward.get("type") == "get_states":
                         state_requests.add(forward.get("id"))
-                    elif forward.get("type") == "subscribe_entities":
-                        entity_subs.add(forward.get("id"))
                     elif forward.get("type") == "unsubscribe_events":
                         entity_subs.discard(forward.get("subscription"))
                     await upstream.send_json(forward)

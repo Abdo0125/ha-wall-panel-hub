@@ -163,6 +163,7 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
     a garage door takes a garage door's colours).
     "not_when": a bool option offered and on does what this one would. "only_when": this one is
     about what a bool option offered and on shows, or another option at one of the values named.
+    "not_feature": left out when the device does it by itself (a scene held to run wherever it shows).
     "needs_icon": only while the card shows an icon of Home Assistant's, its own or its device's: a
     light's glow or cone, which a light fitting's picture does not have (a group of the panel's own
     has a picture, whatever icons its lights have). "with_icon": what this
@@ -201,6 +202,8 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
         if opt.get("group") and len(entities) < 2:
             continue
         if opt.get("members") and alone and "group" not in features_of(entities[0]):
+            continue
+        if "not_feature" in opt and alone and opt["not_feature"] in features_of(entities[0]):
             continue
         if opt.get("needs_icon") and not drawn_icon:
             continue

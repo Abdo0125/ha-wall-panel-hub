@@ -430,6 +430,23 @@
   .picklist.rooms li.on { background: var(--accent-bg); color: var(--accent); }
   .addhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
   .addhead h4 { margin: 4px 0; }
+  /* ---- the project's scenes: a row each, the devices to tick, and what each is set to ---- */
+  .scenerow { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+  .scenerow > .grow { flex: 1; min-width: 170px; overflow-wrap: anywhere; }
+  .scenerow .pill { margin-inline-start: 8px; }
+  .scenerow .bad, p.bad { color: var(--danger); }
+  .scenectl { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+  .sheet .scenectl input, .sheet .scenectl select { width: auto; }
+  .sheet .scenectl input[type=number] { width: 82px; }
+  .scenectl input[type=range] { padding: 0; min-height: 26px; accent-color: var(--accent); }
+  .scenepick { display: flex; align-items: center; gap: 12px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+  .scenepick > .grow { flex: 1; min-width: 0; }
+  .scenepick small { display: block; }
+  .scenepick .mdi { font-size: 20px; color: var(--muted); }
+  label.scenepick:hover { background: var(--soft); }
+  div.scenepick { cursor: default; padding-inline-start: 0; }
+  .scenepick.head { position: sticky; top: 0; background: var(--pane); border-bottom: 1px solid var(--line); border-radius: 0; margin-top: 8px; }
+  .sceneroom { margin: 16px 0 4px; color: var(--accent-ink); }
   .sheet.wide .actions { margin: 0; padding: 10px 18px; border-top: 1px solid var(--line); }
   .muted.small { font-size: 12px; margin: 8px 0 0; }
   /* ---- choices, as on the panel: a joined bar, or folded with a search; square switches ---- */

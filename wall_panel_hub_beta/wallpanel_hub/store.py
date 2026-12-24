@@ -16,7 +16,7 @@ from . import config as panel_config
 from . import looks as device_looks
 from . import room_menu
 from .access import EditRefused, check_panel_edit, role_caps
-from .cards import card_entities, cards_of, check_card, kind_of_card
+from .cards import CARDS, card_entities, cards_of, check_card, kind_of_card
 from .files import DAMAGED, read_json, remove, write_json
 from .migrate import LayoutTooNew, LayoutTooOld, is_current, upgrade
 from .pins import verify_pin
@@ -755,6 +755,48 @@ class Store:
         saved = {**layout, "version": version}
         self._write(self._layout_file(panel_id), saved)
         return saved
+
+    def drop_entity(self, entity_id: str) -> list[str]:
+        """[entity_id] off every panel's cards, sent and drafted: one deleted from the project (a scene).
+        A card that has none left, or fewer than it needs, goes. The panels whose sent layout changed."""
+        def bare(layout: dict) -> dict | None:
+            """None: it was not there."""
+            if entity_id not in layout_entities(layout):
+                return None
+
+            def left(cards: list) -> list:
+                out = []
+                for c in cards:
+                    if entity_id in c.get("entities", []):
+                        ids = [e for e in c["entities"] if e != entity_id]
+                        # Two scenes in a row are the least of it: one left is a scene's own card.
+                        if c.get("card") == "scene.bar" and len(ids) == 1:
+                            c = {**c, "card": "scene"}
+                        elif len(ids) < CARDS.get(c.get("card"), {}).get("entities", {}).get("min", 1):
+                            continue
+                        c = {**c, "entities": ids}
+                    out.append(c)
+                return out
+
+            out = {**layout, "pages": [{**p, "cards": left(p.get("cards", []))} for p in layout.get("pages", [])]}
+            if layout.get("dashboard"):
+                out["dashboard"] = {**layout["dashboard"], "cards": left(layout["dashboard"].get("cards", []))}
+            return out
+
+        changed = []
+        for pid in self.panels:
+            sent, draft = self.get_layout(pid), self.get_draft(pid)
+            base = (draft or {}).get("base_version")
+            if sent is not None and (without := bare(sent)) is not None:
+                version = self.save_layout(pid, without)["version"]
+                changed.append(pid)
+                # A draft made from the layout sent goes on from this one.
+                base = version if base == sent.get("version") else base
+            if draft is not None:
+                without = bare(draft["layout"])
+                if without is not None or base != draft.get("base_version"):
+                    self.save_draft(pid, without or draft["layout"], base, draft.get("looks"))
+        return changed
 
     # ---- edits made on the panel ----
 

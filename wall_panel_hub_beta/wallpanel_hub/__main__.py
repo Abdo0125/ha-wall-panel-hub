@@ -157,6 +157,7 @@ async def main() -> None:
             links_task.cancel()
             # No relay stays on after its press.
             await gateway.custom.close()
+            await gateway.scenes.close()
             await intercom.stop()
             await intercom.video.stop()
             await gateway.airplay.stop()
