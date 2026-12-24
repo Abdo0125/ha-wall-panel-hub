@@ -16,7 +16,7 @@ from . import config as panel_config
 from . import looks as device_looks
 from . import room_menu
 from .access import EditRefused, check_panel_edit, role_caps
-from .cards import card_entities, check_card, kind_of_card
+from .cards import card_entities, cards_of, check_card, kind_of_card
 from .files import DAMAGED, read_json, remove, write_json
 from .migrate import LayoutTooNew, LayoutTooOld, is_current, upgrade
 from .pins import verify_pin
@@ -122,9 +122,7 @@ def without_lost_rooms(layout: dict) -> dict:
 def layout_entities(layout: dict | None) -> set[str]:
     if not layout:
         return set()
-    cards = [c for p in layout.get("pages", []) for c in p.get("cards", [])]
-    cards += (layout.get("dashboard") or {}).get("cards", [])
-    return {e for c in cards for e in card_entities(c)}
+    return {e for c in cards_of(layout) for e in card_entities(c)}
 
 
 def layout_summary(layout: dict) -> str:

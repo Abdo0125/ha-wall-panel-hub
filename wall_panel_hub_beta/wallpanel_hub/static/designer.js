@@ -90,6 +90,7 @@ const SHAPES = {
   scene: t("Scene"), "scene.bar": t("Scene bar"), script: t("Script"), button: t("Button"),
   sensor: t("Value"), "sensor.multi": t("Several values"), "app.launch": t("App"), camera: t("Camera"), media: t("Media player"), "room.card": t("Room picture"), "room.summary": t("Room details"), "widget.clock": t("Clock"),
   "widget.weather": t("Weather"), "widget.android": t("Android widget"), "widget.temperature": t("Outdoor temperature"), "widget.power": t("Power now"),
+  "custom.garage": t("Garage door"),
 };
 // Sizes in cells, columns × rows, as the panel names them.
 // Isolated left to right, so 2×1 reads 2×1 on an Arabic page too.
@@ -108,6 +109,9 @@ const OPTION_NAMES = {
   hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
   picture: t("Device picture"), cover_type: t("Type"), cover_look: t("Look on the card"), tilt_control: t("Slat tilt control"),
   hvac_shown: t("AC modes"), fan_shown: t("Fan speeds"), swing_control: t("Air direction button"),
+  // A custom card's (docs/custom-cards-plan.md).
+  start_entity: t("One button for all"), open_entity: t("Open button"), close_entity: t("Close button"), stop_entity: t("Stop button"),
+  pulse: t("Short press"), state_entity: t("Door sensor"), state_inverted: t("Invert the sensor"),
 };
 // A line under a setting's name, where it says more than the name.
 const OPTION_NOTES = {
@@ -115,6 +119,8 @@ const OPTION_NOTES = {
   quick_positions: t("Up to 8, comma separated: 75, 50, Privacy:30"),
   cover_type: t("Decides the picture and the drawing. Automatic: as Home Assistant says"), cover_look: t("You can go back to the other at any time"),
   hvac_shown: t("On the card and in the popup, of what the device can do"), fan_shown: t("On the card and in the popup, of what the device can do"),
+  start_entity: t("Opens, stops and closes in turn"), pulse: t("The relay turns off after a second, as a finger lets go"),
+  state_entity: t("Without one, the card says the state is unknown"), state_inverted: t("If the closed door shows as open"),
 };
 // A setting's values: their names and icons (a light card's modes).
 const OPTION_VALUES = {
@@ -136,6 +142,7 @@ const HA_WORDS = {
 const KIND_NAMES = {
   light: t("Lights"), switch: t("Switches"), cover: t("Covers"), climate: t("Climate"), fan: t("Fans"), lock: t("Locks"),
   scene: t("Scenes"), script: t("Scripts"), button: t("Buttons"), sensor: t("Sensors"), camera: t("Cameras"), media: t("Media"),
+  custom: t("Custom cards"),
 };
 
 // Device types per domain (HA's device_class names), set once for the project.
@@ -170,6 +177,7 @@ function cardProblem(c) {
   for (const [key, opt] of Object.entries(spec.options || {})) {
     if (opt.required && (c.options?.[key] === undefined || c.options[key] === "")) return t("{0} is required.", OPTION_NAMES[key] || key);
   }
+  if (spec.needs_one && !spec.needs_one.some((key) => c.options?.[key])) return t("Choose at least one device: one button, open or close.");
   return null;
 }
 
@@ -566,6 +574,7 @@ function deviceOf(c) {
   const covers = kind === "cover" && ((membersOf(c) && readMembers(c).length === membersOf(c).length ? readMembers(c) : c.entities)[0] || "");
   c = covers && !lookDevice(c) ? wearing(c, covers) : dressed(c);
   if (c.icon) return null;
+  if (kind === "custom") return c.options?.picture || "garage";
   if (kind !== "cover") {
     if (c.options?.picture) return c.options.picture;
     if (kind !== "light" && lookedAlike(c)) return lookedAlike(c);
@@ -611,6 +620,7 @@ function cardIcon(c) {
   if (c.card === "widget.android") return "mdi:widgets-outline";
   const widget = WIDGETS.find((w) => w.card === c.card);
   if (widget) return widget.icon;
+  if (kind === "custom") return "mdi:garage";
   const d = c.entities[0] ? device(c.entities[0]) : null;
   if (d?.icon && c.entities.length === 1) return d.icon;
   const type = d?.type;
@@ -2174,13 +2184,14 @@ function picturePicker(light, keys, current, onPick, start = "") {
     items[current]?.cat === start || !items[current] ? start : "");
 }
 // Where the 3D pictures open for a card, while the one it shows is there, as on the panel (PICTURE_CATEGORY in ui/CardSettings.kt).
-const PICTURE_CATEGORY = { media: "me" };
+const PICTURE_CATEGORY = { media: "me", custom: "ga" };
 
 // Under a card's icon: whether the one chosen shows on every card of the device or on this one alone;
 // a group's is its own.
 function lookScopeField(stored, index, everywhere) {
   const kind = kindOfCard(stored.card), id = lookDevice(stored);
   if (APART.includes(kind)) return null;
+  if (kind === "custom") return el("div", { class: "note" }, t("This card's icon only: its devices keep theirs"));
   if (!id) return stored.entities.length > 1 ? el("div", { class: "note" }, t("The group's icon only: its devices keep theirs")) : null;
   const pick = (all) => {
     if (all === everywhere) return;
@@ -2229,7 +2240,7 @@ function memberIconsField(stored, index, offered) {
 
 // A card's icon: its picture large with its name, and what it can be changed to: a 3D picture,
 // a cover's own drawing, or an icon of Home Assistant's.
-const ICON_CATEGORY = { light: "light", cover: "cover", climate: "climate", fan: "climate", media: "media", lock: "security", switch: "power" };
+const ICON_CATEGORY = { light: "light", cover: "cover", climate: "climate", fan: "climate", media: "media", lock: "security", switch: "power", custom: "cover" };
 // The picture a card shows, by its key; null for an icon or a drawing.
 function shownPicture(c) {
   const fitting = fixtureOf(c);
@@ -2282,6 +2293,7 @@ function freeSizeFields(size, set, min = "1x1") {
     field(t("Height"), chips(n(ROWS, mh), String(h), (v) => set(`${w}x${v}`))));
 }
 
+const DOOR_TYPES = ["garage_door", "door", "opening", "window"];
 // One option the hub offers, drawn by its type; a value equal to its default is left out of the layout.
 function optionField(c, key, opt, offered, edit) {
   const value = c.options?.[key];
@@ -2337,11 +2349,13 @@ function optionField(c, key, opt, offered, edit) {
   if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
     onchange: (e) => set(e.target.value === "" ? undefined : Number(e.target.value), true) }));
   if (opt.type === "entity") {
+    // Doors' sensors before any other for a door's state: which one it is, the installer knows.
+    const doors = (e) => key === "state_entity" && !DOOR_TYPES.includes(device(e.entity_id).type);
     const s = el("select", { onchange: (e) => set(e.target.value || undefined) },
       el("option", { value: "" }, t("— None —")),
-      S.catalog.entities.filter((e) => opt.domains.includes(domainOf(e.entity_id))).map((e) =>
+      S.catalog.entities.filter((e) => opt.domains.includes(domainOf(e.entity_id))).sort((x, y) => doors(x) - doors(y)).map((e) =>
         el("option", { value: e.entity_id, selected: e.entity_id === value }, device(e.entity_id).name)));
-    return field(label, s);
+    return field(label, note ? el("div", {}, s, el("div", { class: "note" }, note)) : s);
   }
   return field(label, el("input", { value: value ?? "", dir: "ltr", onchange: (e) => set(e.target.value.trim() || undefined, true) }));
 }
@@ -2355,6 +2369,9 @@ const ADD_TABS = [
   ["widgets", t("Widgets"), "mdi:widgets-outline"],
 ];
 ADD_TABS.splice(2, 0, ["roomcards", t("Room cards"), "mdi:image-multiple-outline"]);
+ADD_TABS.push(["custom", t("Custom cards"), "mdi:puzzle-outline"]);
+// The templates of custom cards (docs/custom-cards-plan.md): their devices are chosen in their settings.
+const TEMPLATES = [["custom.garage", "mdi:garage", t("Relays or buttons, with a sensor or without")]];
 // The window remembers where it was between openings.
 const addState = { tab: "rooms", room: null, kind: "", area: "", control: true, wkind: "" };
 
@@ -2374,11 +2391,13 @@ function addCards(make, at) {
     const made = [].concat(make(l, cards));
     if (at) pinAll(cards);
     made.forEach((m, i) => {
-      m.size = smallestSize(m.card);
+      // A custom card at the size that shows its buttons, where that fits.
+      const own = kindOfCard(m.card) === "custom" && m.size;
+      m.size = own || smallestSize(m.card);
       if (at) {
         const placed = pack(cards).placed;
         if (i === 0) {
-          m.size = newCardSize(m.card, placed, at);
+          if (!own || !newAt(placed, own, at)) m.size = newCardSize(m.card, placed, at);
           m.pos = newAt(placed, m.size, at);
           if (!m.pos) { delete m.pos; elsewhere = true; }
         } else m.pos = nextFree(placed, m.size, at);
@@ -2478,12 +2497,13 @@ function addBrowser({ pick, docked = false }) {
     apps: () => apps().filter((a) => !page.cards.some((c) => c.options?.package === a.package)).length,
     roomcards: () => L().pages.filter((p) => p.id !== page.id).length,
     widgets: () => builtins().length + androids().length,
+    custom: () => TEMPLATES.length,
   };
 
   function draw() {
     nav.replaceChildren(...ADD_TABS.map(([id, label, ic]) => el("li", { class: addState.tab === id ? "on" : "", onclick: () => { addState.tab = id; search.value = ""; draw(); } },
       icon(ic), el("span", { class: "grow" }, label), el("span", { class: "n" }, String(counts[id]())))));
-    search.placeholder = { rooms: t("Search by room or device"), devices: t("Search by device"), roomcards: t("Search by room"), apps: t("Search by app"), widgets: t("Search by widget") }[addState.tab];
+    search.placeholder = { rooms: t("Search by room or device"), devices: t("Search by device"), roomcards: t("Search by room"), apps: t("Search by app"), widgets: t("Search by widget"), custom: t("Search") }[addState.tab];
     fillList();
   }
 
@@ -2532,6 +2552,11 @@ function addBrowser({ pick, docked = false }) {
         icon(p.icon || "mdi:floor-plan"), el("span", { class: "grow" }, p.title),
         el("button", { onclick: () => add(roomCard(p, "room.card")), ...drag(roomCard(p, "room.card")) }, t("Room picture")),
         el("button", { onclick: () => add(roomCard(p, "room.summary")), ...drag(roomCard(p, "room.summary")) }, t("Details")))), t("No other rooms on this panel.")));
+    } else if (tab === "custom") {
+      body.replaceChildren(
+        listOf(TEMPLATES.filter(([type]) => hits(SHAPES[type])).map(([type, ic, note]) =>
+          row_(ic, SHAPES[type], note, (l, cards) => ({ id: nextCardId(l, cards), card: type, entities: [], size: R.cards[type].default_size }))), ""),
+        el("p", { class: "muted small" }, t("One card for devices that are apart in Home Assistant. Nothing changes there.")));
     } else if (tab === "apps") {
       const list = apps().filter((a) => hits(appName(a.package), a.package));
       body.replaceChildren(

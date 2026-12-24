@@ -17,7 +17,7 @@ the role's capabilities (config.schema.json, access; docs/parity.md):
 A widget's entity comes from the project's sources; an app must be allowed on the panel.
 """
 
-from .cards import CARDS, kind_of_card
+from .cards import CARDS, card_entities, kind_of_card
 
 CARD_FIELDS = ("card", "size", "label", "icon", "confirm", "options")
 
@@ -142,12 +142,12 @@ def _check_dashboard(old: dict, new: dict, caps: set[str], allowed: Allowed) -> 
         return
     if "dashboard" not in caps:
         raise EditRefused("changing my dashboard is not allowed on this panel")
-    known = {e for p in new["pages"] for c in p["cards"] for e in c.get("entities", [])}
-    known |= {e for c in before or [] for e in c.get("entities", [])}
+    known = {e for p in new["pages"] for c in p["cards"] for e in card_entities(c)}
+    known |= {e for c in before or [] for e in card_entities(c)}
     known |= allowed.sources
     had = {c["id"]: (c["card"], _target(c)) for c in before or []}
     for card in after:
-        if "devices" not in caps and not set(card.get("entities", [])) <= known:
+        if "devices" not in caps and not set(card_entities(card)) <= known:
             raise EditRefused(f"card {card['id']}: my dashboard only takes devices already on this panel")
         # An app or Android widget added now must be allowed; one already there stays, even
         # if no longer allowed.

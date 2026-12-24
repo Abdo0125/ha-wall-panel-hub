@@ -44,8 +44,10 @@ from .intercom import DOMAIN, networks
 from .looks import dress, undress
 from . import relay as sound
 from . import door_open
+from .door_open import OpenFailed
 from .access import EditRefused, role_caps
-from .cards import REGISTRY, offered_options
+from .cards import REGISTRY, cards_of, offered_options
+from .custom_card import CustomCards
 from .catalog import GROUP_DOMAINS, DeviceFeatures, device_types, features_of, group_members, values_of, with_types
 from . import panel_settings, project_settings
 from .config import ConfigInvalid
@@ -108,6 +110,7 @@ SLOW = {
     "wallpanel/area/picture",
     "wallpanel/catalog/get",
     "wallpanel/card/options",
+    "wallpanel/card/run",
     "wallpanel/panel/get",
     "wallpanel/project/get",
     "wallpanel/intercom/open",
@@ -633,6 +636,21 @@ class PanelConnection:
             return
         await self.send({"id": mid, "type": "result", "success": True, "result": offered_options(card, features_of(cat), values_of(cat))})
 
+    async def card_run(self, mid, msg: dict) -> None:
+        """A button of a custom card: the panel names its card and the button, the hub the device,
+        from the layout it keeps (custom_card.py)."""
+        layout = self.gateway.store.get_layout(self.panel_id) or {}
+        card = next((c for c in cards_of(layout) if c.get("id") == msg.get("card")), None)
+        action = str(msg.get("action") or "")
+        try:
+            await self.gateway.custom.run(card or {}, action)
+        except OpenFailed as e:
+            log.warning("panel %s: %s of card %s not done: %s", self.panel_id, action, msg.get("card"), e)
+            await self.send(_error(mid, "not_done", str(e)))
+            return
+        log.info("panel %s: %s of card %s", self.panel_id, action, card["id"])
+        await self.send({"id": mid, "type": "result", "success": True, "result": None})
+
     async def push_config(self) -> None:
         config = self.gateway.store.sent_config(self.panel_id)
         for sub in list(self.config_subs):
@@ -921,6 +939,8 @@ class PanelConnection:
             await self.send({"id": mid, "type": "result", "success": True, "result": REGISTRY})
         elif kind == "wallpanel/card/options":
             await self.card_options(mid, msg)
+        elif kind == "wallpanel/card/run":
+            await self.card_run(mid, msg)
         else:
             await self.send(_error(mid, "unknown_command", f"{kind} is not known"))
 
@@ -1026,6 +1046,8 @@ class Gateway:
         # Reported by each panel when it connects; kept in memory only.
         self.installed_apps: dict[str, list[dict]] = {}
         self.installed_widgets: dict[str, list[dict]] = {}
+        # The buttons of the panels' custom cards (custom_card.py).
+        self.custom = CustomCards(session, lambda: self.ha_http, lambda: self.ha_auth)
         # The app updates asked for in the add-on (app_updates.py).
         self.updates = AppUpdates(store)
         # The other apps managed from the add-on (packages.Packages).

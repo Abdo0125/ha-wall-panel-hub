@@ -68,12 +68,16 @@ async def by_address(session: aiohttp.ClientSession, url: str, user: str = "", p
 
 
 async def by_device(session: aiohttp.ClientSession, ha_http: str, auth: dict, entity_id: str) -> None:
-    domain = entity_id.split(".", 1)[0]
-    service = SERVICES.get(domain)
+    service = SERVICES.get(entity_id.split(".", 1)[0])
     if service is None:
         raise OpenFailed(f"{entity_id} cannot open")
+    await call(session, ha_http, auth, entity_id, service)
+
+
+async def call(session: aiohttp.ClientSession, ha_http: str, auth: dict, entity_id: str, service: str) -> None:
+    """[service] of the device's own domain, on it alone."""
     try:
-        async with session.post(f"{ha_http}/api/services/{domain}/{service}", headers=auth,
+        async with session.post(f"{ha_http}/api/services/{entity_id.split('.', 1)[0]}/{service}", headers=auth,
                                 json={"entity_id": entity_id}, timeout=TIMEOUT) as resp:
             if resp.status >= 300:
                 raise OpenFailed(f"Home Assistant answered {resp.status}")

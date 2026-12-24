@@ -68,11 +68,15 @@ def next_card_id(taken: set[str]) -> str:
     return f"c{n}"
 
 
-def card_ids(layout: dict) -> set[str]:
-    """Every card id in use: the pages' and my dashboard's (unique across both)."""
+def cards_of(layout: dict) -> list[dict]:
+    """The pages' cards and my dashboard's."""
     cards = [c for p in layout.get("pages", []) for c in p.get("cards", [])]
-    cards += (layout.get("dashboard") or {}).get("cards", [])
-    return {c.get("id") for c in cards}
+    return cards + (layout.get("dashboard") or {}).get("cards", [])
+
+
+def card_ids(layout: dict) -> set[str]:
+    """Every card id in use (unique across the pages and my dashboard)."""
+    return {c.get("id") for c in cards_of(layout)}
 
 
 def card_entities(card: dict) -> list[str]:
@@ -133,6 +137,8 @@ def check_card(card: dict) -> str | None:
         problem = _check_option(opt, options[key])
         if problem:
             return f"{card_type} option {key}: {problem}"
+    if "needs_one" in spec and not any(options.get(key) for key in spec["needs_one"]):
+        return f"{card_type} needs one of {', '.join(spec['needs_one'])}"
     return None
 
 
@@ -161,6 +167,7 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
     light's glow or cone, which a light fitting's picture does not have (a group of the panel's own
     has a picture, whatever icons its lights have). "with_icon": what this
     option stands at while the card has such an icon (a cover keeps its drawing in its window).
+    "when_set": only while one of the options named is set, to an entity of the domains named.
     What is stored for an option left out stays
     stored: a device may only be away, and a setting is never lost for that.
     """
@@ -206,6 +213,8 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
             continue
         if "not_empty" in opt and stored.get(opt["not_empty"]) == []:
             continue
+        if "when_set" in opt and not _is_set(opt["when_set"], stored):
+            continue
         if "from_size" in opt and not all(a <= b <= c for a, b, c in zip(_cells(opt["from_size"]), size, _cells(opt["to_size"]))):
             continue
         if opt["type"] == "set":
@@ -235,6 +244,11 @@ def offered_options(card: dict, features_of, values_of=lambda entity, attribute:
         if ("not_when" in opt and showing(opt["not_when"])) or ("only_when" in opt and not showing(opt["only_when"])):
             out.pop(key, None)
     return out
+
+
+def _is_set(rule: dict, stored: dict) -> bool:
+    values = [stored[key] for key in rule["options"] if stored.get(key)]
+    return any("domains" not in rule or domain_of(str(v)) in rule["domains"] for v in values)
 
 
 def _cells(size: str) -> tuple[int, int]:

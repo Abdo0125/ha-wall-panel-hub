@@ -152,6 +152,8 @@ async def main() -> None:
             app_task.cancel()
             doorbell_task.cancel()
             links_task.cancel()
+            # No relay stays on after its press.
+            await gateway.custom.close()
             await intercom.stop()
             await gateway.airplay.stop()
             if zc:

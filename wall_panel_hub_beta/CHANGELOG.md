@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.99.0
+
+Carries the panel app 0.109.0: a garage door card for devices that are apart in Home Assistant.
+Update the add-on first, then the app.
+
+- Add a card > Custom > Garage door, on the panel and in the designer. Choose what you have: one button for all,
+  or open, close and stop, each a switch, a button, a script or a helper; and a door sensor if there is one.
+  Nothing is created, renamed or changed in Home Assistant.
+- One card shows the door's 3D picture, its state and the buttons it has, at every size. On a small card a touch
+  opens a window with the buttons.
+- The state comes from the sensor only. Without one, or when it does not answer, the card says the state is
+  unknown and never shows the door as closed. Invert the sensor if it reads the other way round.
+- Short press (on by default): the add-on turns the relay off after a second, even if the panel is cut off
+  meanwhile. Two relays of one door are never on together.
+- It asks before opening, closing or operating, never before stopping. Ask before acting turns this off.
+- The card's icon is its own and changes no device's.
+- A panel on an older app shows this card empty until its app is updated.
+
 ## 0.98.0
 
 Carries the panel app 0.108.0: one icon for each device everywhere, and a picture you choose for each room.
