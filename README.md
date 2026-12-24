@@ -13,7 +13,7 @@ Or: **Settings → Add-ons → Add-on store → ⋮ → Repositories**, then add
 | Add-on | Version | |
 | --- | --- | --- |
 | [Dar Hub](wall_panel_hub) | 0.75.0 | Pairing, layouts, and a secure gateway between panels and Home Assistant |
-| [Dar Hub Beta](wall_panel_hub_beta) | 0.92.0 | The same, the next version, for testing |
+| [Dar Hub Beta](wall_panel_hub_beta) | 0.93.0 | The same, the next version, for testing |
 
 **Beta** is for testing: each version comes there first, before it reaches Dar Hub. Install one
 of the two on a Home Assistant, never both: they use the same ports, and panels paired with one are

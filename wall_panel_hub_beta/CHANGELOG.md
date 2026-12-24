@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.93.0
+
+Carries the panel app 0.103.0: one look for every page and window of the panel, and all of it in reach on a
+4" screen. Update the add-on first, then the app.
+
+- Settings: each section in its own rounded frame with its note under the title, one size of text, and one
+  look for buttons, choices, switches and fields. What is chosen is gold everywhere. The pages' icons are of
+  the menu's family. Section titles are no longer hidden by a long note.
+- The windows for adding cards, a new group, rooms and floors share one frame, with their buttons in the bar
+  at the top. On a 4" screen they take the whole screen.
+- 4" screens: the windows of the lights, a light group, the air conditioning, the sound, the intercom and
+  the curtains fit, their main controls in sight. The set point of a small air conditioning card keeps clear
+  of − and +. Small sensor and scene cards show their value whole.
+- A light that is only on or off has its power button in its window too. The sound's window has the card's
+  volume bar, and no empty space under it. The curtain's window has its 3D picture in its header, and a light
+  plate behind its large picture in the light theme.
+- Light theme: coloured words are darker, so they can be read.
+- The clock and the weather are as large as their card allows. Temperatures always have a decimal point, and
+  the figure stays before its unit in Arabic.
+- The handle of an upright light bar no longer covers its icon near the top, and a wide lamp no longer goes
+  under the power button.
+- While editing, the dots count the screens that hold cards, then a + for the empty one.
+- A long press on a card that has no window does nothing, instead of acting as a touch.
+- Upright 10" screens: the windows of the lights and the air conditioning use the height there is, and the
+  window for adding cards shows the names whole. The ready colours stay in one row.
+
 ## 0.92.0
 
 Carries the panel app 0.102.0: names whole and levels readable on small cards, on a 4" panel above all.
