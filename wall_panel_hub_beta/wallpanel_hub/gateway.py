@@ -40,11 +40,12 @@ from .airplay import AirPlayInvalid
 from . import packages
 from .packages import ABI as APK_ABI
 from .app_updates import AppUpdates
-from .intercom import DOMAIN, networks
+from .intercom import DOMAIN, IntercomInvalid, cameras_of, networks
 from .looks import dress, undress
 from . import relay as sound
-from . import door_open
+from . import device_setup, door_open
 from .door_open import OpenFailed
+from .door_video import hidden, is_door_video
 from .access import EditRefused, role_caps
 from .cards import REGISTRY, cards_of, offered_options
 from .custom_card import CustomCards
@@ -105,6 +106,7 @@ NAMED = {("media_player", "join"): "group_members"}
 # Commands that wait on HA, a camera or a door. Each runs on its own, up to MAX_SLOW at once, so the
 # panel's taps, its SIP and its call's sound go on meanwhile; everything else is answered in order.
 SLOW = {
+    "camera/webrtc/offer",
     "wallpanel/camera/snapshot",
     "wallpanel/media/art",
     "wallpanel/area/picture",
@@ -114,6 +116,10 @@ SLOW = {
     "wallpanel/panel/get",
     "wallpanel/project/get",
     "wallpanel/intercom/open",
+    "wallpanel/intercom/devices",
+    "wallpanel/intercom/device/save",
+    "wallpanel/intercom/device/remove",
+    "wallpanel/intercom/device/check",
 }
 MAX_SLOW = 8
 
@@ -210,6 +216,8 @@ class PanelConnection:
     def __init__(self, gateway: "Gateway", panel_id: str, ws: web.WebSocketResponse):
         self.gateway = gateway
         self.panel_id = panel_id
+        # Connected through HA's address, not the home network's.
+        self.via_ha = False
         self.ws = ws
         self.layout_subs: set[int] = set()
         self.config_subs: set[int] = set()
@@ -232,6 +240,9 @@ class PanelConnection:
         self._types: tuple[int, dict] | None = None
         # Live cameras the panel watches, by the id of its wallpanel/camera/stream.
         self.streams: dict[int, asyncio.Task] = {}
+        # The doors' own videos it watches by WebRTC (door_video.py): go2rtc's signalling, by the id of
+        # its camera/webrtc/offer.
+        self.videos: dict[int, aiohttp.ClientWebSocketResponse] = {}
         # Its SLOW commands running now.
         self.slow: set[asyncio.Task] = set()
         # wallpanel/speaker/subscribe: HA's commands to the panel's speaker go there.
@@ -308,9 +319,8 @@ class PanelConnection:
         ic = getattr(self.gateway, "intercom", None)
         if ic is None or not ic.settings.get("enabled"):
             return set()
-        found = {x.get(k) for x in ic.doors + ic.extra if x.get("panels") is None or self.panel_id in x["panels"]
-                 for k in ("camera", "camera_sub")}
-        return {c for c in found if c}
+        return {c for target, x in ic.devices() if x.get("panels") is None or self.panel_id in x["panels"]
+                for c in cameras_of(target, x).values() if c}
 
     async def project_settings(self, mid, kind: str, msg: dict) -> None:
         store = self.gateway.store
@@ -460,10 +470,122 @@ class PanelConnection:
                 del self.streams[sub]
         await self.send({"id": sub, "type": "event", "event": {"end": reason}})
 
+    async def door_video(self, mid, kind: str, msg: dict) -> None:
+        """A camera's video command for a door's own video (door_video.py): answered here as Home
+        Assistant answers for its cameras, which knows nothing of this one."""
+        eid, video = msg.get("entity_id"), self.gateway.door_video
+        if video is None or eid not in self.allowed:
+            await self.send(_error(mid, "unauthorized", "not a camera of this panel"))
+            return
+        if eid not in video.running_with:
+            await self.send(_error(mid, "unavailable", "the hub has no video of this door"))
+            return
+        result = None
+        if kind == "camera/webrtc/get_client_config":
+            result = {"configuration": {"iceServers": []}}
+        elif kind == "camera/stream":
+            # Through HA's address the panel would ask HA for it: its pictures there.
+            url = None if self.via_ha else video.hls_path(eid)
+            if url is None:
+                await self.send(_error(mid, "unavailable", "no such video through Home Assistant's address"))
+                return
+            result = {"url": url}
+        elif kind == "camera/webrtc/candidate":
+            session = str(msg.get("session_id"))
+            ws = self.videos.get(int(session)) if session.isdecimal() else None
+            candidate = (msg.get("candidate") or {}).get("candidate") if isinstance(msg.get("candidate"), dict) else None
+            if ws is None or ws.closed or not isinstance(candidate, str):
+                await self.send(_error(mid, "not_found", "no such session"))
+                return
+            await ws.send_json({"type": "webrtc/candidate", "value": candidate})
+        else:
+            if len(self.videos) >= MAX_STREAMS or not isinstance(msg.get("offer"), str):
+                await self.send(_error(mid, "busy", f"at most {MAX_STREAMS} live cameras at once"))
+                return
+            try:
+                ws = await video.connect(eid)
+            except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+                await self.send(_error(mid, "unavailable", f"the door's video: {type(e).__name__}"))
+                return
+            self.videos[mid] = ws
+            await self.send({"id": mid, "type": "result", "success": True, "result": None})
+            # Its session is the offer's own id, on this connection only.
+            await self.send({"id": mid, "type": "event", "event": {"type": "session", "session_id": str(mid)}})
+            await ws.send_json({"type": "webrtc/offer", "value": msg["offer"]})
+            asyncio.create_task(self._signals(mid, ws))
+            return
+        await self.send({"id": mid, "type": "result", "success": True, "result": result})
+
+    async def _signals(self, sub: int, ws) -> None:
+        """go2rtc's answer and candidates, as Home Assistant's events."""
+        try:
+            async for m in ws:
+                if m.type != WSMsgType.TEXT:
+                    break
+                said = json.loads(m.data)
+                kind, value = said.get("type"), said.get("value")
+                if kind == "webrtc/answer":
+                    event = {"type": "answer", "answer": value}
+                elif kind == "webrtc/candidate":
+                    event = {"type": "candidate", "candidate": {"candidate": value, "sdpMid": "0", "sdpMLineIndex": 0}}
+                elif kind == "error":
+                    # Its text may hold the door's address, with its password.
+                    log.warning("panel %s: a door's video failed: %s", self.panel_id, hidden(str(value)))
+                    event = {"type": "error", "code": "webrtc_offer_failed", "message": "the door gave no video"}
+                else:
+                    continue
+                await self.send({"id": sub, "type": "event", "event": event})
+        except ConnectionResetError:  # the panel gone
+            pass
+        finally:
+            self.videos.pop(sub, None)
+            await ws.close()
+
+    async def end_video(self, sub) -> bool:
+        """The panel looks no more (unsubscribe_events); False when [sub] is not one of these."""
+        ws = self.videos.pop(sub, None)
+        if ws is None:
+            return False
+        await ws.close()
+        return True
+
+    async def devices(self, mid, kind: str, msg: dict) -> None:
+        """The intercom's devices, from a panel's settings (project permission; device_setup.py): no
+        password goes to the panel, only whether there is one."""
+        try:
+            project_settings.allowed(self.gateway.store, self.panel_id, msg.get("pin"))
+            if self.gateway.intercom is None:
+                await self.send(_error(mid, "off", "the intercom is off"))
+                return
+            who = getattr(self.gateway.store.panels.get(self.panel_id), "name", self.panel_id)
+            if kind == "wallpanel/intercom/devices":
+                result = await device_setup.view(self.gateway)
+            elif kind == "wallpanel/intercom/device/check":
+                result = await device_setup.check(self.gateway, msg.get("device"))
+            elif kind == "wallpanel/intercom/device/save":
+                result = {"id": await device_setup.save(self.gateway, msg.get("device"), who)}
+            else:
+                await device_setup.remove(self.gateway, str(msg.get("target") or ""), who)
+                result = None
+        except project_settings.Refused as e:
+            log.warning("panel %s: the intercom's devices refused: %s", self.panel_id, e)
+            await self.send(_error(mid, "forbidden", str(e)))
+            return
+        except IntercomInvalid as e:
+            await self.send(_error(mid, "invalid_config", str(e)))
+            return
+        except KeyError:
+            await self.send(_error(mid, "not_found", "this device is no longer there"))
+            return
+        await self.send({"id": mid, "type": "result", "success": True, "result": result})
+
     def stop_streams(self) -> None:
         for task in self.streams.values():
             task.cancel()
         self.streams.clear()
+        for ws in self.videos.values():
+            asyncio.ensure_future(ws.close())
+        self.videos.clear()
         for task in self.slow:
             task.cancel()
         for ws in self.tunnels.values():
@@ -679,7 +801,7 @@ class PanelConnection:
             await self.send({"id": sub, "type": "event", "event": {"layout": layout}})
 
     async def dispatch(self, msg: dict) -> None:
-        """A wallpanel/* command: a SLOW one goes on by itself, any other is answered now."""
+        """A command the hub answers: a SLOW one goes on by itself, any other is answered now."""
         if msg.get("type") not in SLOW:
             await self.handle_local(msg)
         elif len(self.slow) >= MAX_SLOW:
@@ -900,6 +1022,11 @@ class PanelConnection:
             await self.send({"id": mid, "type": "result", "success": True, "result": picture})
         elif kind in ("wallpanel/camera/snapshot", "wallpanel/camera/stream", "wallpanel/camera/stop"):
             await self.camera(mid, kind, msg)
+        elif kind in CAMERA_VIDEO:
+            await self.door_video(mid, kind, msg)
+        elif kind in ("wallpanel/intercom/devices", "wallpanel/intercom/device/save", "wallpanel/intercom/device/remove",
+                      "wallpanel/intercom/device/check"):
+            await self.devices(mid, kind, msg)
         elif kind == "wallpanel/media/art":
             # A player's cover, for the players of this panel only (a group's speakers too: the group
             # itself has no cover): the panel has no HA token.
@@ -1075,6 +1202,11 @@ class Gateway:
             return {}
         return {"tls_port": self.tls_port, "spki": self.tls.pin}
 
+    @property
+    def door_video(self):
+        """The doors' own video (door_video.DoorVideo), or None."""
+        return getattr(self.intercom, "video", None)
+
     async def open_door(self, target: str, panel_id: str | None, calls: bool = True, who: str | None = None) -> dict | str:
         """Opens [target] for a panel (or HA, or the add-on's page [who]: panel_id None): {"opened"},
         or {"dtmf": code} for the panel to send in its call ([calls]); else why not. HA hears that it opened."""
@@ -1086,6 +1218,9 @@ class Gateway:
         try:
             if how["kind"] == "dtmf":
                 result = {"dtmf": how["code"]}
+            elif how["kind"] == "door":
+                await door_open.by_brand(self.session, how["station"], how.get("lock", 1))
+                result = {"opened": True}
             elif how["kind"] == "http":
                 await door_open.by_address(self.session, how["url"], how.get("user", ""), how.get("password", ""))
                 result = {"opened": True}
@@ -1139,6 +1274,8 @@ class Gateway:
 
     async def camera_still(self, entity_id: str, width: int | None = None) -> tuple[str, bytes] | None:
         """(type, bytes) of a camera's picture now (about [width] wide when the camera can), or None."""
+        if is_door_video(entity_id):
+            return await self.door_video.still(entity_id) if self.door_video is not None else None
         query = f"?width={width}" if width else ""
         async with self.session.get(f"{self.ha_http}/api/camera_proxy/{entity_id}{query}", headers=self.ha_auth,
                                     timeout=PICTURE_TIMEOUT) as resp:
@@ -1175,6 +1312,8 @@ class Gateway:
         camera's pictures one after the other, about [width] wide."""
         got = False
         try:
+            if is_door_video(entity_id):
+                raise NoStream("a door's own video")
             async for frame in self._mjpeg_frames(entity_id, fps):
                 got = True
                 yield frame
@@ -1182,7 +1321,7 @@ class Gateway:
         except (asyncio.TimeoutError, aiohttp.ServerTimeoutError, aiohttp.ClientPayloadError, NoStream) as e:
             if got:
                 raise
-            log.info("camera %s: no live stream from HA (%s), its pictures instead", entity_id, e or type(e).__name__)
+            log.info("camera %s: no live stream (%s), its pictures instead", entity_id, e or type(e).__name__)
         loop = asyncio.get_running_loop()
         pace = min(fps, self.STILLS_FPS)
         while True:
@@ -1306,6 +1445,7 @@ class Gateway:
         # Its first connection on the encrypted port: a key that never crossed the plain one.
         new_key = self.store.secure_connection(panel.id, key) if request.secure else None
         conn = PanelConnection(self, panel.id, ws)
+        conn.via_ha = loopback(request)
         self.connections.setdefault(panel.id, set()).add(conn)
         self.store.seen(panel.id, via_ha=loopback(request))
         log.info("panel %s (%s) connected%s", panel.name, panel.id, ", encrypted" if request.secure else "")
@@ -1359,8 +1499,12 @@ class Gateway:
                 if not isinstance(msg, dict):
                     log.warning("panel %s sent an unreadable message", panel.id)
                     continue
-                if str(msg.get("type", "")).startswith("wallpanel/"):
+                kind = str(msg.get("type", ""))
+                if kind.startswith("wallpanel/") or (kind in CAMERA_VIDEO and is_door_video(msg.get("entity_id"))):
                     await conn.dispatch(msg)
+                    continue
+                if kind == "unsubscribe_events" and await conn.end_video(msg.get("subscription")):
+                    await conn.send({"id": msg.get("id"), "type": "result", "success": True, "result": None})
                     continue
                 forward, reason = check_command(msg, conn.controlled, conn.readable, GROUP_DOMAINS)
                 if forward is not None:

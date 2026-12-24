@@ -21,6 +21,7 @@ from aiohttp import web
 from . import backup, install_link, packages, panel_app, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
+from . import device_setup
 from .intercom import ECHO, IntercomInvalid
 from .intercom import addresses as intercom_addresses
 from .catalog import CatalogCache, device_types, features_of, values_of, with_types
@@ -130,10 +131,18 @@ def panel_api(store: Store, gateway: Gateway, install: install_link.InstallLink 
         # Within the stream's own files: no step out of it.
         if any(part in ("", ".", "..") for part in request.match_info["tail"].split("/")):
             raise web.HTTPNotFound()
-        url = f"{gateway.ha_http}/api/hls/{request.match_info['token']}/{request.match_info['tail']}"
+        token, tail = request.match_info["token"], request.match_info["tail"]
+        url, query, session = f"{gateway.ha_http}/api/hls/{token}/{tail}", dict(request.query), gateway.session
+        # A door's own video (door_video.py): from the hub's go2rtc, by the token the panel was given.
+        video = gateway.door_video
+        if video is not None and token in video.tokens:
+            found = video.hls_url(token, tail)
+            if found is None:
+                raise web.HTTPNotFound()
+            url, query, session = found[0], {**query, **found[1]}, video.client()
         timeout = aiohttp.ClientTimeout(total=60, sock_connect=10)
         try:
-            async with gateway.session.get(url, params=request.query, timeout=timeout) as upstream:
+            async with session.get(url, params=query, timeout=timeout) as upstream:
                 resp = web.StreamResponse(status=upstream.status, headers={
                     k: v for k, v in upstream.headers.items() if k in ("Content-Type", "Cache-Control")})
                 await resp.prepare(request)
@@ -493,7 +502,12 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             return {**shown, "secret_set": bool(s.get("secret")), "registration": status}
 
         def door(d: dict) -> dict:
-            return {**d, "panels": d.get("panels"), "open": opening(d.get("open")), "registered": registered.get(d["username"])}
+            return {**shown(d), "registered": registered.get(d["username"])}
+
+        def shown(x: dict) -> dict:
+            # A door station's sign-in and its video's links are in "devices", without what they hide.
+            return {**{k: v for k, v in x.items() if k not in ("station", "video")},
+                    "panels": x.get("panels"), "open": opening(x.get("open"))}
 
         def opening(o: dict | None) -> dict:
             # The door's own password stays in the add-on.
@@ -514,7 +528,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             "servers": [server(s) for s in intercom.servers],
             "numbers_via": intercom.settings.get("numbers_via"),
             "doors": [door(d) for d in intercom.doors],
-            "contacts": [{**c, "panels": c.get("panels"), "open": opening(c.get("open"))} for c in intercom.extra],
+            "contacts": [shown(c) for c in intercom.extra],
+            "setup": await device_setup.view(gateway, secrets=True),
             "panels": panels,
         }
 
@@ -536,37 +551,64 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             await gateway.speakers.changed()
         return web.json_response(await intercom_view())
 
-    async def door_password(request: web.Request):
+    async def save_device(request: web.Request):
         if intercom is None:
             raise web.HTTPNotFound()
         try:
-            intercom.new_password(request.match_info["did"])
+            target = await device_setup.save(gateway, await _body(request), "the add-on's page")
+        except IntercomInvalid as e:
+            return _invalid(e)
+        return web.json_response({**await intercom_view(), "saved": target})
+
+    async def remove_device(request: web.Request):
+        if intercom is None:
+            raise web.HTTPNotFound()
+        try:
+            await device_setup.remove(gateway, request.match_info["target"], "the add-on's page")
+        except KeyError:
+            raise web.HTTPNotFound()
+        return web.json_response(await intercom_view())
+
+    async def check_device(request: web.Request):
+        # Whether the door answers with what was typed: nothing is saved, nothing opens.
+        if intercom is None:
+            raise web.HTTPNotFound()
+        try:
+            return web.json_response(await device_setup.check(gateway, await _body(request)))
+        except IntercomInvalid as e:
+            return _invalid(e)
+
+    async def device_password(request: web.Request):
+        if intercom is None:
+            raise web.HTTPNotFound()
+        try:
+            intercom.new_password(request.match_info["target"])
         except KeyError:
             raise web.HTTPNotFound()
         await intercom.apply()
         return web.json_response(await intercom_view())
 
-    async def door_test(request: web.Request):
+    async def device_test(request: web.Request):
         # Rings the door's panels from here, to try them without anyone at the door.
         if intercom is None:
             raise web.HTTPNotFound()
         try:
-            why = await intercom.test_call(request.match_info["did"])
+            why = await intercom.test_call(request.match_info["target"])
         except KeyError:
             raise web.HTTPNotFound()
         if why:
             return web.json_response({"error": why}, status=409)
         return web.json_response({"ringing": True})
 
-    async def door_open_now(request: web.Request):
+    async def device_open(request: web.Request):
         # Opens the door as HA's Open button does (gateway.open_door); one opened in a call
         # only (its code in the call's sound) cannot open from here.
         if intercom is None:
             raise web.HTTPNotFound()
-        did = request.match_info["did"]
-        if not any(d["id"] == did for d in intercom.doors):
+        target = request.match_info["target"]
+        if target not in dict(intercom.devices()):
             raise web.HTTPNotFound()
-        result = await gateway.open_door(f"door:{did}", None, calls=False, who="the add-on's page")
+        result = await gateway.open_door(target, None, calls=False, who="the add-on's page")
         if isinstance(result, str):
             return web.json_response({"error": result}, status=409)
         return web.json_response(result)
@@ -1063,9 +1105,12 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_put("/api/airplay/{pid}", put_airplay)
     app.router.add_get("/api/intercom", get_intercom)
     app.router.add_put("/api/intercom", put_intercom)
-    app.router.add_post("/api/intercom/doors/{did}/password", door_password)
-    app.router.add_post("/api/intercom/doors/{did}/test", door_test)
-    app.router.add_post("/api/intercom/doors/{did}/open", door_open_now)
+    app.router.add_post("/api/intercom/devices", save_device)
+    app.router.add_post("/api/intercom/devices/check", check_device)
+    app.router.add_delete("/api/intercom/devices/{target}", remove_device)
+    app.router.add_post("/api/intercom/devices/{target}/password", device_password)
+    app.router.add_post("/api/intercom/devices/{target}/test", device_test)
+    app.router.add_post("/api/intercom/devices/{target}/open", device_open)
     app.router.add_post("/api/pending/{rid}/approve", approve)
     app.router.add_post("/api/pending/{rid}/reject", reject)
     app.router.add_post("/api/panels/{pid}/revoke", revoke)

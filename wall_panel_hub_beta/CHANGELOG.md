@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.100.0
+
+Carries the panel app 0.110.0: doors, monitors and phones are added in a few steps. Update the add-on first, then
+the app. Doors, servers and devices set up before stay as they are.
+
+- Intercom > Add a device, on the add-on's page and in a panel's Settings (never on its home page; it takes the
+  project permission, and the PIN if there is one). First what it is: a door, a monitor or a phone. For a door, then
+  its make: Dahua, Akuvox, Hikvision or Other SIP.
+- For Dahua, Akuvox and Hikvision, type the door's address, user and password once: the add-on knows the address of
+  its video and of its lock. Check asks the door for a picture and says what it found; it never opens the lock.
+- A door's camera is its own, one of Home Assistant's, or a link. Its own is shown without Home Assistant, and only
+  while someone looks.
+- A monitor or phone gets a short number (101 and up) and each panel one (201 and up); 0 rings all panels. They call
+  each other and are no doorbell in Home Assistant.
+- No password goes to a panel or a log.
+- The four makes were tried with pretend doors only. A Hikvision door makes calls only if it has SIP settings of its
+  own; a Dahua room screen works with its own door's server only. A Home Assistant switch chosen to open a door is
+  turned on and never off: its relay must do that itself.
+
 ## 0.99.1
 
 An intercom that calls a panel and rings on after the panel answers. The panel app stays 0.109.0: only the

@@ -1063,12 +1063,13 @@ function servicesCard() {
     : serviceRow("c", "mdi:home-assistant", "Home Assistant", c ? t("{0} devices in {1} rooms", c.entities.length, c.areas.length) : t("Loading…"),
       c ? el("span", { class: "pill ok" }, t("Connected")) : null, () => openProject("devices"));
   const ic = intercom && !intercom.error ? intercom : null;
-  const waiting = ic ? ic.doors.filter((d) => !d.registered).length : 0;
+  const doors = ic ? ic.setup.devices.filter((d) => d.kind === "door") : [];
+  const waiting = doors.filter((d) => !d.linked).length;
   const icPill = !ic ? null : !ic.enabled ? el("span", { class: "pill n" }, t("Off"))
     : !ic.installed ? el("span", { class: "pill b" }, t("Not installed")) : waiting ? el("span", { class: "pill w" }, t("Check"))
     : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   const icLine = !ic ? (intercom?.error ? t("Not available") : t("Loading…"))
-    : waiting ? t("{0} doors, {1} not registered yet", ic.doors.length, waiting) : t("{0} doors", ic.doors.length);
+    : waiting ? t("{0} doors, {1} not registered yet", doors.length, waiting) : t("{0} doors", doors.length);
   const ap = airplay && !airplay.error ? airplay : null;
   const apOn = ap ? ap.panels.filter((p) => p.enabled).length : 0;
   return el("div", { class: "box" }, el("h3", {}, t("Services")), el("div", { class: "lst" }, ha,
@@ -4266,34 +4267,39 @@ function cameraSelect(value) {
   return selectEl([["", t("— None —")], ...cams.map((e) => [e.entity_id, `${e.name} (${e.entity_id})`])], value || "");
 }
 
-function openFields(o) {
-  o = o || { kind: "none" };
-  const kind = selectEl([["none", t("Does not open from the panels")], ["dtmf", t("A code sent during the call (DTMF)")],
-    ["http", t("The door's own address (Dahua, Akuvox…)")], ["entity", t("A device of Home Assistant's")]], o.kind || "none");
+// How a door opens. [brand]: the make whose own way is offered first; [onChange] gets what is chosen
+// as it changes, a password only when typed (else the add-on keeps it).
+function openFields(o, brand, onChange) {
+  const kind = selectEl([...(brand ? [["door", t("As {0} doors open", brand)]] : []), ["dtmf", t("A code sent during the call (DTMF)")],
+    ["http", t("Another address of the door")], ["entity", t("A device of Home Assistant's")], ["none", t("Does not open from the panels")]], o.kind || "none");
+  const lock = selectEl([[1, t("Lock 1")], [2, t("Lock 2")]], o.lock || 1);
   const code = el("input", { value: o.code || "", placeholder: "#", dir: "ltr" });
-  const url = el("input", { value: o.url || "", dir: "ltr", placeholder: "http://192.168.1.108/cgi-bin/accessControl.cgi?action=openDoor&channel=1&UserID=101&Type=Remote" });
-  const user = el("input", { value: o.user || "", placeholder: "admin", dir: "ltr" });
+  const url = el("input", { value: o.url || "", dir: "ltr", placeholder: "http://192.168.1.108/…" });
+  const user = el("input", { value: o.kind === "http" ? o.user || "" : "", placeholder: "admin", dir: "ltr" });
   const password = el("input", { type: "password", autocomplete: "new-password", placeholder: o.password_set ? t("(unchanged)") : "" });
   const openers = (S.catalog?.entities || []).filter((e) => ["lock", "switch", "input_boolean", "script", "button", "input_button", "cover"].includes(domainOf(e.entity_id)));
   const entity = selectEl([["", t("— None —")], ...openers.map((e) => [e.entity_id, `${e.name} (${e.entity_id})`])], o.entity || "");
   const rows = el("div", { class: "form" });
   const show = () => {
     rows.replaceChildren(el("label", {}, t("Opens")), kind);
+    if (kind.value === "door") rows.append(el("label", {}, t("Which lock")), lock);
     if (kind.value === "dtmf") rows.append(el("label", {}, t("Code")), code);
     if (kind.value === "http") rows.append(el("label", {}, t("Address")), url, el("label", {}, t("User name")), user, el("label", {}, t("Password")), password);
     if (kind.value === "entity") rows.append(el("label", {}, t("Device")), entity);
   };
-  kind.onchange = show;
-  show();
-  // What is saved: the password only when typed (else the add-on keeps it).
-  const value = () => {
+  const changed = () => {
     const v = { kind: kind.value };
+    if (v.kind === "door") v.lock = lock.value;
     if (v.kind === "dtmf") v.code = code.value.trim();
-    if (v.kind === "http") { v.url = url.value.trim(); v.user = user.value.trim(); if (password.value) v.password = password.value; }
+    if (v.kind === "http") Object.assign(v, { url: url.value.trim(), user: user.value.trim(), password_set: o.password_set }, password.value ? { password: password.value } : {});
     if (v.kind === "entity") v.entity = entity.value;
-    return v;
+    onChange(v);
   };
-  return { rows, value };
+  kind.onchange = () => { show(); changed(); };
+  lock.onchange = entity.onchange = changed;
+  for (const i of [code, url, user, password]) i.oninput = changed;
+  show();
+  return { rows };
 }
 
 // The intercom's saves: the whole lists, a secret only when typed (else the add-on keeps it).
@@ -4303,10 +4309,6 @@ async function icSave(changes) {
   intercom = r.body; render();
   return true;
 }
-const icKeepOpen = (o) => { const v = { ...(o || { kind: "none" }) }; delete v.password_set; return v; };
-const icDoors = () => intercom.doors.map((d) => ({ id: d.id, name: d.name, panels: d.panels, camera: d.camera || null, open: icKeepOpen(d.open) }));
-const icDoorChange = (id, fields) => icSave({ doors: icDoors().map((x) => (x.id === id ? { ...x, ...fields } : x)) });
-
 // The intercom's state beside its name: on or off, and whether its server runs.
 function intercomActions() {
   const ic = intercom;
@@ -4314,27 +4316,36 @@ function intercomActions() {
   const status = !ic.enabled ? el("span", { class: "pill n" }, t("Off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
     : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   return [el("label", { class: "row" }, on, status),
-    el("button", { class: "primary", onclick: () => addDoorSheet(ic, icDoors) }, icon("mdi:plus"), " ", t("Add a door"))];
+    el("button", { class: "primary", onclick: addDeviceSheet }, icon("mdi:plus"), " ", t("Add a device"))];
 }
 
 // How a door opens, in words.
 const OPENS = () => ({ none: t("Does not open from the panels"), dtmf: t("A code sent during the call"),
   http: t("The door's own address"), entity: t("A device of Home Assistant's") });
 
+// A device in a line: its make, its number, and the server it is on.
+function intercomLine(d) {
+  const server = d.via && intercom.setup.servers.find((s) => s.id === d.via);
+  return [d.kind === "door" ? BRAND_NAMES()[d.station.brand]?.[0] : DEVICE_KINDS()[d.kind][0], d.number && t("number {0}", d.number), server && server.name !== d.name && t("on {0}", server.name)]
+    .filter(Boolean).join(" · ");
+}
+
 function renderIntercom(view) {
   if (!intercom) { view.append(el("p", { class: "muted" }, t("Loading…"))); loadIntercom().then(render); return; }
   if (!S.catalog) { view.append(el("p", { class: "muted" }, t("Loading Home Assistant's devices…"))); loadCatalog().then(render); return; }
   if (intercom.error) { view.append(el("p", { class: "muted" }, t("Not available"))); return; }
   const ic = intercom;
-  const names = Object.fromEntries(ic.panels.map((p) => [p.id, p.name]));
+  const devices = ic.setup.devices;
+  const doors = devices.filter((d) => d.kind === "door");
+  const names = Object.fromEntries([...ic.panels, ...devices].map((p) => [p.id, p.name]));
   // At a glance: doors connected, panels that ring, the call server.
-  const regd = ic.doors.filter((d) => d.registered).length;
+  const regd = doors.filter((d) => d.linked).length;
   const ready = ic.panels.filter((p) => p.registered).length;
   const stat = (iconName, value, label, tone) => el("div", { class: "stat" }, el("span", { class: "ico " + tone }, icon(iconName)),
     el("div", {}, el("b", {}, value), el("span", { class: "muted" }, label)));
   const server = !ic.enabled ? [t("Off"), "n"] : !ic.installed ? [t("Not installed"), "w"] : ic.running ? [t("Running"), "ok"] : [t("Starting…"), "w"];
   view.append(el("div", { class: "stats" },
-    stat("mdi:doorbell-video", `⁦${regd} / ${ic.doors.length}⁩`, t("doors connected"), ic.doors.length && regd === ic.doors.length ? "ok" : "w"),
+    stat("mdi:doorbell-video", `⁦${regd} / ${doors.length}⁩`, t("doors connected"), doors.length && regd === doors.length ? "ok" : "w"),
     stat("mdi:tablet-dashboard", `⁦${ready} / ${ic.panels.length}⁩`, t("panels ready for calls"), ic.panels.length && ready === ic.panels.length ? "ok" : "w"),
     stat("mdi:server-network", server[0], t("call server, {0}", `⁦${(ic.addresses[0] || "?")}:${ic.sip_port}⁩`), server[1])));
   view.append(el("p", { class: "muted" }, t("Doors ring the panels you choose; the first panel to answer takes the call.")));
@@ -4342,50 +4353,61 @@ function renderIntercom(view) {
   // A card per door: its camera, whether it is connected, the panels it rings, how it opens.
   const grid = el("div", { class: "doors" });
   const callable = ic.enabled && ic.running;
-  for (const d of ic.doors) {
+  for (const d of doors) {
     const kind = d.open?.kind || "none";
     const cam = el("div", { class: "cam" }, icon("mdi:cctv"),
-      el("span", {}, d.camera ? (entities()[d.camera]?.name || d.camera) : t("No camera")),
-      d.registered ? el("span", { class: "pill ok", title: d.registered }, t("Connected")) : el("span", { class: "pill w" }, t("Not connected")));
-    if (d.camera) {
+      el("span", {}, !d.shown ? t("No camera") : d.video.from === "ha" ? entities()[d.shown]?.name || d.shown : t("Its own video")),
+      d.linked ? el("span", { class: "pill ok", title: d.registered || "" }, t("Connected")) : el("span", { class: "pill w" }, t("Not connected")));
+    if (d.shown) {
       // Its camera's picture now, as on the call screen; nothing when HA has none.
       const img = new Image();
       img.onload = () => { cam.style.backgroundImage = `url("${img.src}")`; cam.classList.add("pic"); };
-      img.src = `api/editor/camera/${enc(d.camera)}?m=${Math.floor(Date.now() / 60000)}`;
+      img.src = `api/editor/camera/${enc(d.shown)}?m=${Math.floor(Date.now() / 60000)}`;
     }
     const rings = d.panels == null ? [el("span", { class: "chip sm" }, t("All panels"))]
       : d.panels.length ? d.panels.map((id) => el("span", { class: "chip sm" }, names[id] || id)) : [el("span", { class: "muted" }, t("No panel"))];
     const said = el("span", {});
     const test = el("button", { disabled: !callable, title: callable ? t("Rings this door's panels; what you say on the one that answers comes back.") : t("The intercom is not running."),
       onclick: async () => {
-        const r = await post(`api/intercom/doors/${enc(d.id)}/test`);
+        const r = await post(`api/intercom/devices/${enc(d.id)}/test`);
         said.replaceChildren(r.ok ? el("span", { class: "pill bl" }, icon("mdi:phone-ring"), t("Ringing the panels…")) : el("span", { class: "pill b" }, r.body?.error || String(r.status)));
       } }, icon("mdi:phone-ring-outline"), " ", t("Test call"));
-    const opens = kind === "http" || kind === "entity";
+    const opens = ["door", "http", "entity"].includes(kind);
     const open = kind === "none" ? null : el("button", { disabled: !opens, title: opens ? "" : t("This door opens only during a call, with its code."),
       onclick: async () => {
         if (!confirm(t("Open {0} now?", d.name))) return;
-        const r = await post(`api/intercom/doors/${enc(d.id)}/open`);
+        const r = await post(`api/intercom/devices/${enc(d.id)}/open`);
         said.replaceChildren(r.ok ? el("span", { class: "pill ok" }, icon("mdi:check"), t("Opened")) : el("span", { class: "pill b" }, r.body?.error || String(r.status)));
       } }, icon("mdi:lock-open-variant-outline"), " ", t("Open now"));
-    grid.append(el("section", { class: "box door" + (d.registered ? "" : " warn") }, cam,
+    grid.append(el("section", { class: "box door" + (d.linked ? "" : " warn") }, cam,
       el("div", { class: "dbody" },
         el("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "nowrap" } },
-          el("div", {}, el("h3", {}, d.name), el("span", { class: "muted", dir: "ltr" }, d.username)),
-          el("button", { class: "sm", onclick: () => doorSheet(d) }, icon("mdi:pencil-outline"), " ", t("Edit"))),
-        d.registered ? null : el("div", { class: "alert", style: { margin: "10px 0 0" } }, icon("mdi:alert-outline"),
-          el("div", { class: "tx" }, t("The door has not signed in yet. Enter its account on the door (Edit shows it), and check that it is on the same network."))),
+          el("div", {}, el("h3", {}, d.name), el("span", { class: "muted" }, intercomLine(d))),
+          el("button", { class: "sm", onclick: () => deviceSheet(d) }, icon("mdi:pencil-outline"), " ", t("Edit"))),
+        d.linked ? null : el("div", { class: "alert", style: { margin: "10px 0 0" } }, icon("mdi:alert-outline"),
+          el("div", { class: "tx" }, d.via ? t("The hub is not linked to this door's server. Check its address, account and password under Advanced.")
+            : t("The door has not signed in yet. Enter its account on the door (Edit shows it), and check that it is on the same network."))),
         el("div", { class: "kvl" },
           el("span", {}, icon("mdi:bell-ring-outline"), t("Rings")), el("div", { class: "chips" }, rings),
-          el("span", {}, icon("mdi:lock-open-variant-outline"), t("Opens with")), el("b", {}, OPENS()[kind] || kind)),
+          el("span", {}, icon("mdi:lock-open-variant-outline"), t("Opens with")), el("b", {}, kind === "door" ? t("As {0} doors open", BRAND_NAMES()[d.station.brand]?.[0] || "") : OPENS()[kind] || kind)),
         el("div", { class: "row", style: { marginTop: "12px" } }, test, open, said))));
   }
-  grid.append(el("button", { class: "box door add", onclick: () => addDoorSheet(ic, icDoors) }, icon("mdi:plus-circle-outline"),
-    el("b", {}, t("Add a door")), el("span", { class: "muted" }, t("Dahua, Akuvox, Hikvision or any SIP door"))));
+  grid.append(el("button", { class: "box door add", onclick: addDeviceSheet }, icon("mdi:plus-circle-outline"),
+    el("b", {}, t("Add a device")), el("span", { class: "muted" }, t("A door (Dahua, Akuvox, Hikvision or any SIP), a monitor or a phone"))));
   view.append(grid);
 
+  // The other devices the panels call by name: monitors and phones, here or on a door's server.
+  const rooms = devices.filter((d) => d.kind !== "door");
+  if (rooms.length) {
+    view.append(el("div", { class: "box" }, el("h3", {}, t("Monitors and phones")), el("div", { class: "lst" }, rooms.map((d) =>
+      el("div", { class: "li" }, el("span", { class: "ico" }, icon(DEVICE_KINDS()[d.kind][1])),
+        el("div", { class: "m" }, el("b", {}, d.name), el("span", { class: "muted" }, intercomLine(d))),
+        el("span", { class: "pill " + (d.linked ? "ok" : "w") }, d.linked ? t("Connected") : t("Not connected")),
+        el("button", { class: "sm", onclick: () => deviceSheet(d) }, icon("mdi:pencil-outline"), " ", t("Edit")))))));
+  }
+
   // Panels: ready once connected with the intercom on (their account is made then).
-  const ringsOf = (pid) => ic.doors.filter((d) => d.panels == null || d.panels.includes(pid)).length;
+  const ringsOf = (pid) => doors.filter((d) => d.panels == null || d.panels.includes(pid)).length;
   view.append(el("div", { class: "box" }, el("h3", {}, t("Panels")),
     ...(ic.panels.length ? [el("div", { class: "lst" }, ic.panels.map((p) => el("div", { class: "li" }, el("span", { class: "ico" }, icon("mdi:tablet-dashboard")),
       el("div", { class: "m" }, el("b", {}, p.name), el("span", { class: "muted" }, t("Rings for {0} doors", ringsOf(p.id)))),
@@ -4396,7 +4418,7 @@ function renderIntercom(view) {
   const adv = el("details", { class: "box advanced" }, el("summary", {},
     el("div", {}, el("h3", {}, t("Advanced")), el("span", { class: "muted" }, t("The call server, its log and other call servers. Most homes never need these."))),
     icon("mdi:chevron-down")));
-  adv.open = icOpen.has("advanced") || !!serverDraft;
+  adv.open = icOpen.has("advanced");
   adv.addEventListener("toggle", () => {
     if (adv.open) icOpen.add("advanced"); else icOpen.delete("advanced");
     try { localStorage.setItem("wallpanel_intercom_open", JSON.stringify([...icOpen])); } catch (_) { /* no storage */ }
@@ -4411,67 +4433,12 @@ function renderIntercom(view) {
   view.append(adv);
 }
 
-// A door's settings, in a drawer: its account on this add-on's server, the panels it rings,
-// its camera, how it opens; a new password; removing it.
-function doorSheet(d) {
-  const rings = ringsFor(intercom, d.panels);
-  const cam = cameraSelect(d.camera);
-  const sub = cameraSelect(d.camera_sub);
-  const opening = openFields(d.open);
-  const name = el("input", { value: d.name });
-  drawer(
-    el("h3", {}, d.name),
-    el("p", { class: "muted" }, t("Enter this account on the door: this add-on's address as its SIP server, the user name and the password.")),
-    el("div", { class: "form" },
-      el("label", {}, t("Name")), name,
-      el("label", {}, t("User name")), el("code", { style: { userSelect: "all" }, dir: "ltr" }, d.username),
-      el("label", {}, t("Password")), hiddenValue(async () => d.password)),
-    rings.rows,
-    el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
-    opening.rows,
-    el("div", { class: "actions" },
-      el("button", { class: "primary", onclick: async () => {
-        if (await icDoorChange(d.id, { name: name.value.trim() || d.name, panels: rings.value(), camera: cam.value || null, camera_sub: sub.value || null, open: opening.value() })) closeSheet();
-      } }, t("Save")),
-      el("span", { class: "spacer" }),
-      el("button", { onclick: async () => {
-        if (!confirm(t("Make a new password? The door must be set up again with it."))) return;
-        const r = await post(`api/intercom/doors/${enc(d.id)}/password`);
-        if (r.ok) { intercom = r.body; closeSheet(); render(); }
-      } }, t("New password")),
-      el("button", { class: "danger", onclick: async () => {
-        if (confirm(t("Remove {0}?", d.name)) && await icSave({ doors: icDoors().filter((x) => x.id !== d.id) })) closeSheet();
-      } }, t("Remove"))));
-}
-
-// External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors, and
-// their devices are set up under each by number: called by name from the panels, named
-// (with their camera) when they call.
+// External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors. Their devices
+// are added with the others (addDeviceSheet), by their number there.
 function otherServers(ic) {
   const servers = ic.servers || [];
   const save = icSave;
   const serverList = () => servers.map((s) => ({ id: s.id, name: s.name, server: s.server, user: s.user }));
-  const devices = () => (ic.contacts || []).map((c) => ({ ...c, open: icKeepOpen(c.open) }));
-  const ringsField = (panels, onChange) => ringsFor(ic, panels, onChange);
-  const kinds = [["door", t("Door station / doorbell")], ["panel", t("Monitor")], ["phone", t("Phone")]];
-  const saveDevices = (list) => save({ contacts: list });
-  const deviceForm = (c, onSave, label) => {
-    const name = el("input", { value: c.name || "", placeholder: t("Front door") });
-    const number = el("input", { value: c.number || "", placeholder: "8001", dir: "ltr" });
-    const kind = selectEl(kinds, c.kind || "door");
-    const cam = cameraSelect(c.camera);
-    const sub = cameraSelect(c.camera_sub);
-    const opening = openFields(c.open);
-    const rings = ringsField(c.panels);
-    return el("div", { style: { marginTop: "6px" } },
-      el("div", { class: "form" }, el("label", {}, t("Name")), name, el("label", {}, t("Number")), number,
-        el("label", {}, t("Kind")), kind, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
-      opening.rows, rings.rows,
-      el("div", { class: "row", style: { marginTop: "6px" } },
-        el("button", { class: "solid", onclick: () => onSave({ ...c, name: name.value.trim(), number: number.value.trim(), kind: kind.value,
-          camera: cam.value || null, camera_sub: sub.value || null, open: opening.value(), panels: rings.value() }) }, label),
-        c.id ? el("button", { onclick: () => { if (confirm(t("Remove {0}?", c.name))) saveDevices(devices().filter((x) => x.id !== c.id)); } }, t("Remove")) : null));
-  };
   const serverFields = (s) => {
     const name = el("input", { value: s.name || "", placeholder: "Dahua VTO" });
     const server = el("input", { value: s.server || "", placeholder: "192.168.1.108", dir: "ltr" });
@@ -4491,26 +4458,18 @@ function otherServers(ic) {
     return { rows, value };
   };
   const ext = el("div", { id: "extServers", style: { marginTop: "14px" } }, el("h4", {}, t("Other call servers")),
-    el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add the server's devices with their numbers.")));
+    el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add its devices with their numbers (Add a device).")));
   for (const s of servers) {
     const state = s.registration === "Registered" ? stateText(t("● Linked to {0}", s.server)) : stateText(t("○ Not linked")) + (s.registration ? ` (${s.registration})` : "");
     const fields = serverFields(s);
-    const mine = devices().filter((c) => c.via === s.id);
+    const mine = ic.setup.devices.filter((c) => c.via === s.id);
     const card = fold(`server:${s.id}`, [el("strong", { class: "grow" }, s.name), el("span", { class: "muted" }, t("{0} devices", mine.length)),
       el("span", { class: "pill " + (s.registration === "Registered" ? "ok" : "w") }, state)],
       fields.rows,
       el("div", { class: "row", style: { marginTop: "6px" } },
         el("button", { class: "solid", onclick: () => save({ servers: serverList().map((x) => (x.id === s.id ? fields.value() : x)) }) }, t("Save")),
         el("button", { onclick: () => { if (confirm(t("Remove {0} and its devices?", s.name))) save({ servers: serverList().filter((x) => x.id !== s.id) }); } }, t("Remove"))),
-      el("h4", {}, t("Its devices")));
-    if (!mine.length) card.append(el("p", { class: "muted" }, t("No devices yet.")));
-    const kindName = Object.fromEntries(kinds);
-    for (const c of mine) {
-      card.append(fold(`device:${c.id}`, [el("strong", { class: "grow" }, c.name), el("span", { class: "muted" }, `${c.number} · ${kindName[c.kind] || ""}`)],
-        deviceForm(c, (v) => saveDevices(devices().map((x) => (x.id === c.id ? v : x))), t("Save"))));
-    }
-    card.append(fold(`add:device:${s.id}`, [el("strong", {}, "+ " + t("Add a device"))],
-      deviceForm({ via: s.id }, (v) => saveDevices([...devices(), v]), t("Add"))));
+      el("p", { class: "muted" }, mine.length ? t("Its devices: {0}", mine.map((c) => `${c.name} (${c.number})`).join(t(", "))) : t("No devices yet.")));
     ext.append(card);
   }
   // Numbers typed on a panel: through one server, when there are several.
@@ -4519,125 +4478,285 @@ function otherServers(ic) {
     via.onchange = () => save({ numbers_via: via.value });
     ext.append(el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Numbers typed go through")), via));
   }
-  const fresh = serverFields(serverDraft || {});
-  serverDraft = null;
+  const fresh = serverFields({});
   ext.append(fold("add:server", [el("strong", {}, "+ " + t("Add a server"))], el("div", { style: { marginTop: "6px" } }, fresh.rows),
     el("div", { class: "row", style: { marginTop: "6px" } }, el("button", { class: "solid", onclick: () => save({ servers: [...serverList(), fresh.value()] }) }, t("Add server")))),
     el("div", { class: "row", style: { marginTop: "10px" } }, el("button", { onclick: async () => { await loadIntercom(); render(); } }, t("Refresh"))));
   return ext;
 }
 
-// A door's brand: defaults for the add-door sheet only (how it opens, what its server is called).
-// Nothing of it is stored: the door keeps what the installer saves. Setting a door up by
-// itself comes later, once tried on a real Dahua door.
-const DOOR_BRANDS = () => [
-  { id: "dahua", name: "Dahua", server: "Dahua VTO",
-    open: { kind: "http", url: "http://192.168.1.108/cgi-bin/accessControl.cgi?action=openDoor&channel=1&UserID=101&Type=Remote", user: "admin" },
-    tip: t("On the door's page, Network › SIP Server: server type Others, then this address, the user name and the password.") },
-  { id: "akuvox", name: "Akuvox", server: "Akuvox", open: { kind: "dtmf", code: "#" },
-    tip: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password.") },
-  { id: "hikvision", name: "Hikvision", server: "Hikvision", open: { kind: "none" },
-    tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
-  { id: "other", name: t("Other SIP"), server: "", open: { kind: "none" },
-    tip: t("In the door's SIP account: this address as the server, the user name and the password.") },
-];
-const BRAND_LINES = () => ({ dahua: "VTO", akuvox: "R20, E12…", hikvision: "DS-KV", other: t("Any SIP door station") });
-
-// Which panels ring: all (also those paired later), or those ticked. [onChange] saves at
-// once; else value() is read when saved.
-function ringsFor(ic, panels, onChange) {
+// Which panels ring: all (also those paired later, and the monitors of this hub), or those ticked,
+// phones too. [onChange] gets the list as it changes; [self]: the door itself.
+function ringsFor(ic, panels, onChange, self) {
   let now = panels == null ? null : [...panels];
+  const others = ic.setup.devices.filter((d) => d.kind !== "door" && !d.via && d.id !== self);
+  const list = [...ic.panels, ...others];
   const all = el("input", { type: "checkbox", checked: now == null });
-  const ticks = ic.panels.map((p) => el("input", { type: "checkbox", checked: now == null || now.includes(p.id), disabled: now == null,
-    onchange: () => { now = ic.panels.filter((q, i) => ticks[i].checked).map((q) => q.id); if (onChange) onChange(now); } }));
+  const rung = (p) => (now == null ? p.kind !== "phone" : now.includes(p.id));
+  const ticks = list.map((p) => el("input", { type: "checkbox", checked: rung(p), disabled: now == null,
+    onchange: () => { now = list.filter((q, i) => ticks[i].checked).map((q) => q.id); onChange(now); } }));
   all.onchange = () => {
-    now = all.checked ? null : ic.panels.map((p) => p.id);
-    ticks.forEach((b) => { b.disabled = all.checked; b.checked = true; });
-    if (onChange) onChange(now);
+    now = all.checked ? null : list.filter((p) => p.kind !== "phone").map((p) => p.id);
+    ticks.forEach((b, i) => { b.disabled = all.checked; b.checked = rung(list[i]); });
+    onChange(now);
   };
-  const rows = el("div", { class: "form", style: { marginTop: "6px" } },
-    el("label", {}, t("Rings")), el("div", {}, el("label", { class: "row" }, all, t("All panels")),
-      ...ic.panels.map((p, i) => el("label", { class: "row" }, ticks[i], p.name))));
-  return { rows, value: () => now };
+  const rows = el("div", {}, el("label", { class: "row" }, all, t("All panels")), ...list.map((p, i) => el("label", { class: "row" }, ticks[i], p.name)));
+  return { rows };
 }
-// The add-on's external server form, started from a brand when the add-door sheet sends the installer there.
-let serverDraft = null;
 
-// Adding a door, in four steps: its brand, how it connects, how it rings and opens, then a test
-// (the account to enter on the door, and whether it has registered). A form only: the door is
-// set up on its own pages by the installer.
-const DOOR_STEPS = () => [t("Brand"), t("Connect"), t("Ring and open"), t("Test")];
-function addDoorSheet(ic, doors) {
-  const st = { step: 1, brand: DOOR_BRANDS()[0], name: "", own: true, door: null, panels: null, camera: "", sub: "", open: null };
-  const go = (step) => { st.step = step; draw(); };
-  const draw = () => {
-    const steps = el("div", { class: "steps" }, DOOR_STEPS().map((n, i) =>
-      el("div", { class: i + 1 === st.step ? "on" : i + 1 < st.step ? "done" : "" }, el("b", {}, i + 1 < st.step ? icon("mdi:check") : String(i + 1)), n)));
-    const foot = (...buttons) => el("div", { class: "actions" }, ...buttons, el("span", { class: "spacer" }),
-      st.step < 4 ? el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")) : null);
-    let body;
-    if (st.step === 1) {
-      body = [el("p", { class: "muted" }, t("Its brand sets how it usually opens, and what to enter on it.")),
-        el("div", { class: "choices" }, DOOR_BRANDS().map((b) => el("button", { type: "button", class: b.id === st.brand.id ? "on" : "",
-          onclick: () => { st.brand = b; st.open = null; draw(); } }, el("b", {}, b.name), el("span", {}, BRAND_LINES()[b.id] || "")))),
-        foot(el("button", { class: "primary", onclick: () => go(2) }, t("Next")))];
-    } else if (st.step === 2) {
-      const name = el("input", { value: st.name, placeholder: t("Front door"), oninput: (e) => { st.name = e.target.value; } });
-      const where = selectEl([["here", t("This add-on's SIP server")], ["server", t("A server of its own")]], st.own ? "here" : "server");
-      where.onchange = () => { st.own = where.value === "here"; draw(); };
-      body = [el("div", { class: "fields" }, el("div", { class: "fld" }, el("label", {}, t("Name")), name),
-        el("div", { class: "fld" }, el("label", {}, t("Registers with")), where))];
-      if (!st.own) {
-        body.push(el("p", { class: "muted" }, t("The door stays on its server; the add-on joins it as a monitor. Set it up under Other call servers.")),
-          foot(el("button", { class: "primary", onclick: () => {
-            serverDraft = { name: st.brand.server };
-            icOpen.add("add:server");
-            closeSheet();
-            render();
-            $("extServers")?.scrollIntoView({ behavior: "smooth" });
-          } }, t("Go to Other call servers")), el("button", { onclick: () => go(1) }, t("Back"))));
-      } else {
-        body.push(el("p", { class: "muted" }, t("The add-on makes its account: you enter it on the door at the last step.")),
-          foot(el("button", { class: "primary", onclick: () => { if (!st.name.trim()) { name.focus(); return; } go(3); } }, t("Next")),
-            el("button", { onclick: () => go(1) }, t("Back"))));
-      }
-      setTimeout(() => name.focus());
-    } else if (st.step === 3) {
-      const rings = ringsFor(ic, st.panels, (v) => { st.panels = v; });
-      const cam = cameraSelect(st.camera);
-      const sub = cameraSelect(st.sub);
-      const opening = openFields(st.open || st.brand.open);
-      const keep = () => { st.panels = rings.value(); st.camera = cam.value; st.sub = sub.value; st.open = opening.value(); };
-      body = [rings.rows,
-        el("div", { class: "form", style: { marginTop: "6px" } }, el("label", {}, t("Camera")), cam, el("label", {}, t("Sub stream (shown first)")), sub),
-        el("p", { class: "muted" }, t("How it opens, as {0} doors usually do: check it before saving.", st.brand.name)), opening.rows,
-        foot(el("button", { class: "primary", onclick: async () => {
-          keep();
-          const before = new Set(ic.doors.map((x) => x.id));
-          const r = await put("api/intercom", { doors: [...doors(), { name: st.name.trim(), panels: st.panels, camera: st.camera || null, camera_sub: st.sub || null, open: st.open }] });
-          if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return; }
-          intercom = r.body;
-          st.door = intercom.doors.find((x) => !before.has(x.id)) || null;
-          if (st.door) icOpen.add(`door:${st.door.id}`);
-          render();
-          go(4);
-        } }, t("Add door")), el("button", { onclick: () => { keep(); go(2); } }, t("Back")))];
-    } else {
-      const d = (intercom?.doors || []).find((x) => x.id === st.door?.id) || st.door;
-      body = d ? [el("p", { class: "muted" }, st.brand.tip),
-        el("div", { class: "form" },
-          el("label", {}, t("SIP server")), el("div", {}, ...(intercom.addresses.length ? intercom.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${intercom.sip_port}`)))),
-          el("label", {}, t("User name")), el("code", { style: { userSelect: "all" } }, d.username),
-          el("label", {}, t("Password")), hiddenValue(async () => d.password),
-          el("label", {}, t("Status")), el("div", { class: "row" },
-            d.registered ? el("span", { class: "pill ok" }, stateText(t("● Registered from {0}", d.registered))) : el("span", { class: "pill w" }, t("Waiting for the door to register…")),
-            el("button", { class: "sm", onclick: async () => { await loadIntercom(); render(); draw(); } }, icon("mdi:refresh"), t("Check again")))),
-        el("p", { class: "muted" }, t("Then ring from the door: the panels that ring show it, with its camera.")),
-        foot(el("button", { class: "primary", onclick: closeSheet }, t("Done")))]
-        : [el("p", {}, t("{0} added", st.name)), foot(el("button", { class: "primary", onclick: closeSheet }, t("Done")))];
+// ---- the intercom's devices: doors, monitors, phones (docs/intercom-devices-plan.md) ----
+
+// The kinds of device, and what each make of door asks for on its own pages.
+const DEVICE_KINDS = () => ({
+  door: [t("Door"), "mdi:doorbell-video", t("A door station with a call button")],
+  panel: [t("Monitor"), "mdi:monitor-speaker", t("Another room's intercom screen")],
+  phone: [t("Phone"), "mdi:phone-classic", t("A SIP phone in a room")],
+});
+const BRAND_NAMES = () => ({ dahua: ["Dahua", "VTO"], akuvox: ["Akuvox", "R20, E12…"], hikvision: ["Hikvision", "DS-KV, DS-KD"], other: [t("Other SIP"), t("Any SIP door station")] });
+const BRAND_TIPS = () => ({
+  dahua: t("On the door's page, Network › SIP Server: turn its own server off, server type Third Party (or Others), then this address, the user name and the password."),
+  akuvox: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password."),
+  hikvision: t("In the door's SIP account: this address as the server, the user name and the password. Some Hikvision models have no SIP account: their video and lock work here, without calls."),
+});
+const JOIN_TIP = () => t("On the door's own page, add an indoor monitor with this account and password (Dahua: a room number such as 9901). The hub then rings as that monitor.");
+
+// One device's form. [st] holds what is typed and lives while the sheet is open; [draw] shows it
+// again when a choice changes which fields are needed.
+function deviceState(d) {
+  const o = d?.open || {};
+  return {
+    id: d?.id || null, kind: d?.kind || "door", name: d?.name || "", number: d?.number || "",
+    brand: d ? d.station.brand : "dahua", address: d?.station.address || "", user: d ? d.station.user : "admin", password: "",
+    passwordSet: !!d?.station.password_set,
+    // Where it registers: "here", "join" (its own server, joined now), or a server's id.
+    where: d?.via || (d ? "here" : null), server: "", account: "", secret: "",
+    video: d?.video.from || null, main: "", sub: "", mainSet: !!d?.video.main_set, subSet: !!d?.video.sub_set,
+    camera: d?.camera || "", cameraSub: d?.camera_sub || "",
+    open: d ? { ...o } : null, panels: d ? d.panels : null, checked: null,
+  };
+}
+
+function deviceForm(st, draw) {
+  const setup = intercom.setup;
+  const brand = setup.brands.find((b) => b.id === st.brand);
+  const door = st.kind === "door";
+  const has = !!(brand && brand.id !== "other");
+  // A new device's usual choices, by its make; the installer changes any of them.
+  if (!st.id) {
+    st.where ??= door && brand?.own_server ? "join" : "here";
+    st.video ??= door && brand?.video ? "door" : "ha";
+    st.open ??= door && brand?.opens ? { kind: "door", lock: 1 } : { kind: "none" };
+  }
+  const input = (key, attrs = {}) => el("input", { value: st[key], dir: "ltr", ...attrs, oninput: (e) => { st[key] = e.target.value; } });
+  const secret = (key, set) => input(key, { type: "password", autocomplete: "new-password", placeholder: set ? t("(unchanged)") : "" });
+  const pick = (options, key) => { const s = selectEl(options, st[key]); s.onchange = () => { st[key] = s.value; draw(); }; return s; };
+  const form = (...rows) => el("div", { class: "form" }, ...rows.flatMap(([label, control]) => [el("label", {}, label), control]));
+  const part = (title, note, ...body) => el("section", { class: "part" }, el("h4", {}, title), note ? el("p", { class: "muted" }, note) : null, ...body);
+  const parts = [];
+
+  if (door) {
+    parts.push(el("div", { class: "choices" }, setup.brands.map((b) => { const [name, line] = BRAND_NAMES()[b.id] || [b.name, ""];
+      return el("button", { type: "button", class: b.id === st.brand ? "on" : "", onclick: () => {
+        st.brand = b.id; st.checked = null;
+        if (!st.id) { st.where = st.video = st.open = null; }
+        else { if (!b.video && st.video === "door") st.video = "link"; if (!b.opens && st.open.kind === "door") st.open = { kind: "none" }; }
+        draw();
+      } }, el("b", {}, name), el("span", {}, line)); })));
+  }
+  const name = input("name", { dir: "auto", placeholder: door ? t("Front door") : t("Kitchen") });
+  parts.push(form([t("Name"), name]));
+
+  if (door && has) {
+    const said = el("div", { class: "grow" }, st.checked);
+    const check = el("button", { type: "button", onclick: async () => {
+      check.disabled = true;
+      said.replaceChildren(el("span", { class: "muted" }, t("Asking the door…")));
+      const r = await post("api/intercom/devices/check", { ...(st.id ? { id: st.id } : {}), station: station(), video: video() });
+      check.disabled = false;
+      st.checked = el("div", {}, (r.ok ? checkLines(r.body) : [["b", r.body?.error || String(r.status)]])
+        .map(([cls, text]) => el("div", { class: "said" }, el("span", { class: "pill " + cls }, icon(cls === "ok" ? "mdi:check" : "mdi:alert-outline")), el("span", {}, text))));
+      said.replaceChildren(st.checked);
+    } }, icon("mdi:lan-check"), " ", t("Check"));
+    parts.push(part(t("The device"), t("Its address and the user name and password of its own page, once: the video and the lock use them."),
+      form([t("Address"), input("address", { placeholder: "192.168.1.108" })], [t("User name"), input("user", { placeholder: "admin" })], [t("Password"), secret("password", st.passwordSet)]),
+      el("div", { class: "row", style: { marginTop: "8px", alignItems: "flex-start" } }, check, said)));
+  }
+
+  // Where it registers: chosen once, when it is added.
+  if (!st.id) {
+    const join = door ? t("Its own server: the hub joins it as a monitor") : t("The door's own server");
+    const where = [["here", t("This hub")], ...setup.servers.map((s) => [s.id, s.name]), ["join", join]];
+    const rows = [[t("Registers with"), pick(where, "where")]];
+    if (st.where === "join") {
+      rows.push([t("Server's address"), input("server", { placeholder: has ? t("(the door's address)") : "192.168.1.108", dir: has ? "auto" : "ltr" })],
+        [t("The hub's account there"), input("account", { placeholder: brand?.account || "9901" })], [t("Its password"), secret("secret")]);
     }
-    sheet(el("h3", {}, t("Add door")), steps, ...body);
+    if (st.where !== "here") rows.push([door ? t("The door's number") : t("Its number"), input("number", { placeholder: (door && brand?.number) || "8001" })]);
+    parts.push(part(t("Calls"), st.where === "join" ? JOIN_TIP()
+      : st.where === "here" ? t("The hub makes its account: you enter it on the device at the next step.") : null, form(...rows)));
+  } else if (st.where !== "here") {
+    parts.push(form([t("Its number"), input("number")]));
+  }
+
+  if (door) {
+    const from = [...(brand?.video ? [["door", t("From the door")]] : []), ["link", t("A direct link")], ["ha", t("Home Assistant's camera")]];
+    const rows = [[t("Video"), pick(from, "video")]];
+    if (st.video === "link") {
+      rows.push([t("Link"), input("main", { placeholder: st.mainSet ? t("(unchanged)") : "rtsp://user:password@192.168.1.108/…" })],
+        [t("Light stream (shown first)"), input("sub", { placeholder: st.subSet ? t("(unchanged)") : t("(optional)") })]);
+    }
+    if (st.video === "ha") {
+      const cam = cameraSelect(st.camera), sub = cameraSelect(st.cameraSub);
+      cam.onchange = () => { st.camera = cam.value; };
+      sub.onchange = () => { st.cameraSub = sub.value; };
+      rows.push([t("Camera"), cam], [t("Sub stream (shown first)"), sub]);
+    }
+    parts.push(part(t("Camera"), null, form(...rows)));
+    parts.push(part(t("The lock"), null, openFields(st.open, brand?.opens ? brand.name : null, (v) => { st.open = v; }).rows));
+    const rings = ringsFor(intercom, st.panels, (v) => { st.panels = v; }, st.id);
+    parts.push(part(t("Rings"), null, rings.rows));
+  }
+
+  const station = () => ({ brand: st.brand, address: st.address.trim(), user: st.user.trim(), ...(st.password ? { password: st.password } : {}) });
+  const video = () => ({ from: st.video, ...(st.main.trim() ? { main: st.main.trim() } : {}), ...(st.sub.trim() ? { sub: st.sub.trim() } : {}) });
+  const value = () => {
+    const v = { name: st.name.trim(), kind: st.kind };
+    if (st.id) v.id = st.id;
+    if (st.where !== "here") v.number = st.number.trim();
+    // Left empty: the hub takes the door's address and what its make usually has, as shown.
+    if (!st.id && st.where === "join") {
+      v.server = { server: st.server.trim(), user: st.account.trim(), secret: st.secret };
+    } else if (!st.id && st.where !== "here") v.server = { id: st.where };
+    if (door) {
+      if (st.brand) v.station = has ? station() : { brand: st.brand };
+      Object.assign(v, { video: video(), camera: st.camera || null, camera_sub: st.cameraSub || null, open: st.open, panels: st.panels });
+    }
+    return v;
+  };
+  return { parts, value, name };
+}
+
+// What the door answered, in words: [pill, text].
+function checkLines(r) {
+  const why = { denied: t("the door refused the user name or the password"), unreachable: t("no answer at this address"), not_found: t("the door has none at its usual address") };
+  const lines = [];
+  if (r.picture) lines.push(r.picture === "ok" ? ["ok", t("Address and password are right.")] : ["w", t("Picture: {0}", why[r.picture] || r.picture)]);
+  for (const [found, what] of [[r.video, t("Video")], [r.sub, t("Light stream")]]) {
+    if (!found) continue;
+    if (found === "H264") lines.push(["ok", t("{0}: works", what)]);
+    else if (["H265", "HEVC"].includes(found)) lines.push(["w", t("{0}: it is H.265, which the panels do not show. Set it to H.264 on the door's page.", what)]);
+    else lines.push(["w", `${what}: ${why[found] || found}`]);
+  }
+  return lines.length ? lines : [["w", t("Nothing to check yet: enter the address.")]];
+}
+
+async function saveDevice(value) {
+  const r = await post("api/intercom/devices", value);
+  if (!r.ok) { alert(t("Not saved: ") + (r.body?.error || r.status)); return null; }
+  intercom = r.body;
+  render();
+  return intercom.setup.devices.find((d) => d.id === r.body.saved) || null;
+}
+
+// The hub's own account on a door's server, and whether it is linked there.
+function joinedBox(d, again) {
+  const s = intercom.setup.servers.find((x) => x.id === d.via) || {};
+  return el("div", { class: "form" },
+    el("label", {}, t("Server's address")), el("code", { dir: "ltr" }, s.server || ""),
+    el("label", {}, t("The hub's account there")), el("code", { dir: "ltr" }, s.user || ""),
+    el("label", {}, t("Status")), el("div", { class: "row" },
+      d.linked ? el("span", { class: "pill ok" }, t("Linked to the door's server")) : el("span", { class: "pill w" }, t("Not linked to the door's server yet")),
+      el("button", { class: "sm", onclick: async () => { await loadIntercom(); render(); again(); } }, icon("mdi:refresh"), t("Check again"))));
+}
+
+// What is entered in a device that registers with the hub, and whether it has.
+function accountBox(d, again) {
+  return el("div", { class: "form" },
+    ...(d.number ? [el("label", {}, t("Its number")), el("code", {}, d.number)] : []),
+    el("label", {}, t("SIP server")), el("div", {}, ...(intercom.addresses.length ? intercom.addresses : ["?"]).map((a) => el("div", {}, el("code", { style: { userSelect: "all" } }, `${a}:${intercom.sip_port}`)))),
+    el("label", {}, t("User name")), el("code", { style: { userSelect: "all" }, dir: "ltr" }, d.username),
+    el("label", {}, t("Password")), hiddenValue(async () => d.password),
+    el("label", {}, t("Status")), el("div", { class: "row" },
+      d.linked ? el("span", { class: "pill ok" }, t("Connected")) : el("span", { class: "pill w" }, t("Waiting for the device to register…")),
+      el("button", { class: "sm", onclick: async () => { await loadIntercom(); render(); again(); } }, icon("mdi:refresh"), t("Check again"))));
+}
+
+// What a phone or a monitor of the hub's own server dials.
+function dialList(d) {
+  const others = intercom.setup.devices.filter((x) => x.id !== d.id && !x.via && x.number);
+  const row = (number, name) => el("div", { class: "row" }, el("code", {}, number), name);
+  return el("section", { class: "part" }, el("h4", {}, t("What it dials")), row(intercom.setup.sip.everyone, t("Every panel")),
+    ...intercom.setup.panels.filter((p) => p.number).map((p) => row(p.number, p.name)), ...others.map((x) => row(x.number, x.name)));
+}
+
+// Adding a device, in three steps: what it is, its settings, then what to enter on it.
+function addDeviceSheet() {
+  let st = null, added = null;
+  const step = () => (added ? 3 : st ? 2 : 1);
+  const draw = () => {
+    const at = step();
+    const steps = el("div", { class: "steps" }, [t("Kind"), t("Settings"), t("Finish")].map((n, i) =>
+      el("div", { class: i + 1 === at ? "on" : i + 1 < at ? "done" : "" }, el("b", {}, i + 1 < at ? icon("mdi:check") : String(i + 1)), n)));
+    let body;
+    if (at === 1) {
+      body = [el("div", { class: "choices" }, Object.entries(DEVICE_KINDS()).map(([kind, [name, ic, line]]) => el("button", { type: "button",
+        onclick: () => { st = deviceState(null); st.kind = kind; if (kind !== "door") st.brand = "other"; draw(); } }, icon(ic), el("b", {}, name), el("span", {}, line)))),
+        el("div", { class: "actions" }, el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")))];
+    } else if (at === 2) {
+      const f = deviceForm(st, draw);
+      const add = el("button", { class: "primary", onclick: async () => {
+        if (!st.name.trim()) { f.name.focus(); return; }
+        add.disabled = true;
+        added = await saveDevice(f.value());
+        add.disabled = false;
+        if (added) draw();
+      } }, t("Add"));
+      body = [...f.parts, el("div", { class: "actions" }, add, el("button", { onclick: () => { st = null; draw(); } }, t("Back")), el("span", { class: "spacer" }),
+        el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")))];
+    } else {
+      const d = added = intercom.setup.devices.find((x) => x.id === added.id) || added;
+      const tip = d.via ? JOIN_TIP() : d.kind === "door" ? BRAND_TIPS()[d.station.brand] || t("In the door's SIP account: this address as the server, the user name and the password.")
+        : t("In the device's SIP account: this address as the server, the user name and the password.");
+      body = [el("p", { class: "muted" }, tip),
+        d.via ? joinedBox(d, draw) : accountBox(d, draw),
+        d.kind === "door" ? el("div", {}, d.station.brand === "akuvox" && d.open.kind === "door"
+          ? el("p", { class: "muted" }, t("For the lock: on the door's page, open the relay's settings, turn on Open Relay via HTTP, and enter there the same user name and password.")) : null,
+          el("p", { class: "muted" }, t("Then ring from the door: the panels that ring show it, with its camera.")))
+          : d.via ? null : dialList(d),
+        el("div", { class: "actions" }, el("button", { class: "primary", onclick: closeSheet }, t("Done")))];
+    }
+    const top = $("veil").hidden ? 0 : $("veil").firstChild?.scrollTop || 0;
+    sheet(el("h3", {}, st ? t("Add: {0}", DEVICE_KINDS()[st.kind][0]) : t("Add a device")), steps, ...body);
     $("veil").firstChild.style.width = "min(720px, 94vw)";
+    if (at === 2) $("veil").firstChild.scrollTop = top;
+  };
+  draw();
+}
+
+// A device's settings, in a drawer: the same form, its account, a new password; removing it.
+function deviceSheet(d) {
+  const st = deviceState(d);
+  const draw = () => {
+    const now = intercom.setup.devices.find((x) => x.id === d.id) || d;
+    const f = deviceForm(st, draw);
+    const top = $("veil").hidden ? 0 : $("veil").firstChild?.scrollTop || 0;
+    drawer(el("h3", {}, d.name), ...f.parts,
+      now.via ? null : el("section", { class: "part" }, el("h4", {}, t("Its account on this hub")), accountBox(now, draw)),
+      now.via || now.kind === "door" ? null : dialList(now),
+      el("div", { class: "actions" },
+        el("button", { class: "primary", onclick: async () => { if (await saveDevice(f.value())) closeSheet(); } }, t("Save")),
+        el("span", { class: "spacer" }),
+        now.via ? null : el("button", { onclick: async () => {
+          if (!confirm(t("Make a new password? The device must be set up again with it."))) return;
+          const r = await post(`api/intercom/devices/${enc(d.id)}/password`);
+          if (r.ok) { intercom = r.body; render(); draw(); }
+        } }, t("New password")),
+        el("button", { class: "danger", onclick: async () => {
+          if (!confirm(t("Remove {0}?", d.name))) return;
+          const r = await api(`api/intercom/devices/${enc(d.id)}`, { method: "DELETE" });
+          if (r.ok) { intercom = r.body; closeSheet(); render(); }
+        } }, t("Remove"))));
+    $("veil").firstChild.scrollTop = top;
   };
   draw();
 }

@@ -9,6 +9,7 @@ from . import companion, discovery, settings
 from .airplay import AirPlay
 from .catalog import CatalogCache
 from .catalog import fetch as fetch_catalog
+from .door_video import DoorVideo
 from .doorbell import Doorbell
 from .fetch_app import AppFile
 from .gateway import Gateway
@@ -80,6 +81,8 @@ async def main() -> None:
         intercom = Intercom(cfg.data_dir, cfg.sip_port)
         gateway.intercom = intercom
         intercom.panel_names = lambda: {pid: p.name for pid, p in store.panels.items()}
+        # The doors' own video follows them (door_video.py).
+        intercom.video = DoorVideo(cfg.data_dir, intercom, session)
         await optional("the intercom", intercom.apply())
         gateway.airplay = AirPlay(cfg.data_dir, store, gateway.speaker_command, gateway.speakers.changed,
                                   gateway.speakers.art_changed)
@@ -155,6 +158,7 @@ async def main() -> None:
             # No relay stays on after its press.
             await gateway.custom.close()
             await intercom.stop()
+            await intercom.video.stop()
             await gateway.airplay.stop()
             if zc:
                 await browser.close()

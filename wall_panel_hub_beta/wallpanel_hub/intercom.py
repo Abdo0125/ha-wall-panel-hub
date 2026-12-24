@@ -8,6 +8,12 @@ Calls reach Asterisk in two ways:
   Its devices (door stations, doorbells, monitors, phones) are set up under it by number:
   named when they call, called by name. Its own monitors keep working.
 
+A monitor or a phone registers with the hub's own server as a door does. Each device there, and
+each panel, has a short number, for a phone to call it; 0 calls every panel.
+
+The add-on's page and the panels' settings add and change one device at a time, of either kind,
+in one shape (device_view, save_device; docs/intercom-devices-plan.md).
+
 Panels register too, each with an account made for it the first time it asks
 (wallpanel/intercom/subscribe): SIP over a WebSocket that the hub carries inside the panel's
 own connection (gateway.py), to Asterisk's web server on this machine only. A call rings its
@@ -18,6 +24,7 @@ The hub writes Asterisk's whole configuration under /data/asterisk from its own 
 """
 
 import asyncio
+import copy
 import hashlib
 import logging
 import re
@@ -25,6 +32,8 @@ import secrets
 import shutil
 from pathlib import Path
 
+from . import door_brands
+from .door_video import video_id
 from .files import read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -40,6 +49,10 @@ DOMAIN = "wallpanel"
 # Asterisk's database family: the panels whose calls' sound comes through the hub (relay.py).
 RELAY_DB = "wallpanel_relay"
 ECHO = "600"
+# From a phone or a monitor of the hub's own server: every panel at once; the short numbers given
+# to the devices there, and to the panels.
+EVERYONE = "0"
+DEVICE_NUMBERS, PANEL_NUMBERS = range(101, 200), range(201, 400)
 # How long a door's call rings the panels.
 RING_S = 30
 # A call with no sound this long either way is over: its other end gone (power, network) and
@@ -57,8 +70,13 @@ FROM_USER = re.compile(r"[A-Za-z0-9_.~-]+")
 MAX_SERVERS = 10
 MAX_DOORS = 20
 MAX_CONTACTS = 50
-# How a door opens (door_open.py): a code sent during the call, its own address, a device of HA's.
-OPENS = ("none", "dtmf", "http", "entity")
+# How a door opens (door_open.py): as its make does, a code sent during the call, an address of
+# its own, a device of HA's.
+OPENS = ("none", "door", "dtmf", "http", "entity")
+# Where a door's video comes from: a camera of HA's, the door itself (its make's streams), a link.
+VIDEOS = ("ha", "door", "link")
+LINK = re.compile(r"rtsps?://[^\s#\"'\\]{3,500}")
+SIP_PASSWORD = re.compile(r"[A-Za-z0-9_.-]{8,40}")
 DTMF = re.compile(r"[0-9*#A-D]{1,16}")
 URL = re.compile(r"https?://[^\s]{3,500}")
 CAMERA = re.compile(r"camera\.[a-z0-9_]{1,100}")
@@ -174,9 +192,10 @@ def default_server(servers: list[dict], numbers_via: str | None) -> dict | None:
 
 
 def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None, extra: list[dict] = (),
-                    servers: list[dict] = (), numbers_via: str | None = None) -> str:
+                    servers: list[dict] = (), numbers_via: str | None = None, numbers: dict[str, str] | None = None) -> str:
     """[panels]: panel id -> its user name, for the panels with an account; [extra]: the
-    devices on the external servers, each called through its own."""
+    devices on the external servers, each called through its own; [numbers]: the panels' short
+    numbers, for the phones and monitors here."""
     panels = panels or {}
     call = "Call: ${CHANNEL(linkedid)}"
     lines = ["; Written by Wall Panel Hub: changes here are lost.",
@@ -188,11 +207,14 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
     echo = [f"exten => {ECHO},1,Answer()", " same => n,Echo()", " same => n,Hangup()"]
 
     def ring(wanted, header: str | None, target: str | None) -> str:
-        users = [u for pid, u in panels.items() if wanted is None or pid in wanted]
+        users = [dial(u) for pid, u in panels.items() if wanted is None or pid in wanted]
+        # The monitors of the hub's own server ring as the panels do; a phone where it was chosen.
+        users += [f"PJSIP/{d['username']}" for d in doors if d.get("kind", "door") != "door"
+                  and (d["kind"] == "panel" if wanted is None else f"door:{d['id']}" in wanted)]
         if not users:
             return "Busy(5)"
         opts = (f"b(wallpanel-door^s^1({header}))" if header else "") + (f"U(wallpanel-answered^{target})" if target else "")
-        return f"Dial({'&'.join(dial(u) for u in users)},{RING_S}{',' + opts if opts else ''})"
+        return f"Dial({'&'.join(users)},{RING_S}{',' + opts if opts else ''})"
 
     def told(ext: str, target: str, dial_step: str) -> list[str]:
         # The hub hears of the call (and of how it ended, at h), for HA.
@@ -204,10 +226,14 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
     # does, its name and camera on them, and what is said on the panel that answers comes back
     # (the other side is Echo). Not told to HA: no one is at the door.
     lines += ["[wallpanel-test]"]
-    for d in doors:
-        lines += [f"exten => {d['id']},1,{ring(d.get('panels'), d['id'], None)}", " same => n,Hangup()"]
+    for x, who in [(d, d["id"]) for d in doors] + [(c, f"contact:{c['id']}") for c in extra]:
+        if x.get("kind", "door") == "door":
+            lines += [f"exten => {x['id']},1,{ring(x.get('panels'), who, None)}", " same => n,Hangup()"]
     lines += [""]
     for d in doors:
+        if d.get("kind", "door") != "door":
+            lines += _phone(d, doors, panels, numbers or {}, echo) + [""]
+            continue
         # Any number the door calls rings its panels; "s" when it calls with none.
         lines += [f"[door-{d['id']}]", f"; {ECHO}: what is said comes back, to check the sound's way."] + echo
         for ext in ("_[0-9*#+]!", "s"):
@@ -256,6 +282,23 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
     return "\n".join(lines)
 
 
+def _phone(d: dict, doors: list[dict], panels: dict[str, str], numbers: dict[str, str], echo: list[str]) -> list[str]:
+    """What a phone or a monitor of the hub's own server may call: every panel, one of them, another
+    device there, each by its short number; nothing else, so no outside line."""
+    said = f"b(wallpanel-door^s^1(door:{d['id']}))"
+    lines = [f"[door-{d['id']}]"] + echo
+    if panels:
+        lines += [f"exten => {EVERYONE},1,Dial({'&'.join(dial(u) for u in panels.values())},{RING_S},{said})", " same => n,Hangup()"]
+    # By its number, or by its account: what a phone calls back from its list of calls.
+    for pid, user in panels.items():
+        for ext in filter(None, (numbers.get(pid), user)):
+            lines += [f"exten => {ext},1,Dial({dial(user)},{RING_S},{said})", " same => n,Hangup()"]
+    for x in doors:
+        for ext in filter(None, (x.get("number"), x["username"])) if x["id"] != d["id"] else ():
+            lines += [f"exten => {ext},1,Dial(PJSIP/{x['username']},{RING_S})", " same => n,Hangup()"]
+    return lines + ["exten => _[0-9*#+]!,1,Congestion(5)", " same => n,Hangup()"]
+
+
 def typed_through(servers: list[dict], numbers_via: str | None) -> dict | None:
     """The server a number typed on a panel goes through; None when that server takes its own
     devices only (a PBX with outside lines: no calls out from any panel)."""
@@ -280,6 +323,19 @@ def _in_call(o: dict | None) -> bool:
     return bool(o) and o.get("kind") == "dtmf"
 
 
+def cameras_of(target: str, x: dict) -> dict:
+    """{"camera", "camera_sub"} a panel shows for a door: HA's, or the door's own video as the hub
+    serves it (door_video.py)."""
+    video = x.get("video") or {}
+    if video.get("from") == "door":
+        brand = door_brands.BRANDS.get((x.get("station") or {}).get("brand") or "")
+        return {"camera": video_id(target) if brand and brand.main else None,
+                "camera_sub": video_id(target, sub=True) if brand and brand.sub else None}
+    if video.get("from") == "link":
+        return {"camera": video_id(target), "camera_sub": video_id(target, sub=True) if video.get("sub") else None}
+    return {"camera": x.get("camera"), "camera_sub": x.get("camera_sub")}
+
+
 def _rings(x: dict, panel_id: str) -> bool:
     return x.get("panels") is None or panel_id in x["panels"]
 
@@ -291,19 +347,19 @@ def contacts(doors: list[dict], accounts: dict[str, dict], names: dict[str, str]
     "via"), else only the echo. "doors" and each device's "match" (the number it calls from)
     name a call that comes, with its camera and whether it opens (target for .../open)."""
     mine = [d for d in doors if _rings(d, panel_id)]
-    found = [{"name": d["name"], "number": d["username"], "kind": "door", "camera": d.get("camera"), "camera_sub": d.get("camera_sub"),
+    found = [{"name": d["name"], "number": d["username"], "kind": d.get("kind", "door"), **cameras_of(f"door:{d['id']}", d),
               "open": _opens(d.get("open")), "in_call": _in_call(d.get("open")), "target": f"door:{d['id']}"}
              for d in mine]
     ids = {s["id"] for s in servers}
-    found += [{"name": c["name"], "number": f"c_{c['id']}", "kind": c.get("kind", "door"), "camera": c.get("camera"), "camera_sub": c.get("camera_sub"),
+    found += [{"name": c["name"], "number": f"c_{c['id']}", "kind": c.get("kind", "door"), **cameras_of(f"contact:{c['id']}", c),
                "open": _opens(c.get("open")), "in_call": _in_call(c.get("open")), "target": f"contact:{c['id']}", "match": c["number"]}
               for c in extra if c.get("via") in ids and _rings(c, panel_id)]
     found += sorted(({"name": names.get(pid) or "Panel", "number": a["username"], "kind": "panel"}
                      for pid, a in accounts.items() if pid != panel_id), key=lambda c: c["name"].lower())
     server = typed_through(list(servers), numbers_via)
     return {"contacts": found, "via": server["name"] if server else None, "echo": ECHO,
-            "doors": [{"id": d["id"], "name": d["name"], "camera": d.get("camera"), "camera_sub": d.get("camera_sub"), "open": _opens(d.get("open")),
-                       "in_call": _in_call(d.get("open")), "target": f"door:{d['id']}"} for d in mine]}
+            "doors": [{"id": d["id"], "name": d["name"], **cameras_of(f"door:{d['id']}", d), "open": _opens(d.get("open")),
+                       "in_call": _in_call(d.get("open")), "target": f"door:{d['id']}"} for d in mine if d.get("kind", "door") == "door"]}
 
 
 def manager_conf(secret: str) -> str:
@@ -388,6 +444,8 @@ class Intercom:
         self.ami_secret = secrets.token_hex(16)
         # Panels' names (store.py), for their calls.
         self.panel_names = lambda: {}
+        # The doors' own video (door_video.DoorVideo), once it runs: it follows the doors.
+        self.video = None
         # Each external server's registration, as last read (watch): server id -> Registered...
         self.links: dict[str, str] = {}
 
@@ -400,11 +458,22 @@ class Intercom:
         self.settings["doors"] = [d for d in self.doors if d.get("mode", "here") == "here"]
         ids = {s["id"] for s in self.servers}
         self.settings["contacts"] = [c for c in self.extra if c.get("via") in ids]
+        self._number()
         self.generation += 1
+
+    def _number(self) -> None:
+        """A short number for each device of the hub's own server and each panel without one."""
+        for found, numbers in ((self.doors, DEVICE_NUMBERS), (list(self.accounts.values()), PANEL_NUMBERS)):
+            taken = {x.get("number") for x in found}
+            free = (str(n) for n in numbers if str(n) not in taken)
+            for x in found:
+                if not x.get("number"):
+                    x["number"] = next(free, None)
 
     # ---- settings ----
 
     def _save(self) -> None:
+        self._number()
         write_json(self.file, self.settings, private=True)
         self.generation += 1
 
@@ -422,6 +491,10 @@ class Intercom:
     def extra(self) -> list[dict]:
         """The devices on the external servers: door stations, doorbells, monitors, phones."""
         return self.settings["contacts"]
+
+    def devices(self) -> list[tuple[str, dict]]:
+        """Every door, monitor and phone, by its target ("door:<id>" here, "contact:<id>" on a server)."""
+        return [(f"door:{d['id']}", d) for d in self.doors] + [(f"contact:{c['id']}", c) for c in self.extra]
 
     @property
     def accounts(self) -> dict[str, dict]:
@@ -471,6 +544,109 @@ class Intercom:
             self.settings["numbers_via"] = None
         self._save()
 
+    # ---- one device at a time (the add-on's page, the panels' settings) ----
+
+    def device_view(self, target: str, x: dict) -> dict:
+        """A door, monitor or phone as it is shown and changed. No password: whether there is one; a
+        link and an address that open or show a door: whether there is one, since either may hold it."""
+        here = target.startswith("door:")
+        station, video, how = x.get("station") or {}, x.get("video") or {}, x.get("open") or {"kind": "none"}
+        return {
+            "id": target, "name": x["name"], "kind": x.get("kind", "door"), "number": x.get("number"),
+            "via": None if here else x["via"], "username": x.get("username") if here else None,
+            "station": {"brand": station.get("brand"), "address": station.get("address") or "",
+                        "user": station.get("user") or "", "password_set": bool(station.get("password"))},
+            "video": {"from": video.get("from") or "ha", "main_set": bool(video.get("main")), "sub_set": bool(video.get("sub"))},
+            "camera": x.get("camera"), "camera_sub": x.get("camera_sub"),
+            # What the panels show of it, wherever it comes from.
+            "shown": cameras_of(target, x)["camera"],
+            "open": ({"kind": "http", "user": how.get("user", ""), "url_set": True, "password_set": bool(how.get("password"))}
+                     if how["kind"] == "http" else dict(how)),
+            "panels": x.get("panels"),
+        }
+
+    def save_device(self, w: dict) -> str:
+        """One device added (no "id") or changed, in device_view's shape; its target. New, it is on the
+        hub's own server, or with "server" on one of its own: {"id"} one set up before, else {"name",
+        "server", "user", "secret"} joined now, what is left empty in it as its make usually is. All of
+        it is kept, or nothing."""
+        before = copy.deepcopy(self.settings)
+        try:
+            target = self._put_device(w)
+            # The first device added is what turns the intercom on.
+            if not w.get("id"):
+                self.settings["enabled"] = True
+        except Exception:
+            self.settings = before
+            raise
+        self._save()
+        return target
+
+    def _put_device(self, w: dict) -> str:
+        kind, _, tid = str(w.get("id") or "").partition(":")
+        fields = {k: v for k, v in w.items() if k not in ("id", "via", "server", "number")}
+        if not tid:
+            kind = "contact" if isinstance(w.get("server"), dict) else "door"
+        if kind == "door":
+            old = {d["id"]: d for d in self.doors}
+            if tid and tid not in old:
+                raise IntercomInvalid("this device is no longer there")
+            if not tid and len(old) >= MAX_DOORS:
+                raise IntercomInvalid(f"at most {MAX_DOORS} doors")
+            new = self._door({**fields, **({"id": tid} if tid else {})}, old)
+            self.settings["doors"] = [new if d["id"] == tid else d for d in self.doors] + ([] if tid else [new])
+            return f"door:{new['id']}"
+        old = {c["id"]: c for c in self.extra}
+        if kind != "contact" or (tid and tid not in old):
+            raise IntercomInvalid("this device is no longer there")
+        if tid:
+            via = old[tid]["via"]
+        elif w["server"].get("id"):
+            via = w["server"]["id"]
+        else:
+            if len(self.servers) >= MAX_SERVERS:
+                raise IntercomInvalid(f"at most {MAX_SERVERS} servers")
+            station = w["station"] if isinstance(w.get("station"), dict) else {}
+            make = door_brands.BRANDS.get(str(station.get("brand")), door_brands.BRANDS["other"])
+            joined = {k: v for k, v in w["server"].items() if v not in ("", None)}
+            server = self._server({"name": w.get("name"), "server": door_brands.host_of(str(station.get("address") or "")),
+                                   "user": make.account, **joined}, {})
+            w = {**w, "number": w.get("number") or make.number}
+            if any((s["server"], s["user"]) == (server["server"], server["user"]) for s in self.servers):
+                raise IntercomInvalid("this account of the door's server is used already")
+            self.settings["servers"] = [*self.servers, server]
+            via = server["id"]
+        if not tid and len(old) >= MAX_CONTACTS:
+            raise IntercomInvalid(f"at most {MAX_CONTACTS} devices")
+        kept = old.get(tid, {})
+        # What is left out stays, the cameras too (_contact takes a list's device whole).
+        new = self._contact({"camera": kept.get("camera"), "camera_sub": kept.get("camera_sub"), "name": kept.get("name"),
+                             "kind": kept.get("kind"), **fields, "number": w.get("number", kept.get("number")), "via": via,
+                             **({"id": tid} if tid else {})}, old, {s["id"] for s in self.servers})
+        if any(c["via"] == via and c["number"] == new["number"] and c["id"] != new["id"] for c in self.extra):
+            raise IntercomInvalid("two devices of one server have the same number")
+        self.settings["contacts"] = [new if c["id"] == tid else c for c in self.extra] + ([] if tid else [new])
+        return f"contact:{new['id']}"
+
+    def remove_device(self, target: str) -> None:
+        """Raises KeyError for one that is not there. A server left with no device stays: its calls
+        still ring every panel."""
+        if target not in dict(self.devices()):
+            raise KeyError(target)
+        kind, _, tid = target.partition(":")
+        key = "doors" if kind == "door" else "contacts"
+        self.settings[key] = [x for x in self.settings[key] if x["id"] != tid]
+        for x in self.doors + self.extra:
+            if target in (x.get("panels") or ()):
+                x["panels"].remove(target)
+        self._save()
+
+    def for_check(self, w: dict) -> tuple[dict, dict]:
+        """(station, video) as [w] would leave them, for a check before saving."""
+        kept = dict(self.devices()).get(str(w.get("id") or ""), {})
+        found = self._station(w, kept)
+        return found.get("station") or {}, found.get("video") or {}
+
     @staticmethod
     def _camera(value) -> str | None:
         if not value:
@@ -481,7 +657,8 @@ class Intercom:
 
     @staticmethod
     def _open(w, old: dict | None) -> dict:
-        """{"kind", "code"?, "url"?, "user"?, "password"?, "entity"?}: the password kept when left out."""
+        """{"kind", "lock"?, "code"?, "url"?, "user"?, "password"?, "entity"?}: the password kept when
+        left out, and the address with it ("kept"): the panels' settings are never told it."""
         if not isinstance(w, dict):
             return old or {"kind": "none"}
         kind = w.get("kind") or "none"
@@ -492,6 +669,13 @@ class Intercom:
             if not DTMF.fullmatch(code):
                 raise IntercomInvalid("the opening code: 1 to 16 of 0-9 * # A-D")
             return {"kind": kind, "code": code}
+        if kind == "door":
+            lock = w.get("lock", 1)
+            if lock not in door_brands.LOCKS:
+                raise IntercomInvalid("a door's lock: 1 or 2")
+            return {"kind": kind, "lock": lock}
+        if kind == "http" and w.get("kept") and (old or {}).get("kind") == "http":
+            return old
         if kind == "http":
             url = str(w.get("url") or "").strip()
             if not URL.fullmatch(url):
@@ -507,6 +691,62 @@ class Intercom:
                 raise IntercomInvalid("the opening device: a lock, switch, script or button of Home Assistant's")
             return {"kind": kind, "entity": entity}
         return {"kind": "none"}
+
+    @staticmethod
+    def _station(w: dict, kept: dict) -> dict:
+        """{"station"?, "video"?}: the door station itself, {"brand", "address", "user", "password"}: its
+        make, its address and its page's sign-in (the password kept when left out), for its video and
+        its opening. Neither is there for a door set up before this."""
+        found = {k: dict(kept[k]) for k in ("station", "video") if isinstance(kept.get(k), dict)}
+        if isinstance(w.get("station"), dict):
+            given, station = w["station"], found.setdefault("station", {})
+            if given.get("brand"):
+                if given["brand"] not in door_brands.BRANDS:
+                    raise IntercomInvalid(f"a device's make: {', '.join(door_brands.BRANDS)}")
+                station["brand"] = given["brand"]
+            if "address" in given:
+                address = str(given["address"] or "").strip()
+                if address and not door_brands.ADDRESS.fullmatch(address):
+                    raise IntercomInvalid("the device's address: its IP or name, with https:// or :port if it needs them")
+                # Another device now: the password kept is not sent to it.
+                if (station.get("password") and "password" not in given
+                        and door_brands.host_of(address) != door_brands.host_of(station.get("address") or "")):
+                    raise IntercomInvalid("the address is another one: type the device's password again")
+                station["address"] = address
+            if "user" in given:
+                station["user"] = str(given["user"] or "").strip()
+            if "password" in given:
+                station["password"] = str(given["password"] or "")
+            for k in ("user", "password"):
+                if len(station.get(k) or "") > 64 or re.search(r"[\x00-\x1f]", station.get(k) or ""):
+                    raise IntercomInvalid("the device's user name and password: at most 64 characters, on one line")
+        if isinstance(w.get("video"), dict):
+            found["video"] = Intercom._video(w["video"], found.get("video") or {})
+        station = found.get("station") or {}
+        brand = door_brands.BRANDS.get(station.get("brand") or "")
+        if (found.get("video") or {}).get("from") == "door" and not (brand and brand.main and station.get("address")):
+            raise IntercomInvalid("the door's own video needs its make and its address")
+        return found
+
+    @staticmethod
+    def _video(w: dict, kept: dict) -> dict:
+        """{"from": "ha" | "door" | "link", "main"?, "sub"?}: a link left out is kept (it may hold a
+        password, and is shown to no one)."""
+        source = w.get("from") or "ha"
+        if source not in VIDEOS:
+            raise IntercomInvalid(f"a door's video is from one of {', '.join(VIDEOS)}")
+        if source != "link":
+            return {"from": source}
+        found = {"from": source}
+        for k in ("main", "sub"):
+            link = str((w[k] if k in w else kept.get(k)) or "").strip()
+            if link and not LINK.fullmatch(link):
+                raise IntercomInvalid("a video link: rtsp://…")
+            if link:
+                found[k] = link
+        if "main" not in found:
+            raise IntercomInvalid("a video link: rtsp://…")
+        return found
 
     @staticmethod
     def _panels(w: dict, kept: dict) -> list[str] | None:
@@ -560,9 +800,10 @@ class Intercom:
         if w.get("via") not in servers:
             raise IntercomInvalid("a device is on one of the external servers")
         kept = old.get(w.get("id"), {})
+        own = self._station(w, kept)
         return {"id": kept.get("id") or _door_id(), "name": name, "number": number, "kind": kind, "via": w["via"],
                 "panels": self._panels(w, kept), "camera": self._camera(w.get("camera")), "camera_sub": self._camera(w.get("camera_sub")),
-                "open": self._open(w.get("open"), kept.get("open"))}
+                "open": self._opening(w, {**kept, **own}), **own}
 
     def name_of(self, target: str) -> str | None:
         kind, _, tid = str(target).partition(":")
@@ -574,9 +815,11 @@ class Intercom:
         doorbell's events and, when it opens without a call, an Open button; and the external
         servers, each with whether the hub is linked there."""
         def bell(target: str, x: dict) -> dict:
-            return {"target": target, "kind": "door", "name": x["name"], "camera": x.get("camera"),
-                    "opens": (x.get("open") or {}).get("kind") in ("http", "entity")}
-        return ([bell(f"door:{d['id']}", d) for d in self.doors]
+            # HA's own camera only: a video the hub serves is none of HA's.
+            own = (x.get("video") or {}).get("from", "ha") != "ha"
+            return {"target": target, "kind": "door", "name": x["name"], "camera": None if own else x.get("camera"),
+                    "opens": (x.get("open") or {}).get("kind") in ("door", "http", "entity")}
+        return ([bell(f"door:{d['id']}", d) for d in self.doors if d.get("kind", "door") == "door"]
                 + [bell(f"contact:{c['id']}", c) for c in self.extra if c.get("kind", "door") == "door"]
                 + [{"target": f"server:{s['id']}", "kind": "server", "name": s["name"], "opens": False,
                     "linked": self.links.get(s["id"]) == "Registered"} for s in self.servers])
@@ -594,7 +837,8 @@ class Intercom:
         x = next((x for x in found if x["id"] == tid), None)
         if x is None or (panel_id is not None and not _rings(x, panel_id)):
             return None
-        return x.get("open")
+        how = x.get("open")
+        return {**how, "station": x.get("station") or {}} if (how or {}).get("kind") == "door" else how
 
     @staticmethod
     def _door(w: dict, old: dict) -> dict:
@@ -604,18 +848,38 @@ class Intercom:
             door = {**kept, "name": name}
         else:
             did = _door_id()
-            door = {"id": did, "name": name, "username": f"door_{did}", "password": _password()}
+            prefix = {"panel": "monitor", "phone": "phone"}.get(w.get("kind"), "door")
+            door = {"id": did, "name": name, "username": f"{prefix}_{did}", "password": _password()}
         door["panels"] = Intercom._panels(w, door)
         door["camera"] = Intercom._camera(w.get("camera", door.get("camera")))
         # Its light stream (a camera's sub stream), shown first on a call until the main one comes.
         door["camera_sub"] = Intercom._camera(w.get("camera_sub", door.get("camera_sub")))
-        door["open"] = Intercom._open(w.get("open"), door.get("open"))
+        door.update(Intercom._station(w, door))
+        door["open"] = Intercom._opening(w, door)
+        door["kind"] = w.get("kind") or door.get("kind") or "door"
+        if door["kind"] not in KINDS:
+            raise IntercomInvalid(f"a device is one of {', '.join(KINDS)}")
+        if "sip_password" in w:
+            if not SIP_PASSWORD.fullmatch(str(w["sip_password"] or "")):
+                raise IntercomInvalid("the device's call password: 8 to 40 letters, digits or _ . -")
+            door["password"] = str(w["sip_password"])
         return door
 
-    def new_password(self, door_id: str) -> None:
-        door = next((d for d in self.doors if d["id"] == door_id), None)
+    @staticmethod
+    def _opening(w: dict, x: dict) -> dict:
+        """How a door opens, as [w] says or as it did ([x], with its station as it is now)."""
+        found = Intercom._open(w.get("open"), x.get("open"))
+        if found["kind"] == "door":
+            station = x.get("station") or {}
+            brand = door_brands.BRANDS.get(station.get("brand") or "")
+            if not (brand and brand.opens and station.get("address")):
+                raise IntercomInvalid("opening as its make does needs the door's make and its address")
+        return found
+
+    def new_password(self, target: str) -> None:
+        door = next((d for d in self.doors if target == f"door:{d['id']}"), None)
         if door is None:
-            raise KeyError(door_id)
+            raise KeyError(target)
         door["password"] = _password()
         self._save()
 
@@ -657,8 +921,8 @@ class Intercom:
         users = {p: a["username"] for p, a in self.accounts.items()}
         files = {**STATIC_CONF, "asterisk.conf": asterisk_conf(self.root),
                  "pjsip.conf": pjsip_conf(self.doors, self.sip_port, panels, self.servers),
-                 "extensions.conf": extensions_conf(self.doors, users, self.extra, self.servers,
-                                                    self.settings.get("numbers_via")),
+                 "extensions.conf": extensions_conf(self.doors, users, self.extra, self.servers, self.settings.get("numbers_via"),
+                                                    {p: a["number"] for p, a in self.accounts.items() if a.get("number")}),
                  "manager.conf": manager_conf(self.ami_secret)}
         for name, text in files.items():
             (etc / name).write_text(text, encoding="utf-8")
@@ -681,7 +945,13 @@ class Intercom:
             await asyncio.sleep(LINK_CHECK_S)
 
     async def apply(self) -> None:
-        """Asterisk as the settings say: started, reloaded, or stopped."""
+        """Asterisk, and the doors' own video, as the settings say."""
+        await self._asterisk()
+        if self.video is not None:
+            await self.video.apply()
+
+    async def _asterisk(self) -> None:
+        """Started, reloaded, or stopped."""
         if not self.settings["enabled"]:
             await self.stop()
             return
@@ -762,14 +1032,14 @@ class Intercom:
             return None
         return out.decode(errors="replace")
 
-    async def test_call(self, door_id: str) -> str | None:
-        """Rings [door_id]'s panels as the door would (extensions_conf, wallpanel-test); None
+    async def test_call(self, target: str) -> str | None:
+        """Rings [target]'s panels as the door would (extensions_conf, wallpanel-test); None
         once asked of Asterisk, else why not."""
-        if not any(d["id"] == door_id for d in self.doors):
-            raise KeyError(door_id)
+        if dict(self.devices()).get(target, {"kind": None}).get("kind", "door") != "door":
+            raise KeyError(target)
         if not self.running():
             return "the intercom is not running"
-        out = await self.cli(f"channel originate Local/{door_id}@wallpanel-test application Echo")
+        out = await self.cli(f"channel originate Local/{target.partition(':')[2]}@wallpanel-test application Echo")
         if out is None:
             return "the intercom is not running"
         return None
