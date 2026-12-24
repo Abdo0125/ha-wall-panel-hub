@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.97.0
+
+Carries the panel app 0.107.0: a new ground under room names. Update the add-on first, then the app.
+
+- A room's name stands on one soft gradient over the card's whole width, rising from its foot to just past the
+  name, in place of the oval patch behind it. Near white in the light theme, near black in the dark one and on
+  a room's own picture from Home Assistant.
+- It follows the name's height, not the card's, so on a tall card most of the picture keeps its full colour.
+- The same in the designer.
+
 ## 0.96.0
 
 Carries the panel app 0.106.0: cards are set up faster, and every empty square takes a card. Update the

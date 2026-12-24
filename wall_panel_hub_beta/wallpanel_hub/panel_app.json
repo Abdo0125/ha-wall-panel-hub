@@ -1,11 +1,11 @@
 {
-  "version_name": "0.106.0",
-  "version_code": 245,
+  "version_name": "0.107.0",
+  "version_code": 246,
   "min_sdk": 28,
-  "sha256": "0eb761dcf081e4a139e112fc4eda943a5738ea670fde37171b81cd2856de7ad3",
+  "sha256": "44629bf172045795a6573a9aa428d7109182f65be4be00917b18d0b84efe2578",
   "size": 33761166,
   "dm": {
-    "sha256": "7a929307631744de10dbed23cc5ad8d7bba9df4e94734520d9cdd7609b67f87b",
+    "sha256": "29931275f31a0d0252aa5145df6566d9d5b8127cf3e463f7c96ca9006fc3fe1a",
     "size": 7029
   }
 }

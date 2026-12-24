@@ -274,10 +274,11 @@
   .screens { flex: 1; overflow: auto; min-height: 0; }
   .cell.rtile { position: relative; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px; cursor: grab; background-size: cover; background-position: center; overflow: hidden; }
   .rtile.pic { color: #fff; }
-  .rtile.pic .rname { --ground: 0 0 0; --k: 1.1; text-shadow: 0 0 6px rgb(var(--ground)); }
-  .rtile.pic .rname::before { content: ""; position: absolute; inset: -14px -22px; z-index: -1; background: radial-gradient(closest-side, rgb(var(--ground) / calc(.6 * var(--k))), rgb(var(--ground) / calc(.52 * var(--k))) 60%, rgb(var(--ground) / calc(.18 * var(--k))) 84%, transparent); }
+  /* The panel's (nameGround in RoomPictures.kt): over the whole width, up from the foot to just past the name. */
+  .rtile.pic .rname { --ground: 12 13 16; align-self: stretch; text-shadow: 0 1px 3px #0009; }
+  .rtile.pic .rname::before { content: ""; position: absolute; inset-inline: -10px; bottom: -10px; height: calc((100% + 10px) * 1.7); z-index: -1; background: linear-gradient(to top, rgb(var(--ground) / .84), rgb(var(--ground) / .73) 24%, rgb(var(--ground) / .5) 48%, rgb(var(--ground) / .22) 68%, rgb(var(--ground) / .06) 85%, transparent); }
   .rtile.pic.day { color: var(--text); }
-  .rtile.pic.day .rname { --ground: 255 255 255; --k: 1.35; }
+  .rtile.pic.day .rname { --ground: 250 250 248; text-shadow: 0 0 5px #fff9; }
   .rtile > * { position: relative; }
   .rtile .ricon { position: absolute; top: 10px; inset-inline-start: 10px; font-size: 32px; color: var(--icon); }
   .rtile .rname { z-index: 0; }
