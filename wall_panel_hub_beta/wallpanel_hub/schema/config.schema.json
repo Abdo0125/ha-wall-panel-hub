@@ -210,6 +210,10 @@
         "room_icons": {
           "$ref": "#/$defs/room_icons",
           "description": "Every room's icon in the menu: the one chosen, else the one its icon or name says."
+        },
+        "room_kinds": {
+          "$ref": "#/$defs/room_icons",
+          "description": "What every room is, for its card's picture where Home Assistant has none (assets/panel/rooms): a kind of room of menu_icons.json."
         }
       }
     },

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.94.0
+
+Carries the panel app 0.104.0: a picture for every kind of room. Update the add-on first, then the app.
+
+- A room with no picture in Home Assistant shows one of its kind on its card: living room, bedroom, kids'
+  room, kitchen, dining room, cinema, office, bathroom, entrance, stairs, store, laundry, garage, garden,
+  pool, gym, or a plain room for one that says nothing of itself. By evening in the dark theme, by day in the
+  light one. A picture set in Home Assistant still comes first, and nothing changes there.
+- The kind comes from the icon chosen for the room in the side menu, else from its icon or its name in Home
+  Assistant. The crown, moon, star and heart are only signs: the room keeps its picture.
+- The fade under a room's name stays in its corner, so the picture is clear at every size.
+- The designer shows the same pictures, and room pictures and cameras there fill their card again.
+
 ## 0.93.0
 
 Carries the panel app 0.103.0: one look for every page and window of the panel, and all of it in reach on a

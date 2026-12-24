@@ -12,6 +12,8 @@ from pathlib import Path
 ICONS = json.loads((Path(__file__).parent / "schema" / "menu_icons.json").read_text(encoding="utf-8"))["rooms"]
 # A room that says nothing of itself.
 ANY = "other"
+# What a room can be, each with its picture (assets/panel/rooms); the other icons are only signs.
+KINDS = {key for key, icon in ICONS.items() if "words" in icon} | {ANY}
 MAX_ROOMS = 40
 # The ids given to rooms whose name makes none: another panel's may be another room.
 _UNNAMED = re.compile(r"(room|page)(_\d+)?")
@@ -54,14 +56,16 @@ def _pages(layout: dict | None) -> list[dict]:
 
 
 def shown(site: dict, panel: dict, layout: dict | None) -> dict:
-    """What the panel is sent: its menu's rooms, those it has, in their order, and every room's
-    icon. A room deleted is in neither."""
+    """What the panel is sent: its menu's rooms, those it has, in their order, every room's icon,
+    and what every room is (its card's picture where Home Assistant has none): the icon chosen for
+    it where that is a kind of room, else what it says of itself. A room deleted is in none."""
     pages = _pages(layout)
     ids = {p["id"] for p in pages}
     given = {**((site.get("defaults") or {}).get("room_icons") or {}), **((panel.get("overrides") or {}).get("room_icons") or {})}
     return {
         "menu_rooms": [r for r in panel.get("menu_rooms") or [] if r in ids],
         "room_icons": {p["id"]: given[p["id"]] if given.get(p["id"]) in ICONS else guess(p["title"], p.get("icon")) for p in pages},
+        "room_kinds": {p["id"]: given[p["id"]] if given.get(p["id"]) in KINDS else guess(p["title"], p.get("icon")) for p in pages},
     }
 
 

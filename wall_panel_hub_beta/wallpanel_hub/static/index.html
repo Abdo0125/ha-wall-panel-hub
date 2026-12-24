@@ -272,9 +272,11 @@
   .ftab .fedit:hover { opacity: 1; }
   .ftab.add { flex: 0 0 48px; }
   .screens { flex: 1; overflow: auto; min-height: 0; }
-  .rtile { position: relative; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px; cursor: grab; background-size: cover; background-position: center; overflow: hidden; }
+  .cell.rtile { position: relative; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px; cursor: grab; background-size: cover; background-position: center; overflow: hidden; }
   .rtile.pic { color: #fff; }
   .rtile.pic::before { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0,0,0,.65)); }
+  .rtile.pic.day { color: var(--text); }
+  .rtile.pic.day::before { background: linear-gradient(transparent 45%, rgba(255,255,255,.8)); }
   .rtile > * { position: relative; }
   .rtile .ricon { position: absolute; top: 10px; inset-inline-start: 10px; font-size: 32px; color: var(--icon); }
   .rtile .rname b { display: block; font-size: 13px; text-transform: uppercase; }
@@ -365,6 +367,7 @@
   .card.rtile { container-type: size; }
   @container (max-height: 76px) { .card.rtile .ricon { display: none; } }
   .card.rtile.pic .kind { color: rgba(255,255,255,.8); }
+  .card.rtile.pic.day .kind { color: var(--dmuted); }
   .card.big .ring { width: 62%; aspect-ratio: 1; border-radius: 50%; border: 8px solid color-mix(in srgb, var(--icon) 25%, transparent);
                     border-bottom-color: transparent; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 4px; }
   .card.selected { outline: 3px solid var(--accent); outline-offset: -3px; }

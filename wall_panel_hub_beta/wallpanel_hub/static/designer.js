@@ -392,6 +392,16 @@ function fixturePicture(key, size) {
     style: { width: size, height: size, objectFit: "contain" } });
 }
 
+// A room picture card's look, as the panel shows it: HA's picture of the room, else its kind's
+// (assets/panel/rooms; the hub says the kind), by the panel's theme. {} for a card with none.
+function roomLook(type, id) {
+  if (type !== "room.card" || !id) return { cls: "", image: "" };
+  const own = S.catalog.areas.find((x) => x.id === id)?.picture;
+  if (own) return { cls: "pic", image: `url("api/editor/area_picture/${enc(id)}?v=${enc(own)}")` };
+  const eff = S.configs[S.view.pid]?.effective || {}, light = eff.theme !== "dark";
+  return { cls: light ? "pic day" : "pic", image: `url("${ASSETS}rooms/${eff.room_kinds?.[id] || "other"}_${light ? "light" : "dark"}.webp")` };
+}
+
 // A device's picture, or null for none.
 function devicePicture(key, size) {
   if (!DEVICES?.devices[key]) return null;
@@ -1232,13 +1242,12 @@ function cardCell(pl, page) {
   let roomCls = "", roomBg = "";
   if (kindOfCard(c.card) === "room") {
     const room = L().pages.find((p) => p.id === c.options?.page);
-    const a = room && S.catalog.areas.find((x) => x.id === room.id);
-    const picture = c.card === "room.card" && a?.picture;
+    const look = roomLook(c.card, room?.id);
     body.splice(0, body.length,
-      picture ? null : icon(cardIcon(c), { class: "ricon" }),
+      look.cls ? null : icon(cardIcon(c), { class: "ricon" }),
       el("div", { class: "rname" }, el("b", {}, cardLabel(c)), el("span", {}, c.card === "room.summary" && room ? t("{0} cards", room.cards.length) : "")));
-    roomCls = " rtile" + (picture ? " pic" : "");
-    roomBg = picture ? `url("api/editor/area_picture/${enc(room.id)}?v=${enc(a.picture)}")` : "";
+    roomCls = ` rtile ${look.cls}`;
+    roomBg = look.image;
   }
   if (kindOfCard(c.card) === "camera" && known && c.entities[0]) {
     // The camera's picture now, as the panel shows it; again at most once a minute.
@@ -2394,16 +2403,15 @@ function roomTile(pl, g) {
   const l = L();
   const i = pl.card._i;
   const p = l.pages[i];
-  const a = S.catalog.areas.find((x) => x.id === p.id);
-  const picture = pl.card.card === "room.card" && a?.picture;
+  const look = roomLook(pl.card.card, p.id);
   const devices = p.cards.filter((c) => kindOfCard(c.card) !== "app" && kindOfCard(c.card) !== "widget").length;
   const node = el("div", {
-    class: ["cell", "rtile", picture ? "pic" : "", g.also.has(i) ? "also" : "", i === S.page ? "current" : ""].join(" "),
+    class: ["cell", "rtile", look.cls, g.also.has(i) ? "also" : "", i === S.page ? "current" : ""].join(" "),
     draggable: "true",
     title: g.also.has(i) ? t("Shown here too") : "",
     style: {
       gridColumn: `${pl.col + 1} / span ${pl.w}`, gridRow: `${pl.row + 1} / span ${pl.h}`,
-      backgroundImage: picture ? `url("api/editor/area_picture/${enc(p.id)}?v=${enc(a.picture)}")` : "",
+      backgroundImage: look.image,
     },
     onclick: () => { S.page = i; S.menu = false; S.sel = null; render(); },
     ondragstart: (ev) => { roomDrag = p.id; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/plain", p.id); node.classList.add("dragging"); },
@@ -2412,9 +2420,9 @@ function roomTile(pl, g) {
     ondragleave: () => node.classList.remove("over"),
     ondrop: (ev) => { ev.preventDefault(); moveRoom(g, roomDrag, pl.screen, pl.col, pl.row); },
   },
-  picture ? null : icon(p.icon || "mdi:floor-plan", { class: "ricon" }),
+  look.cls ? null : icon(p.icon || "mdi:floor-plan", { class: "ricon" }),
   el("div", { class: "rname" }, el("b", {}, p.title),
-    el("span", {}, pl.card.card === "room.summary" || !picture ? t("{0} devices", devices) : "")),
+    el("span", {}, pl.card.card === "room.summary" ? t("{0} devices", devices) : "")),
   el("span", { class: "redit", title: t("Edit room"), onclick: (ev) => { ev.stopPropagation(); roomTileSheet(i, g.id); } }, icon("mdi:pencil-outline")));
   return node;
 }
