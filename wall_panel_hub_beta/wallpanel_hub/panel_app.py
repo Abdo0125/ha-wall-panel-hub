@@ -2,8 +2,8 @@
 
 One release is the add-on and the app built with it, so a panel never gets an app newer than
 its hub. The app file (about 21 MB) is not kept in the add-on's repository: it is a GitHub
-release asset, fetched once when the add-on's image is built (fetch_app.py), then served on the
-local network with no internet needed. panel_app.json, next to this file, says which app that is,
+release asset, fetched when the add-on's image is built (fetch_app.py), or by the running hub if the
+image has none, then served on the local network with no internet needed. panel_app.json, next to this file, says which app that is,
 and the dex metadata (.dm) that goes with it: installed with the app, Android compiles at install.
 """
 
@@ -22,6 +22,11 @@ BUNDLED_DM = Path("/app/panel_app/WallPanel.dm")
 CHANNEL = Path(__file__).parent / "channel.json"
 REPO = "Abdo0125/ha-wall-panel-hub"
 MIME = "application/vnd.android.package-archive"
+# The files here, checked ("apk", "dm"), and why the app's is not: {"state": "checking"},
+# {"state": "downloading", "percent"} or {"state": "waiting", "reason", "detail", "next_at"}.
+# Both kept by the running hub (fetch_app.AppFile).
+found: dict[str, Path] = {}
+missing: dict = {"state": "checking"}
 
 
 def expected() -> dict | None:
@@ -67,28 +72,35 @@ def dm_release_url(addon_version: str, version_name: str) -> str:
     return f"{releases()}/{tag(addon_version)}/{dm_asset_name(version_name)}"
 
 
-def _here(env: str, bundled: Path) -> Path | None:
-    override = os.environ.get(env)
-    found = Path(override) if override else bundled
-    return found if found.is_file() else None
+def overridden() -> bool:
+    """A developer's PC hands out the app built there."""
+    return bool(os.environ.get("WALLPANEL_APP"))
+
+
+def _here(env: str, kind: str) -> Path | None:
+    # A developer's app never goes with the released app's .dm.
+    path = Path(os.environ.get(env) or "") if overridden() else found.get(kind)
+    return path if path is not None and path.is_file() else None
 
 
 def path() -> Path | None:
-    """The app's file here, if the image has it."""
-    return _here("WALLPANEL_APP", BUNDLED)
+    """The app's file, if it is here and is the right one."""
+    return _here("WALLPANEL_APP", "apk")
 
 
 def dm_path() -> Path | None:
-    """Its .dm here, if the image has it: the app installs without it, only compiled later."""
-    return _here("WALLPANEL_APP_DM", BUNDLED_DM)
+    """Its .dm, if it is here: the app installs without it, only compiled later."""
+    return _here("WALLPANEL_APP_DM", "dm")
 
 
 def info() -> dict:
-    """For the management page: which app, and whether the file is here to hand out."""
+    """For the management page: which app, and whether the file is here to hand out, or why not."""
     app = expected() or {}
+    available = path() is not None
     return {
         "version_name": app.get("version_name"),
         "version_code": app.get("version_code"),
         "size": app.get("size"),
-        "available": path() is not None,
+        "available": available,
+        "missing": None if available or not app else missing,
     }

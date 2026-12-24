@@ -5,6 +5,9 @@ The installer asks for an update (a panel, or all); the hub then offers the app 
 panel (wallpanel/app/subscribe), never an older one or the same. The panel downloads it with its
 key (/api/app/file, /api/app/dm), Android asks for a tap, and the panel tells how it goes
 (wallpanel/app/status). It is done when the panel connects again with the new version.
+
+Whether a panel needs the add-on's app is known from panel_app.json alone; it is offered only once
+the app's file is here (fetch_app.py). A missing file never makes an old panel look up to date.
 """
 
 from . import panel_app
@@ -19,9 +22,8 @@ class AppUpdates:
         self.state: dict[str, dict] = {}
 
     def carried(self) -> dict | None:
-        """The app this add-on can hand out: its manifest, if its file is here."""
-        app = panel_app.expected()
-        return app if app and panel_app.path() is not None else None
+        """The app that goes with this add-on; its file may not be here yet (panel_app.path)."""
+        return panel_app.expected()
 
     def needs(self, panel_id: str) -> bool:
         """The add-on carries a newer app than the panel's (an unknown version counts as older), and
@@ -38,8 +40,9 @@ class AppUpdates:
         return bool(sdk and need and sdk < need)
 
     def request(self, panel_id: str) -> bool:
-        """The installer asks: offered to the panel if it needs it. False if it does not."""
-        if not self.needs(panel_id):
+        """The installer asks: offered to the panel if it needs it. False if it does not, or if the
+        app's file is not here to give."""
+        if not self.needs(panel_id) or panel_app.path() is None:
             self.state.pop(panel_id, None)
             return False
         self.state[panel_id] = {"state": "offered", "detail": None}
@@ -47,7 +50,8 @@ class AppUpdates:
 
     def offer(self, panel_id: str) -> dict | None:
         """What the panel is told to install now, if anything."""
-        if panel_id not in self.state or self.state[panel_id]["state"] == "failed" or not self.needs(panel_id):
+        if panel_id not in self.state or self.state[panel_id]["state"] == "failed" or not self.needs(panel_id) \
+                or panel_app.path() is None:
             return None
         app = self.carried()
         offer = {k: app[k] for k in ("version_name", "version_code", "sha256", "size")}

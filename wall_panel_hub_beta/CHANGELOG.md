@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.97.1
+
+Carries the panel app 0.107.0, the same as before. Fixes panels shown as up to date while the add-on had not
+got the panel app.
+
+- The add-on gets the panel app from GitHub when it is installed or updated. If that fails, it now gets it by
+  itself while it runs: at once, then after 1, 2, 5, 15 and 30 minutes, then every 30 minutes. The file is
+  used only if its size and SHA-256 are right. The add-on starts and works meanwhile.
+- The file it gets this way is left out of Home Assistant's backups.
+- The page says when the app is not on the hub, why, and when it is tried again: in the panel's Panel app box,
+  the lists of panels, the notifications and Install on a new panel. A panel on an older app is never shown as
+  up to date, and Update shows only when there is an app to send.
+
 ## 0.97.0
 
 Carries the panel app 0.107.0: a new ground under room names. Update the add-on first, then the app.

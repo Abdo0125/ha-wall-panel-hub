@@ -17,6 +17,7 @@ COPY wallpanel_hub ./wallpanel_hub
 # The add-on's icon, for its page's logo and favicon (web.py ICON): the Beta folder has its own.
 COPY icon.png ./icon.png
 # The panel app this add-on carries, from its own GitHub release (panel_app.py); verified.
+# Not reached now: the hub fetches it again when it runs (fetch_app.AppFile).
 RUN python3 -m wallpanel_hub.fetch_app
 
 CMD ["python3", "-m", "wallpanel_hub"]

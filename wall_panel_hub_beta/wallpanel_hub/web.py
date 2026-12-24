@@ -857,6 +857,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         pid = request.match_info["pid"]
         if pid not in store.panels:
             raise web.HTTPNotFound()
+        if panel_app.path() is None:
+            raise web.HTTPConflict(text="the panel app's file is not here yet")
         if gateway.updates.request(pid):
             await gateway.notify_app(pid)
         return web.json_response(gateway.updates.for_panel(pid))

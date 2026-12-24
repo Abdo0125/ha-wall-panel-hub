@@ -10,6 +10,7 @@ from .airplay import AirPlay
 from .catalog import CatalogCache
 from .catalog import fetch as fetch_catalog
 from .doorbell import Doorbell
+from .fetch_app import AppFile
 from .gateway import Gateway
 from .install_link import InstallLink
 from .packages import Packages
@@ -72,6 +73,8 @@ async def main() -> None:
         # F-Droid and GitHub, for the library (repos.py).
         gateway.repos = Repos(cfg.data_dir, store, gateway.packages, session)
         repos_task = asyncio.create_task(gateway.repos.run())
+        # The panel app's file, if the image came without it: fetched while the hub runs.
+        app_task = asyncio.create_task(optional("the panel app's file", AppFile(session, cfg.data_dir / "panel_app").run()))
         secret = load_secret(cfg.data_dir)
         gateway.speakers = Speakers(store, gateway, secret)
         intercom = Intercom(cfg.data_dir, cfg.sip_port)
@@ -146,6 +149,7 @@ async def main() -> None:
         finally:
             floors_task.cancel()
             repos_task.cancel()
+            app_task.cancel()
             doorbell_task.cancel()
             links_task.cancel()
             await intercom.stop()

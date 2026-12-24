@@ -1,5 +1,5 @@
 name: Dar Hub Beta
-version: "0.97.0"
+version: "0.97.1"
 slug: wall_panel_hub_beta
 stage: experimental
 description: "Beta, for testing: the next Dar Hub before it reaches the stable add-on. Run one of the two, never both: they use the same ports, and panels paired with one are not paired with the other"
@@ -20,6 +20,9 @@ discovery:
 # Installs the companion integration into custom_components (remote panels).
 map:
   - homeassistant_config:rw
+# The panel app's file, when the hub had to fetch it itself (fetch_app.py): big, and fetched again.
+backup_exclude:
+  - panel_app/*
 # Host network: panels on the LAN reach the panel API, and mDNS announces the hub.
 host_network: true
 ingress: true

@@ -546,12 +546,15 @@ async function loadOverview() {
   const ig = r.body.integration;
   $("integrationWarning").hidden = !ig || ig.running === ig.carried;
   if (ig) $("integrationWarning").textContent = t("⚠ Home Assistant runs the integration {0}; this add-on carries {1}. Restart Home Assistant to load it.", ig.running || t("before 0.8.0"), ig.carried);
+  const missing = appMissing();
+  $("appWarning").hidden = !missing || r.body.app.missing?.state === "checking";
+  $("appWarning").textContent = "⚠ " + missing;
   updateBell();
 }
 
 // The bell in the top bar: how many warnings wait, listed under it.
 function updateBell() {
-  const n = ["pinWarning", "setAside", "integrationWarning"].filter((id) => !$(id).hidden).length;
+  const n = ["pinWarning", "setAside", "integrationWarning", "appWarning"].filter((id) => !$(id).hidden).length;
   $("bellCount").hidden = !n;
   $("bellCount").textContent = n;
   $("notesNone").hidden = !!n;
@@ -776,10 +779,11 @@ function renderNav() {
       el("span", { class: "grow" }, p.name),
       S.work[p.id]?.unsent ? el("span", { title: t("Unsent changes"), style: { color: "var(--accent)" } }, "✱") : null,
       p.app_too_old ? el("span", { class: "badge", title: APP_TOO_OLD() }, "⚠ " + t("update"))
-        : p.app?.needs_update ? el("span", { class: "badge", title: t("Update available") }, t("update")) : null,
+        : p.app?.needs_update ? el("span", { class: "badge", title: appMissing() || t("Update available") }, t("update")) : null,
     ));
   }
-  const outdated = o.panels.filter((p) => p.app?.needs_update && !p.app?.update).length;
+  // Nothing to send while the app's file is not on the hub: the bell says why.
+  const outdated = appMissing() ? 0 : o.panels.filter((p) => p.app?.needs_update && !p.app?.update).length;
   // One way in: the window with the panels waiting and the ways to install (docs/kiosk-plan.md, 4b).
   nav.append(el("h2", {}, t("Add a panel")),
     navItem(t("Add a panel"), "mdi:plus", v.kind === "pair", addPanelSheet, o.pending.length ? el("span", { class: "cnt" }, o.pending.length) : null),
@@ -985,7 +989,8 @@ function panelCard(p) {
   const app = p.app_too_old ? el("span", { class: "pill w" }, t("Too old for this add-on"))
     : a.android_too_old ? el("span", { class: "pill b" }, t("Android too old"))
     : !a.version_name ? null
-    : a.needs_update ? el("span", { class: "pill w" }, t("Update to {0}", S.overview.app?.version_name || ""))
+    : a.needs_update ? el("span", { class: "pill w", title: appMissing() }, appMissing()
+      ? t("Update {0} not on the hub yet", S.overview.app?.version_name || "") : t("Update to {0}", S.overview.app?.version_name || ""))
     : el("span", { class: "pill n" }, t("App {0}", a.version_name));
   const lock = !a.version_name ? null : a.device_owner ? el("span", { class: "pill bl" }, icon("mdi:lock"), t("Full lock")) : el("span", { class: "pill n" }, t("No full lock"));
   return el("div", { class: "box pcard", onclick: () => openPanel(p.id) },
@@ -1042,7 +1047,8 @@ function panelsTable(panels, full = false) {
     if (p.app_too_old) return el("span", { class: "msg warn" }, t("Too old for this add-on"));
     if (a.android_too_old) return el("span", { class: "msg error" }, t("Android too old"));
     if (!a.version_name) return el("span", { class: "muted" }, t("Not known yet"));
-    return el("span", {}, a.version_name, a.needs_update ? el("span", { class: "msg warn" }, " · " + t("update {0}", S.overview.app?.version_name || "")) : null);
+    return el("span", {}, a.version_name, a.needs_update ? el("span", { class: "msg warn", title: appMissing() }, " · " + (appMissing()
+      ? t("update {0} not on the hub yet", S.overview.app?.version_name || "") : t("update {0}", S.overview.app?.version_name || ""))) : null);
   };
   const lock = (p) => !p.app?.version_name ? "" : p.app.device_owner ? t("Full lock") : t("No full lock");
   const rows = panels.map((p) => el("tr", { class: "clickable", onclick: () => openPanel(p.id) },
@@ -1658,6 +1664,26 @@ function ownerLine(p) {
       el("button", { onclick: () => provisionSheet({ name: p.name, owner: true }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")));
 }
 
+// The panel app's file is not on the hub (fetch_app.py): what the hub does about it, and why it is
+// not there if that is known. "" when the file is there. Every page that speaks of updates asks here.
+function appMissing(app = S.overview.app) {
+  if (!app || app.available) return "";
+  const m = app.missing;
+  if (!m) return t("This add-on came without the panel app.");
+  if (m.state === "checking") return t("Checking the panel app's file on the hub…");
+  if (m.state === "downloading") return t("The panel app {0} was not on the hub. The hub is downloading it now: {1}%.", app.version_name, m.percent);
+  const why = {
+    offline: t("no connection to GitHub, or it was cut"),
+    not_found: t("the file is not on GitHub yet"),
+    http: t("GitHub answered with error {0}", m.detail),
+    wrong_file: t("the file that came is not the right one"),
+    disk: t("it could not be saved on the hub: {0}", m.detail),
+  }[m.reason] || t("an unexpected error; the add-on's log has it");
+  // The time in the page's language, kept whole in a right-to-left line.
+  const at = "\u2068" + new Date(m.next_at * 1000).toLocaleTimeString(LANG + "-u-nu-latn", { hour: "2-digit", minute: "2-digit" }) + "\u2069";
+  return t("The panel app {0} was not downloaded to the hub: {1}. The hub tries again at {2}.", app.version_name, why, at);
+}
+
 function appBox(p) {
   const app = p.app || {};
   const carried = S.overview.app || {};
@@ -1675,12 +1701,13 @@ function appBox(p) {
   else if (u?.state === "waiting") state = line("var(--accent)", t("Waiting for the panel to be free (a call or an edit)"));
   else if (u) state = line("var(--accent)", p.online ? t("Sent to the panel") : t("Sent when the panel connects"));
   else if (app.android_too_old) state = line("var(--danger)", t("This panel's Android is too old for the app this add-on carries: it needs Android 9 or later."));
+  else if (appMissing()) state = line("var(--warn)", appMissing());
   else if (app.version_name && !app.needs_update) state = line("var(--ok)", t("Up to date ({0})", app.version_name));
   const version = app.version_name ? t("Version {0} on this panel", app.version_name) : t("Version not known yet: the panel says it when it connects.");
   return el("div", { class: "box", id: "appbox" }, el("h3", {}, t("Panel app")),
     el("div", { class: "row", style: { justifyContent: "space-between" } },
-      el("div", {}, version, carried.version_name ? el("div", { class: "muted" }, t("This add-on carries {0}", carried.version_name)) : null),
-      app.needs_update && (!u || u.state === "failed") ? el("button", { class: "primary", onclick: async () => {
+      el("div", {}, version, carried.version_name && !appMissing() ? el("div", { class: "muted" }, t("This add-on carries {0}", carried.version_name)) : null),
+      app.needs_update && !appMissing() && (!u || u.state === "failed") ? el("button", { class: "primary", onclick: async () => {
         await post(`api/panels/${enc(p.id)}/update`);
         await refresh();
       } }, icon("mdi:update"), " ", t("Update")) : null),
@@ -1703,9 +1730,18 @@ function showInstall(st) {
   const app = st.app || {};
   const end = (...buttons) => el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px" } }, ...buttons);
   if (!app.available) {
-    return sheet(el("h3", {}, t("Install on a new panel")),
-      el("p", { class: "muted" }, t("The panel app is not in this add-on: it was not downloaded when the add-on was installed. Update or reinstall the add-on.")),
-      end(el("button", { onclick: closeSheet }, t("Close"))));
+    const said = el("p", { class: "muted" }, appMissing(app));
+    // Followed while the window is open: the link comes by itself once the file is on the hub.
+    const follow = async () => {
+      if (!said.isConnected) return;
+      const now = (await api("api/app")).body?.app;
+      if (!said.isConnected) return;
+      if (now?.available) return installSheet();
+      if (now) said.textContent = appMissing(now);
+      setTimeout(follow, 3000);
+    };
+    setTimeout(follow, 3000);
+    return sheet(el("h3", {}, t("Install on a new panel")), said, end(el("button", { onclick: closeSheet }, t("Close"))));
   }
   const link = st.link;
   const left = el("div", { class: "muted" });
@@ -1756,7 +1792,7 @@ function provisionWhy(s) {
     no_adb: t("adb is not in this add-on."),
     timeout: t("The panel did not answer in time."),
     up_to_date: t("Installed already, this version or newer."),
-    no_app: t("The panel app is not in this add-on: update or reinstall the add-on."),
+    no_app: appMissing() || t("The panel app's file was not on the hub yet. It is there now: set up again."),
     android_too_old: t("The panel app needs Android 9 or later; this panel has Android {0}.", d),
     signed_differently: t("Another build of the app is installed, signed with another key. Removing it deletes its settings on the panel."),
     not_removed: t("The old app was not removed: {0}", d),
