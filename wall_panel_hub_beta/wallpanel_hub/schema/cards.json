@@ -131,7 +131,7 @@
     "light": {
       "entities": {
         "min": 1,
-        "max": 12
+        "max": 200
       },
       "sizes": [
         "2x2",
@@ -245,7 +245,7 @@
     "switch": {
       "entities": {
         "min": 1,
-        "max": 12
+        "max": 200
       },
       "sizes": [
         "2x2",
@@ -275,7 +275,7 @@
     "cover": {
       "entities": {
         "min": 1,
-        "max": 12
+        "max": 200
       },
       "sizes": [
         "2x2",
@@ -382,7 +382,7 @@
     "fan": {
       "entities": {
         "min": 1,
-        "max": 12
+        "max": 200
       },
       "sizes": [
         "2x2",
@@ -538,7 +538,7 @@
     "sensor": {
       "entities": {
         "min": 1,
-        "max": 12,
+        "max": 200,
         "domains": [
           "*"
         ]

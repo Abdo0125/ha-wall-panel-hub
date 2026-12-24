@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.101.0
+
+Carries the panel app 0.111.0: a group can hold a whole home. Update the add-on first, then the app.
+
+- A group of lights, covers, switches, fans or sensors takes up to 200 devices (12 before). Its card looks as it
+  did. Locks and speakers stay at 12: every door is named before a group unlocks.
+- New group and a group's settings list the devices under their rooms: tick a device, a whole room, or all of them.
+- A group is sent as one command. Each device still shows its own state once Home Assistant confirms it; an
+  unavailable one is skipped, and if Home Assistant refuses because one device cannot do it, each gets its own.
+- The lines under a large group's name show its share: full only when all are on.
+
 ## 0.100.1
 
 The panel app stays 0.110.0.

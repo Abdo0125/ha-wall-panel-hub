@@ -2210,13 +2210,17 @@ function lookScopeField(stored, index, everywhere) {
 
 // A group's devices, each with its icon: a touch on one shows what it can be changed to, everywhere.
 let memberOpen = "";
+// A group of a whole home would push the card's other settings far down: this many first, and the rest at a touch.
+const MEMBERS_LISTED = 12;
+let membersAll = "";
 function memberIconsField(stored, index, offered) {
   const kind = kindOfCard(stored.card);
   const ids = APART.includes(kind) ? null : membersOf(stored)?.filter((id) => R.cards[R.kinds[kindOf(id)]?.default]?.options?.[pictureOption(kindOf(id))]);
   if (!ids?.length) return null;
+  const listed = ids.length > MEMBERS_LISTED && membersAll !== scopeKey(stored) ? ids.slice(0, MEMBERS_LISTED) : ids;
   return field(t("The devices' icons"), el("div", { class: "speakers" },
     el("div", { class: "note" }, t("Tap a device to change its icon everywhere")),
-    ids.map((id) => {
+    listed.map((id) => {
       const one = clone(memberOf(stored, id)), key = `${scopeKey(stored)} ${id}`, open = memberOpen === key;
       const options = R.cards[one.card].options;
       const mine = kindOf(id) === kind ? offered : {};
@@ -2236,7 +2240,8 @@ function memberIconsField(stored, index, offered) {
           el("span", { class: "grow" }, el("span", {}, device(id).name), el("small", { class: "muted" }, lookCaption(one))),
           icon(open ? "mdi:chevron-up" : "mdi:pencil-outline"))),
         open ? iconChoices(one, { ...options, ...mine }, edit) : null);
-    })));
+    }),
+    listed.length < ids.length ? el("button", { type: "button", class: "chip", onclick: () => { membersAll = scopeKey(stored); render(); } }, t("Show all {0} devices", ids.length)) : null));
 }
 
 // A card's icon: its picture large with its name, and what it can be changed to: a 3D picture,
