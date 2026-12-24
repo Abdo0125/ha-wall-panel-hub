@@ -505,6 +505,19 @@
   .cardicon { display: flex; align-items: center; gap: 14px; }
   .cardicon .big { width: 92px; height: 92px; flex: none; display: grid; place-items: center; border-radius: 16px; background: var(--bg); }
   .cardicon .grow { flex: 1; display: grid; gap: 8px; }
+  .icongrid.rooms { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .icongrid.rooms button { padding: 6px 6px 8px; grid-template-columns: 100%; }
+  .icongrid.rooms .thumb { width: 100%; }
+  .icongrid.rooms button span:last-child { font-size: 13px; color: var(--text); }
+  .field .note, .lookscope .note, .inspector > .note { color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .thumb { display: block; aspect-ratio: 16 / 9; border-radius: 10px; background: var(--bg) center / cover; }
+  .roompic { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px 8px 8px; text-align: start; }
+  .roompic .thumb { width: 104px; flex: none; }
+  .roompic .grow { flex: 1; min-width: 0; }
+  .roompic + .note { margin-top: 6px; }
+  .lookscope { display: grid; gap: 6px; }
+  .mpic { width: 44px; height: 44px; flex: none; display: grid; place-items: center; }
+  .speakers > div > .chips { padding: 8px 4px; }
   .speakers { display: grid; gap: 6px; }
   .speaker { display: flex; gap: 6px; }
   .speaker button { display: flex; align-items: center; gap: 12px; padding: 6px 12px; min-height: 56px; text-align: start; }

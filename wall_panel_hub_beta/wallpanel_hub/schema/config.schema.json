@@ -36,6 +36,10 @@
         },
         "floors": {
           "$ref": "#/$defs/floors"
+        },
+        "looks_gathered": {
+          "description": "The looks the devices' cards had of their own are the devices' now (addon/wallpanel_hub/looks.py): done once.",
+          "const": true
         }
       }
     },
@@ -214,6 +218,10 @@
         "room_kinds": {
           "$ref": "#/$defs/room_icons",
           "description": "What every room is, for its card's picture where Home Assistant has none (assets/panel/rooms): a kind of room of menu_icons.json."
+        },
+        "room_pictures": {
+          "$ref": "#/$defs/room_icons",
+          "description": "The pictures chosen for this panel's rooms, by room: shown even where Home Assistant has one."
         }
       }
     },
@@ -296,6 +304,10 @@
         "room_icons": {
           "$ref": "#/$defs/room_icons",
           "description": "Icons chosen for rooms in the panels' menu, by room (page) id; the one the room's name says where none is given."
+        },
+        "room_pictures": {
+          "$ref": "#/$defs/room_icons",
+          "description": "Pictures chosen for rooms, by room (page) id: a kind of room of menu_icons.json. None given: Home Assistant's own, else the one the room's name says. \"auto\" on a panel: the same, where the project gives one."
         }
       }
     },
@@ -321,7 +333,7 @@
       }
     },
     "devices": {
-      "description": "What each device is, set once for the project and used by every panel: its type (for a shutter: garage, curtain, window...; HA's device_class names), and the name and icon shown. Anything left out comes from Home Assistant.",
+      "description": "What each device is, set once for the project and used by every panel: its type (for a shutter: garage, curtain, window...; HA's device_class names), the name shown, and the look every card of it takes (addon/wallpanel_hub/looks.py). Anything left out comes from Home Assistant.",
       "type": "object",
       "propertyNames": {
         "pattern": "^[a-z_]+[.][a-z0-9_]+$"
@@ -342,6 +354,15 @@
           "icon": {
             "type": "string",
             "pattern": "^mdi:[a-z0-9-]+$"
+          },
+          "picture": {
+            "description": "Its 3D picture: a light's fitting (fixtures.json), any other device's (devices.json), a cover's type.",
+            "type": "string",
+            "pattern": "^[a-z0-9_]+$"
+          },
+          "drawn": {
+            "description": "A cover shown as its own drawing instead of a 3D picture.",
+            "const": true
           }
         }
       }

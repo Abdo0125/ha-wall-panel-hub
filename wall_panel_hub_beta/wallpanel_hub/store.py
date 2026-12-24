@@ -13,6 +13,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 from . import config as panel_config
+from . import looks as device_looks
 from . import room_menu
 from .access import EditRefused, check_panel_edit, role_caps
 from .cards import card_entities, check_card, kind_of_card
@@ -274,6 +275,39 @@ class Store:
         self.panels = {p["id"]: Panel(**{k: v for k, v in p.items() if k in known})
                        for p in read_json(self.panels_file) or []}
         self.generation += 1
+        self._gather_looks()
+
+    def _gather_looks(self) -> None:
+        """Once for a project from before 0.98.0: the looks its cards had become their devices'
+        (looks.gather). A draft's own choice waits in the draft, as a change not sent yet."""
+        site = read_json(self.site_file)
+        ids = list(dict.fromkeys([*map(self._safe, self.panels), *sorted(f.stem for f in self.layouts_dir.glob("*.json"))]))
+        layouts = {pid: layout for pid in ids if (layout := self.get_layout(pid)) is not None}
+        if (site or {}).get("looks_gathered"):
+            return
+        if site is None and not layouts:
+            # A new project: nothing to gather, now or once it has cards.
+            self._write(self.site_file, panel_config.new_site())
+            return
+        site = self.get_site()
+        before = site.get("devices") or {}
+        devices = device_looks.gather(before, list(layouts.values()))
+        # The devices first: stopped half way, it begins again and finds them there.
+        if devices != before:
+            self.save_site({**site, "devices": devices})
+        for pid, layout in layouts.items():
+            plain = device_looks.bare(layout, devices, f"panel {pid}")
+            if plain != layout:
+                self._write(self._layout_file(pid), plain)
+        for pid in sorted(f.stem for f in self.drafts_dir.glob("*.json")):
+            draft = self.get_draft(pid)
+            if draft is None or draft.get("looks"):
+                continue
+            chosen = {e: look for e, look in device_looks.chosen(draft["layout"]).items()
+                      if look != device_looks.look_in(devices.get(e))}
+            self.save_draft(pid, device_looks.bare(draft["layout"], devices, f"draft {pid}"), draft.get("base_version"),
+                            {"devices": chosen} if chosen else None)
+        self.save_site({**self.get_site(), "looks_gathered": True})
 
     # ---- persistence ----
 
@@ -582,33 +616,68 @@ class Store:
         this one. None: the one its name says. Returns whether it is every panel's: a room with no
         name of its own never is. Raises room_menu.Unknown."""
         value = room_menu.icon_for(room, icon, self.get_layout(panel_id))
+        return self._set_for_room("room_icons", panel_id, room, value, icon, everywhere)
+
+    def set_room_picture(self, panel_id: str, room: str, kind: str | None, everywhere: bool) -> bool:
+        """The picture on a room's card, as [set_room_icon] for its icon. None: Home Assistant's own,
+        else the one its name says."""
+        value = room_menu.picture_for(room, kind, self.get_layout(panel_id))
+        return self._set_for_room("room_pictures", panel_id, room, value, value or room_menu.AUTO, everywhere)
+
+    def _set_for_room(self, key: str, panel_id: str, room: str, value: str | None, own: str | None, everywhere: bool) -> bool:
+        """[value] for [room] in settings.[key], None to keep nothing. [own]: what one panel keeps
+        instead of nothing where the project gives the room another, or the project's would show."""
         everywhere = everywhere and room_menu.everywhere(room)
 
         def put(settings: dict | None, value: str | None) -> dict:
-            icons = {k: v for k, v in ((settings or {}).get("room_icons") or {}).items() if k != room}
+            given = {k: v for k, v in ((settings or {}).get(key) or {}).items() if k != room}
             if value:
-                icons[room] = value
-            return {**{k: v for k, v in (settings or {}).items() if k != "room_icons"}, **({"room_icons": icons} if icons else {})}
+                given[room] = value
+            return {**{k: v for k, v in (settings or {}).items() if k != key}, **({key: given} if given else {})}
 
         if everywhere:
             site = self.get_site()
             self.save_site({**site, "defaults": put(site.get("defaults"), value)})
+        project = (self.get_site().get("defaults") or {}).get(key) or {}
         for pid in self.panels if everywhere else [panel_id]:
             doc = self.get_panel_config(pid)
-            own = put(doc.get("overrides"), None if everywhere else value or self._project_icon(room, icon))
-            if own != (doc.get("overrides") or {}):
-                self.save_panel_config(pid, {**doc, "overrides": own})
+            overrides = put(doc.get("overrides"), None if everywhere else value or (own if room in project else None))
+            if overrides != (doc.get("overrides") or {}):
+                self.save_panel_config(pid, {**doc, "overrides": overrides})
         return everywhere
 
-    def _project_icon(self, room: str, icon: str | None) -> str | None:
-        """On one panel, the room's own icon again where the project gives it another: kept, or the
-        project's would show."""
-        return icon if room in ((self.get_site().get("defaults") or {}).get("room_icons") or {}) else None
+    def save_looks(self, panel_id: str, looks: dict, everywhere: bool) -> bool:
+        """The looks chosen with a layout, once it is stored: {"devices": {entity: look, or null for
+        its automatic one}, "rooms": {room: picture, or null}} (looks.py, room_menu.py). A device's is
+        every panel's; a room's too when [everywhere]. Returns whether other panels may show a change.
+        Raises looks.Unknown, room_menu.Unknown."""
+        devices, rooms = looks.get("devices") or {}, looks.get("rooms") or {}
+        site = self.get_site()
+        before = site.get("devices") or {}
+        after = device_looks.put(before, devices)
+        if after != before:
+            self.save_site({**site, "devices": after})
+        shared = [self.set_room_picture(panel_id, room, kind, everywhere) for room, kind in rooms.items()]
+        return after != before or any(shared)
+
+    def _check_looks(self, looks: dict | None, layout: dict) -> None:
+        """Refuses what [save_looks] would, before anything is stored."""
+        if not looks:
+            return
+        if not isinstance(looks, dict) or not all(isinstance(looks.get(k) or {}, dict) for k in ("devices", "rooms")):
+            raise LayoutInvalid("looks are given by device and by room")
+        try:
+            device_looks.put({}, looks.get("devices") or {})
+            for room, kind in (looks.get("rooms") or {}).items():
+                room_menu.picture_for(room, kind, layout)
+        except (device_looks.Unknown, room_menu.Unknown) as e:
+            raise LayoutInvalid(str(e)) from e
 
     # ---- drafts (editor) ----
 
     def get_draft(self, panel_id: str) -> dict | None:
-        """{"layout": ..., "base_version": version of the sent layout it started from}."""
+        """{"layout": ..., "base_version": version of the sent layout it started from, "looks": those
+        chosen with it (save_looks), if any}."""
         f = self._draft_file(panel_id)
         draft = read_json(f)
         if draft is None:
@@ -625,9 +694,9 @@ class Store:
         draft["layout"] = layout
         return draft
 
-    def save_draft(self, panel_id: str, layout: dict, base_version: int | None) -> None:
+    def save_draft(self, panel_id: str, layout: dict, base_version: int | None, looks: dict | None = None) -> None:
         # Not validated: a draft may be half done. Validation happens on send.
-        self._write(self._draft_file(panel_id), {"layout": layout, "base_version": base_version})
+        self._write(self._draft_file(panel_id), {"layout": layout, "base_version": base_version, **({"looks": looks} if looks else {})})
 
     def delete_draft(self, panel_id: str) -> None:
         remove(self._draft_file(panel_id))
@@ -642,7 +711,13 @@ class Store:
         current_version = current["version"] if current else None
         if not force and current_version != draft.get("base_version"):
             raise LayoutConflict(current)
+        # A room whose picture was chosen may have been deleted since.
+        pages = {p.get("id") for p in draft["layout"].get("pages") or []}
+        looks = draft.get("looks") or {}
+        looks = {**looks, "rooms": {r: k for r, k in (looks.get("rooms") or {}).items() if r in pages}}
+        self._check_looks(looks, draft["layout"])
         saved = self.save_layout(panel_id, draft["layout"])
+        self.save_looks(panel_id, looks, True)
         self.delete_draft(panel_id)
         return saved
 
@@ -793,13 +868,16 @@ class Store:
             overrides["screensaver"] = {**(overrides.get("screensaver") or {}), **display["screensaver"]}
         return self.save_panel_config(panel_id, {**doc, "overrides": overrides})
 
-    def save_from_panel(self, panel_id: str, layout: dict, pin: str | None, known: set[str] | None = None) -> dict:
+    def save_from_panel(self, panel_id: str, layout: dict, pin: str | None, known: set[str] | None = None,
+                        looks: dict | None = None, members: set[str] = frozenset()) -> dict:
         """A layout edited on the panel: only changes the role may make (access.py), and only
         devices HA has ([known]: every entity HA has now; None when HA cannot say, then not
         checked). A panel with no layout yet is checked as an edit of an empty one, and keeps
         only HA's devices: a panel moved from another HA brings none of that one's. An edit
         begun on an older version than the stored one (the designer sent one meanwhile) is
-        refused: LayoutConflict, nothing of the newer one lost."""
+        refused: LayoutConflict, nothing of the newer one lost.
+        [looks]: those chosen with it (save_looks), of this panel's devices, [members] of its Home
+        Assistant groups among them, and rooms."""
         current = self.get_layout(panel_id)
         sent = layout.get("version")
         if current is not None and isinstance(sent, int) and sent < current.get("version", 0):
@@ -818,10 +896,22 @@ class Store:
         eff = self.effective_config(panel_id)
         allowed = {a["package"] for a in eff.get("apps", [])}
         sources = set(eff.get("sources", {}).values())
-        check_panel_edit(base, edited, role_caps(eff, self.role_for(panel_id, pin)), allowed, sources)
+        caps = role_caps(eff, self.role_for(panel_id, pin))
+        check_panel_edit(base, edited, caps, allowed, sources)
+        self._check_looks(looks, edited)
+        looks = looks or {}
+        if looks.get("devices") and not caps & {"edit_cards", "devices"}:
+            raise EditRefused("changing a device's look is not allowed on this panel")
+        foreign = set(looks.get("devices") or {}) - layout_entities(edited) - members
+        if foreign:
+            raise EditRefused(f"not on this panel: {', '.join(sorted(foreign)[:5])}")
+        if looks.get("rooms") and "rooms" not in caps:
+            raise EditRefused("changing a room's picture needs the rooms permission")
         if known is not None:
             new = layout_entities(edited) - layout_entities(base)
             missing = sorted(new - known)
             if missing:
                 raise EditRefused(f"not in this Home Assistant: {', '.join(missing[:5])}")
-        return self.save_layout(panel_id, layout)
+        saved = self.save_layout(panel_id, layout)
+        self.save_looks(panel_id, looks, "project" in caps)
+        return saved

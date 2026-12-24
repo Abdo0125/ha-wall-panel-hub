@@ -251,9 +251,9 @@ async def _keep_assets(request: web.Request, handler):
     return response
 
 
-# Set one by one (store.name_floor, store.set_room_icon), never by the page's forms: a form's save
+# Set one by one (store.name_floor, store.set_room_icon, store.save_looks), never by the page's forms: a form's save
 # keeps them.
-FLOOR_KEYS = ("floor_names", "floor_icons", "room_icons")
+FLOOR_KEYS = ("floor_names", "floor_icons", "room_icons", "room_pictures")
 
 
 def _with_floors(sent: dict | None, before: dict | None) -> dict:
@@ -358,7 +358,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     async def put_draft(request: web.Request):
         pid = _panel(request)
         body = await request.json()
-        store.save_draft(pid, body["layout"], body.get("base_version"))
+        store.save_draft(pid, body["layout"], body.get("base_version"), body.get("looks"))
         return web.json_response({"ok": True})
 
     async def delete_draft(request: web.Request):
@@ -368,6 +368,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     async def send_draft(request: web.Request):
         pid = _panel(request)
         force = bool((await request.json()).get("force")) if request.can_read_body else False
+        looks = bool((store.get_draft(pid) or {}).get("looks"))
         try:
             saved = store.send_draft(pid, force=force)
         except KeyError:
@@ -379,6 +380,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             return web.json_response({"conflict": True, "current": e.current}, status=409)
         log.info("panel %s layout saved from the designer: %s", pid, layout_summary(saved))
         await gateway.notify_layout(pid)
+        if looks:
+            await gateway.notify_config()
         return web.json_response({"version": saved["version"], "online": gateway.online(pid)})
 
     async def overview(_):

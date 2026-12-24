@@ -282,7 +282,7 @@ const S = {
   catalog: { floors: [], areas: [], entities: [] },
   catalogError: null,
   editor: {},          // pid -> { sent, draft, area_id, online }
-  work: {},            // pid -> { layout, base, unsent, undo, redo }
+  work: {},            // pid -> { layout, looks, base, unsent, undo, redo }
   configs: {},         // pid -> { config, effective }
   view: { kind: "home" },  // home | panels | pair | panel {pid, tab} | project {tab}
   page: -1,            // my dashboard (DASH), as the panel opens
@@ -311,6 +311,69 @@ const WIDGETS = [
   { card: "widget.power", icon: "mdi:flash", size: "2x2", source: "power", domain: "sensor", deviceClass: "power", units: ["W", "kW"] },
 ];
 
+// ---------- how a device looks on its cards (docs/looks-plan.md; the hub's side is looks.py, the
+// panel's layout/Looks.kt): one look each, kept by the project, the same on every card about that
+// device alone and in every group it is in. A card with a look of its own keeps it, and so does a
+// card of several devices: it never gives it to them. ----------
+
+// These show something else than a device.
+const APART = ["widget", "room", "app"];
+// The option that holds a card's picture.
+const pictureOption = (kind) => ({ light: "fixture", cover: "cover_type" }[kind] || "picture");
+// The device a card is about alone, as its own kind of card; null for any other card.
+function lookDevice(c) {
+  const kind = kindOfCard(c.card);
+  return c.entities?.length === 1 && !APART.includes(kind) && kindOf(c.entities[0]) === kind ? c.entities[0] : null;
+}
+// The look a card holds: {icon, picture, drawn}, those it has; null for none.
+function lookOf(c) {
+  const all = { icon: c.icon, picture: c.options?.[pictureOption(kindOfCard(c.card))], drawn: c.options?.cover_look === "drawn" };
+  const look = Object.fromEntries(Object.entries(all).filter(([, v]) => v));
+  return Object.keys(look).length ? look : null;
+}
+// A copy of the card with this look, null for none.
+function withLook(c, look) {
+  const picture = pictureOption(kindOfCard(c.card));
+  const { icon: _icon, options: before, ...out } = c;
+  const options = Object.fromEntries(Object.entries(before || {}).filter(([k]) => k !== picture && k !== "cover_look"));
+  if (look?.picture) options[picture] = look.picture;
+  if (look?.drawn) options.cover_look = "drawn";
+  if (look?.icon) out.icon = look.icon;
+  if (Object.keys(options).length) out.options = options;
+  return out;
+}
+const sameLook = (a, b) => ["icon", "picture", "drawn"].every((k) => (a?.[k] || null) === (b?.[k] || null));
+// A device's look, the one chosen here and not sent yet over the project's; null for its automatic one.
+function deviceLook(id) {
+  const chosen = W()?.looks?.devices;
+  if (chosen && id in chosen) return chosen[id];
+  const d = devices()[id] || {};
+  const look = Object.fromEntries(["icon", "picture", "drawn"].filter((k) => d[k]).map((k) => [k, d[k]]));
+  return Object.keys(look).length ? look : null;
+}
+// The card with this device's look, unless it has one of its own.
+const wearing = (c, id) => { const look = id && !lookOf(c) && deviceLook(id); return look ? withLook(c, look) : c; };
+// The card as it is drawn: one device's with that device's look.
+const dressed = (c) => wearing(c, lookDevice(c));
+// Within [change]: a device's look, null for its automatic one.
+function setDeviceLook(id, look) {
+  const w = W();
+  w.looks.devices[id] = look;
+}
+// [changed], the card as its settings show it, as it is kept: a look chosen is its device's where it
+// is meant everywhere, else the card's own. The device's look is never left on the card: not by
+// another change, nor on a card of another shape or of more devices.
+function worn(stored, changed, everywhere) {
+  const own = lookOf(stored), id = lookDevice(stored), look = id ? deviceLook(id) : null;
+  const same = changed.card !== stored.card || JSON.stringify(changed.entities) !== JSON.stringify(stored.entities) || sameLook(lookOf(changed), own || look);
+  if (same) return { card: own ? changed : withLook(changed, null) };
+  return everywhere ? { card: withLook(changed, null), id, look: lookOf(changed) } : { card: changed };
+}
+// Whether a look chosen in the selected card's settings is its device's on every card, or this card's alone.
+let lookScope = {};
+const scopeKey = (c) => `${S.view.pid} ${S.page} ${c.id}`;
+const lookEverywhere = (c) => (lookScope.of === scopeKey(c) ? lookScope.all : !lookOf(c));
+
 // A device as the panels show it: the project's name, type and icon over HA's.
 function device(id) {
   const e = entities()[id];
@@ -319,7 +382,7 @@ function device(id) {
     id,
     name: d.name || e?.name || id,
     type: d.type || e?.device_class || null,
-    icon: d.icon || (e?.icon && e.icon.startsWith("mdi:") ? e.icon : null),
+    icon: deviceLook(id)?.icon || (e?.icon && e.icon.startsWith("mdi:") ? e.icon : null),
     area: e?.area_id || null,
     known: !!e,
     // What it can do, as the hub says: the drawing here follows it.
@@ -373,6 +436,7 @@ const fixtureNamed = (name) => FIXTURES.order.find((k) => (FIXTURES.fixtures[k].
 // then HA's icon for the light, else the fitting its name suggests. A group's: what its own name
 // says, else the fitting all its lights have, else the first light's that says what it is.
 function fixtureOf(c) {
+  c = dressed(c);
   if (!FIXTURES || kindOfCard(c.card) !== "light" || !c.entities.length || c.icon) return null;
   const chosen = c.options?.fixture;
   if (FIXTURES.fixtures[chosen] || FIXTURES.renders?.pictures[chosen]) return chosen;
@@ -392,14 +456,56 @@ function fixturePicture(key, size) {
     style: { width: size, height: size, objectFit: "contain" } });
 }
 
-// A room picture card's look, as the panel shows it: HA's picture of the room, else its kind's
-// (assets/panel/rooms; the hub says the kind), by the panel's theme. {} for a card with none.
+// A room picture card's look, as the panel shows it: the picture chosen for the room, else HA's of
+// it, else its kind's (assets/panel/rooms; the hub says the kind), by the panel's theme. {} for a card with none.
 function roomLook(type, id) {
   if (type !== "room.card" || !id) return { cls: "", image: "" };
+  return roomPictureLook(id, roomPicture(id));
+}
+const effective = () => S.configs[S.view.pid]?.effective || {};
+// The picture chosen for a room, here or before; null for the automatic one.
+function roomPicture(id) {
+  const chosen = W()?.looks?.rooms;
+  return (chosen && id in chosen ? chosen[id] : effective().room_pictures?.[id]) || null;
+}
+// What a room can be, each with its picture (room_menu.KINDS in the hub).
+const roomKinds = () => (MENU?.picker || []).filter((k) => MENU.rooms[k].words || k === "other");
+function roomPictureLook(id, kind) {
   const own = S.catalog.areas.find((x) => x.id === id)?.picture;
-  if (own) return { cls: "pic", image: `url("api/editor/area_picture/${enc(id)}?v=${enc(own)}")` };
-  const eff = S.configs[S.view.pid]?.effective || {}, light = eff.theme !== "dark";
-  return { cls: light ? "pic day" : "pic", image: `url("${ASSETS}rooms/${eff.room_kinds?.[id] || "other"}_${light ? "light" : "dark"}.webp")` };
+  if (!kind && own) return { cls: "pic", image: `url("api/editor/area_picture/${enc(id)}?v=${enc(own)}")` };
+  const eff = effective(), light = eff.theme !== "dark";
+  // Automatic where one was chosen: by the room's icon.
+  const by = eff.room_pictures?.[id] ? eff.room_icons?.[id] : eff.room_kinds?.[id];
+  const shown = kind || (roomKinds().includes(by) ? by : "other");
+  return { cls: light ? "pic day" : "pic", image: `url("${ASSETS}rooms/${shown}_${light ? "light" : "dark"}.webp")` };
+}
+// A room's picture with its name, and a window to choose another; [done] after a choice.
+function roomPictureField(id, done) {
+  const kind = roomPicture(id);
+  const name = (k) => (k ? MENU.rooms[k].names[LANG] : t("Automatic"));
+  const thumb = (k) => el("span", { class: "thumb", style: { backgroundImage: roomPictureLook(id, k).image } });
+  const pick = (k) => {
+    change(() => {
+      const rooms = W().looks.rooms;
+      if (k === (effective().room_pictures?.[id] || null)) delete rooms[id]; else rooms[id] = k;
+    });
+    done?.();
+  };
+  const open = () => {
+    const close = () => layer.remove();
+    const layer = el("div", { class: "iconlayer", onclick: (e) => { if (e.target === layer) close(); },
+      onkeydown: (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } } },
+    el("div", { class: "iconbox" },
+      el("div", { class: "row", style: { flexWrap: "nowrap" } }, el("h3", { style: { margin: 0 } }, t("Room picture")), el("span", { class: "spacer" }),
+        el("button", { type: "button", onclick: close }, t("Cancel"))),
+      el("div", { class: "icongrid rooms" }, [null, ...roomKinds()].map((k) => el("button", { type: "button", class: k === kind ? "on" : "", "aria-pressed": String(k === kind),
+        onclick: () => { close(); if (k !== kind) pick(k); } }, thumb(k), el("span", {}, name(k)))))));
+    document.body.append(layer);
+    layer.querySelector(".on")?.focus();
+  };
+  return field(t("Room picture"), el("div", {},
+    el("button", { type: "button", class: "roompic", onclick: open }, thumb(kind), el("b", { class: "grow" }, name(kind)), icon("mdi:pencil-outline")),
+    el("div", { class: "note" }, t("Automatic: Home Assistant's picture if it has one, else by the room's name"))));
 }
 
 // A device's picture, or null for none.
@@ -435,20 +541,34 @@ function switchPicture(c) {
 const SOUNDBARS = ["soundbar", "sound bar", "playbar", "playbase", "beam", "ساوند", "barre de son", "barra de sonido", "تلفاز", "تلفزيون"];
 function speakerPicture(c) {
   // A group's: the one chosen for all its speakers when it is the same.
-  const members = membersOf(c), chosen = members && new Set(members.map((id) => c.options?.speaker_pictures?.[id]));
-  if (members) return (chosen.size === 1 && [...chosen][0]) || "speaker";
+  if (membersOf(c)) return lookedAlike(c) || "speaker";
   const d = device(c.entities[0] || ""), name = (c.label || d?.name || "").toLowerCase();
   return d?.type === "tv" || SOUNDBARS.some((w) => name.includes(w)) || /\btv\b/.test(name) ? "soundbar" : "speaker";
 }
-// One of a group's speakers as a card of its own, with the picture chosen for it.
-const speakerOf = (c, id) => ({ card: "media", entities: [id], options: { picture: c.options?.speaker_pictures?.[id] } });
+// The picture every device of a group was given, when it is the same.
+function lookedAlike(c) {
+  const members = membersOf(c) && readMembers(c);
+  const all = new Set((members || []).map((id) => c.options?.speaker_pictures?.[id] || deviceLook(id)?.picture));
+  return (all.size === 1 && [...all][0]) || null;
+}
+// One of a group's devices as a card of its own, with its own look: never the group's. A speaker's
+// picture kept on the card by an older panel app goes first.
+function memberOf(c, id) {
+  const one = { card: R.kinds[kindOf(id)]?.default || kindOfCard(c.card), entities: [id] };
+  const picture = c.options?.speaker_pictures?.[id];
+  return dressed(picture ? { ...one, options: { picture } } : one);
+}
 // The 3D picture a card that is no light shows, as the panel picks it: what was chosen, else
 // a cover's type or the device's own.
 function deviceOf(c) {
   const kind = kindOfCard(c.card);
+  // A group of covers with no look of its own: as its first cover.
+  const covers = kind === "cover" && ((membersOf(c) && readMembers(c).length === membersOf(c).length ? readMembers(c) : c.entities)[0] || "");
+  c = covers && !lookDevice(c) ? wearing(c, covers) : dressed(c);
   if (c.icon) return null;
   if (kind !== "cover") {
     if (c.options?.picture) return c.options.picture;
+    if (kind !== "light" && lookedAlike(c)) return lookedAlike(c);
     const id = c.entities[0] || "", type = c.entities.length > 1 ? sharedBy(c.entities, (x) => device(x).type) : device(id)?.type;
     return { lock: "lock", fan: "fan", climate: "ac", switch: kind === "switch" ? switchPicture(c) : null,
       media: kind === "media" && c.entities.length ? speakerPicture(c) : null,
@@ -456,8 +576,7 @@ function deviceOf(c) {
   }
   const type = c.options?.cover_type;
   if (c.options?.cover_look === "drawn" && (!type || COVERS_DRAWN.includes(type))) return null;
-  // A group's: its first cover's.
-  const own = device((membersOf(c) && readMembers(c).length === membersOf(c).length ? readMembers(c) : c.entities)[0] || "")?.type;
+  const own = device(covers)?.type;
   return type || (DEVICES?.devices[own] ? own : "shutter");
 }
 
@@ -484,6 +603,7 @@ function cardGlyph(c, attrs = {}) {
 }
 
 function cardIcon(c) {
+  c = dressed(c);
   if (c.icon) return c.icon;
   const kind = kindOfCard(c.card);
   if (kind === "room") return L()?.pages.find((p) => p.id === c.options?.page)?.icon || "mdi:floor-plan";
@@ -586,8 +706,8 @@ async function loadEditor() {
   for (const p of r.body.panels) {
     S.editor[p.id] = p;
     if (S.work[p.id]?.unsent) continue;  // keep edits in progress
-    if (p.draft) S.work[p.id] = { layout: p.draft.layout, base: p.draft.base_version, unsent: true, undo: [], redo: [] };
-    else S.work[p.id] = { layout: p.sent ? clone(p.sent) : { schema: 5, version: 1, pages: [] }, base: p.sent ? p.sent.version : null, unsent: false, undo: [], redo: [] };
+    if (p.draft) S.work[p.id] = { layout: p.draft.layout, looks: { devices: {}, rooms: {}, ...p.draft.looks }, base: p.draft.base_version, unsent: true, undo: [], redo: [] };
+    else S.work[p.id] = { layout: p.sent ? clone(p.sent) : { schema: 5, version: 1, pages: [] }, looks: { devices: {}, rooms: {} }, base: p.sent ? p.sent.version : null, unsent: false, undo: [], redo: [] };
   }
 }
 
@@ -619,11 +739,14 @@ function afterPress(fn) {
   if (!pressing) fn();
   else for (const over of ["pointerup", "pointercancel"]) document.addEventListener(over, () => setTimeout(fn), { once: true, capture: true });
 }
+// The layout and the looks chosen with it, as one step to undo.
+const kept = (w) => JSON.stringify([w.layout, w.looks]);
+const back = (w, step) => { [w.layout, w.looks] = JSON.parse(step); lookScope = {}; };
 // [typed]: from a field left by typing (see afterPress).
 function change(fn, typed) {
   const w = W();
   if (!w) return;
-  w.undo.push(JSON.stringify(w.layout));
+  w.undo.push(kept(w));
   if (w.undo.length > 100) w.undo.shift();
   w.redo = [];
   fn(w.layout);
@@ -639,21 +762,21 @@ function scheduleSave(pid) {
 }
 async function saveDraft(pid) {
   const w = S.work[pid];
-  await put(`api/editor/panels/${enc(pid)}/draft`, { layout: w.layout, base_version: w.base });
+  await put(`api/editor/panels/${enc(pid)}/draft`, { layout: w.layout, base_version: w.base, looks: w.looks });
 }
 function undo() {
   const w = W();
   if (!w?.undo.length) return;
-  w.redo.push(JSON.stringify(w.layout));
-  w.layout = JSON.parse(w.undo.pop());
+  w.redo.push(kept(w));
+  back(w, w.undo.pop());
   w.count = Math.max(0, (w.count || 0) - 1);
   w.unsent = true; scheduleSave(S.view.pid); render();
 }
 function redo() {
   const w = W();
   if (!w?.redo.length) return;
-  w.undo.push(JSON.stringify(w.layout));
-  w.layout = JSON.parse(w.redo.pop());
+  w.undo.push(kept(w));
+  back(w, w.redo.pop());
   w.count = (w.count || 0) + 1;
   w.unsent = true; scheduleSave(S.view.pid); render();
 }
@@ -699,7 +822,8 @@ async function send(force) {
   if (!r.ok) { alert(t("The hub refused the layout: ") + (r.body?.error || r.status)); return; }
   S.work[pid].unsent = false;
   S.work[pid].count = 0;
-  await loadEditor();
+  // The looks chosen are the project's now.
+  await Promise.all([loadEditor(), loadSite(), loadConfig(pid)]);
   toast(r.body.online ? t("Sent and applied on the panel.") : t("Sent. The panel is offline and will get it when it connects."));
   render();
 }
@@ -805,7 +929,8 @@ async function openPanel(pid, tab = "design") {
   S.view = { kind: "panel", pid, tab };
   // The panel's home page first, as on the panel.
   S.page = DASH; S.sel = null; S.menu = false; S.floorTab = "";
-  if (!S.configs[pid]) await loadConfig(pid);
+  // The devices' looks too: a panel may have changed them meanwhile.
+  await Promise.all([S.configs[pid] ? null : loadConfig(pid), loadSite()]);
   render();
 }
 
@@ -1192,8 +1317,7 @@ function renderDesign(view) {
 // strip one unit high, which has no room for them.
 function groupMarks(c, pl, ids) {
   const card = kindOfCard(c.card);
-  const one = (id) => card === "media" ? speakerOf(c, id) : { card, entities: [id], options: { cover_look: c.options?.cover_look } };
-  const picture = (id) => cardGlyph(one(id), { style: { fontSize: "10px" } });
+  const picture = (id) => cardGlyph(memberOf(c, id), { style: { fontSize: "10px" } });
   const more = (n) => el("span", { class: "more" }, `\u2066+${n}\u2069`);
   const some = (cls, room, draw) => {
     const shown = ids.length > room ? room - 1 : ids.length;
@@ -1227,7 +1351,9 @@ function cardCell(pl, page) {
   const small = pl.h <= 2;
   // Its picture fills the card, as on the panel (ui/DeviceCard.kt): over its name, or beside it where the card is wide.
   const shown = deviceOf(c) || fixtureOf(c);
-  const pictured = kindOfCard(c.card) !== "climate" && shown && (devicePicture(deviceOf(c), "100%") || fixturePicture(shown, "100%"));
+  const pictured = kindOfCard(c.card) !== "climate" && shown && (devicePicture(deviceOf(c), "100%") || fixturePicture(shown, "100%"))
+    // A light with an icon chosen for it: that, as large.
+    || (lamp && dressed(c).icon ? icon(dressed(c).icon, { style: { fontSize: `${Math.min(pl.w, pl.h) * 9 + 26}px` } }) : null);
   const cls = ["cell", "card", pictured ? "pictured" : lamp ? "lamp" : "", pictured && pl.w >= 2 * pl.h ? "across" : "", wide ? "wide" : "", tall ? "tall" : "", dial ? "big" : "",
     tiny ? "tiny" : "", small ? "small" : "", tiny && !wide && pl.w >= 2 ? "row" : "", S.sel === index ? "selected" : "", known ? "" : "missing"].join(" ");
   const members = membersOf(c);
@@ -1514,14 +1640,22 @@ const ICON_OPTIONS = ["fixture", "picture", "speaker_pictures"];
 // what few need. Nothing is behind another button.
 function inspector(page) {
   const index = S.sel;
-  const c = page.cards[index];
+  // As the panel shows it, with its device's look; what is changed is kept by the rule of [worn].
+  const stored = page.cards[index];
+  const c = clone(dressed(stored));
+  const everywhere = lookEverywhere(stored);
   const spec = R.cards[c.card] || { sizes: [], options: {} };
   const kind = kindOfCard(c.card);
   const d = c.entities[0] ? device(c.entities[0]) : null;
   const got = offeredFor(c);
   const offered = got || {};
   // My dashboard, not customized yet, is saved with this card as it is changed.
-  const edit = (fn, typed) => change((l) => { const cards = pageCards(l); fn(); cards[index] = c; }, typed);
+  const edit = (fn, typed) => change((l) => { const cards = pageCards(l);
+    fn();
+    const r = worn(stored, c, everywhere);
+    if (r.id) setDeviceLook(r.id, r.look);
+    cards[index] = r.card;
+  }, typed);
   const section = (name, ...rows) => rows.flat().some(Boolean) ? el("section", {}, el("h4", {}, name), ...rows) : null;
   const options = Object.entries(spec.options || {}).filter(([key]) => key in offered && !ICON_OPTIONS.includes(key));
   const rows = (keys) => options.filter(([key]) => keys(key)).map(([key, opt]) => optionField(c, key, opt, offered, edit));
@@ -1534,8 +1668,11 @@ function inspector(page) {
       el("button", { class: "undo danger", title: t("Delete card"), "aria-label": t("Delete card"), onclick: () => change((l) => { pageCards(l).splice(index, 1); S.sel = null; }) }, icon("mdi:delete-outline"))),
     field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
       onchange: (e) => { const v = e.target.value.trim(); edit(() => { v ? c.label = v : delete c.label; }, true); } })),
-    cardIconField(c, offered, edit),
-    offered.speaker_pictures && membersOf(c) ? speakerPicturesField(c, offered.speaker_pictures, edit) : null,
+    // A room's picture card shows its picture, never an icon.
+    c.card === "room.card" ? null : cardIconField(c, offered, edit),
+    lookScopeField(stored, index, everywhere),
+    memberIconsField(stored, index, offered),
+    kind === "room" && L().pages.some((p) => p.id === c.options?.page) ? roomPictureField(c.options.page) : null,
     section(t("Look"),
       variants.length > 1 ? optionRow(t("Shape"), null, chips(variants.map((v) => [v, SHAPES[v] || v]), c.card, (v) => edit(() => setCardType(c, v)))) : null,
       rows((key) => LOOK_OPTIONS.has(key))),
@@ -1546,7 +1683,7 @@ function inspector(page) {
       // Only a card that acts on its device has something to confirm, as on the panel.
       NO_ACTION.has(kind) ? null : optionRow(t("Ask before acting"), null, chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
         (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
-      moveField(c, kind)));
+      moveField(stored, kind)));
 }
 
 // Its size: those its shape offers, and any width and height when it is free.
@@ -2039,51 +2176,88 @@ function picturePicker(light, keys, current, onPick, start = "") {
 // Where the 3D pictures open for a card, while the one it shows is there, as on the panel (PICTURE_CATEGORY in ui/CardSettings.kt).
 const PICTURE_CATEGORY = { media: "me" };
 
-// The speakers of a group, each with its picture: a touch on one picks another.
-function speakerPicturesField(c, offered, edit) {
-  const put = (id, k) => edit(() => {
-    const all = { ...(c.options?.speaker_pictures || {}) };
-    if (k) all[id] = k; else delete all[id];
-    c.options = { ...(c.options || {}), speaker_pictures: all };
-    if (!Object.keys(all).length) delete c.options.speaker_pictures;
-    if (!Object.keys(c.options).length) delete c.options;
-  });
-  return field(OPTION_NAMES.speaker_pictures, el("div", { class: "speakers" }, membersOf(c).map((id) => {
-    const shown = deviceOf(speakerOf(c, id));
-    return el("div", { class: "speaker" },
-      el("button", { type: "button", title: pictureName(shown), onclick: () => picturePicker(false, offered.values, shown, (k) => put(id, k), PICTURE_CATEGORY.media) },
-        devicePicture(shown, "44px") || icon("mdi:speaker"),
-        el("span", { class: "grow" }, el("span", {}, device(id)?.name || id), el("small", { class: "muted" }, pictureName(shown))),
-        icon("mdi:pencil-outline")),
-      c.options?.speaker_pictures?.[id] ? el("button", { type: "button", title: t("Default"), onclick: () => put(id, null) }, icon("mdi:restore")) : null);
-  })));
+// Under a card's icon: whether the one chosen shows on every card of the device or on this one alone;
+// a group's is its own.
+function lookScopeField(stored, index, everywhere) {
+  const kind = kindOfCard(stored.card), id = lookDevice(stored);
+  if (APART.includes(kind)) return null;
+  if (!id) return stored.entities.length > 1 ? el("div", { class: "note" }, t("The group's icon only: its devices keep theirs")) : null;
+  const pick = (all) => {
+    if (all === everywhere) return;
+    const own = lookOf(stored);
+    // What this card has becomes the device's.
+    if (all && own) change((l) => { setDeviceLook(id, own); pageCards(l)[index] = withLook(stored, null); });
+    lookScope = { of: scopeKey(stored), all };
+    render();
+  };
+  return el("div", { class: "lookscope" },
+    chips([[true, t("Everywhere")], [false, t("This card only")]], everywhere, pick),
+    el("div", { class: "note" }, everywhere ? t("The device has this icon in its room, on my dashboard, in its groups and on every panel")
+      : t("This icon is this card's alone; elsewhere the device keeps its own")));
+}
+
+// A group's devices, each with its icon: a touch on one shows what it can be changed to, everywhere.
+let memberOpen = "";
+function memberIconsField(stored, index, offered) {
+  const kind = kindOfCard(stored.card);
+  const ids = APART.includes(kind) ? null : membersOf(stored)?.filter((id) => R.cards[R.kinds[kindOf(id)]?.default]?.options?.[pictureOption(kindOf(id))]);
+  if (!ids?.length) return null;
+  return field(t("The devices' icons"), el("div", { class: "speakers" },
+    el("div", { class: "note" }, t("Tap a device to change its icon everywhere")),
+    ids.map((id) => {
+      const one = clone(memberOf(stored, id)), key = `${scopeKey(stored)} ${id}`, open = memberOpen === key;
+      const options = R.cards[one.card].options;
+      const mine = kindOf(id) === kind ? offered : {};
+      const edit = (fn) => change((l) => {
+        fn();
+        setDeviceLook(id, lookOf(one));
+        // One kept on the card by an older panel app would hide it.
+        const { [id]: old, ...rest } = stored.options?.speaker_pictures || {};
+        if (old) {
+          const { speaker_pictures: _all, ...others } = stored.options;
+          pageCards(l)[index] = { ...stored, options: Object.keys(rest).length ? { ...others, speaker_pictures: rest } : others };
+        }
+      });
+      return el("div", {},
+        el("div", { class: "speaker" }, el("button", { type: "button", "aria-expanded": String(open), onclick: () => { memberOpen = open ? "" : key; render(); } },
+          el("span", { class: "mpic" }, cardGlyph(one, { style: { fontSize: "17px" } })),
+          el("span", { class: "grow" }, el("span", {}, device(id).name), el("small", { class: "muted" }, lookCaption(one))),
+          icon(open ? "mdi:chevron-up" : "mdi:pencil-outline"))),
+        open ? iconChoices(one, { ...options, ...mine }, edit) : null);
+    })));
 }
 
 // A card's icon: its picture large with its name, and what it can be changed to: a 3D picture,
 // a cover's own drawing, or an icon of Home Assistant's.
 const ICON_CATEGORY = { light: "light", cover: "cover", climate: "climate", fan: "climate", media: "media", lock: "security", switch: "power" };
-function cardIconField(c, offered, edit) {
-  const kind = kindOfCard(c.card);
-  const key = kind === "light" ? "fixture" : kind === "cover" ? "cover_type" : "picture";
+// The picture a card shows, by its key; null for an icon or a drawing.
+function shownPicture(c) {
+  const fitting = fixtureOf(c);
+  return deviceOf(c) || (fitting && (FIXTURES.renders.pictures[fitting] ? fitting : FIXTURES.renders.shows[fitting])) || null;
+}
+const isDrawn = (c) => kindOfCard(c.card) === "cover" && !c.icon && !shownPicture(c);
+function lookCaption(c) {
+  const shown = shownPicture(c);
+  return shown ? `${t("3D")} · ${pictureName(shown)}` : isDrawn(c) ? t("Current drawing") : `Home Assistant · ${cardIcon(c).replace("mdi:", "")}`;
+}
+function iconChoices(c, offered, edit) {
+  const kind = kindOfCard(c.card), key = pictureOption(kind);
   const put = (name, v) => { c.options = { ...(c.options || {}), [name]: v }; };
   const drop = (name) => { if (c.options) { delete c.options[name]; if (!Object.keys(c.options).length) delete c.options; } };
-  const fitting = fixtureOf(c);
-  const shown = deviceOf(c) || (fitting && (FIXTURES.renders.pictures[fitting] ? fitting : FIXTURES.renders.shows[fitting]));
-  const drawn = kind === "cover" && !c.icon && !shown;
-  const caption = shown ? `${t("3D")} · ${pictureName(shown)}` : drawn ? t("Current drawing") : `Home Assistant · ${cardIcon(c).replace("mdi:", "")}`;
-  const chosen = c.icon || c.options?.[key] || c.options?.cover_look;
+  const shown = shownPicture(c), drawn = isDrawn(c);
+  return el("div", { class: "chips" },
+    offered[key] ? el("span", { class: "chip" + (shown ? " on" : ""), onclick: () => picturePicker(kind === "light", offered[key].values, shown,
+      (k) => edit(() => { delete c.icon; drop("cover_look"); put(key, k); }), PICTURE_CATEGORY[kind]) }, icon("mdi:cube-outline"), t("3D")) : null,
+    offered.cover_look ? el("span", { class: "chip" + (drawn ? " on" : ""), onclick: () => edit(() => { delete c.icon; put("cover_look", "drawn"); }) },
+      icon("mdi:shape-outline"), t("Current drawing")) : null,
+    el("span", { class: "chip" + (c.icon ? " on" : ""), onclick: () => iconPicker(c.icon, (v) => edit(() => { c.icon = v; }), ICON_CATEGORY[kind]) },
+      icon("mdi:home-assistant"), t("Home Assistant icons")),
+    lookOf(c) ? el("span", { class: "chip", onclick: () => edit(() => { delete c.icon; drop(key); drop("cover_look"); }) }, icon("mdi:restore"), t("Default")) : null);
+}
+function cardIconField(c, offered, edit) {
   return el("div", { class: "cardicon" },
     el("div", { class: "big" }, cardGlyph(c, { style: { fontSize: "46px" } })),
-    el("div", { class: "grow" },
-      el("div", { class: "muted" }, caption),
-      el("div", { class: "chips" },
-        offered[key] ? el("span", { class: "chip" + (shown ? " on" : ""), onclick: () => picturePicker(kind === "light", offered[key].values, shown,
-          (k) => edit(() => { delete c.icon; drop("cover_look"); put(key, k); }), PICTURE_CATEGORY[kind]) }, icon("mdi:cube-outline"), t("3D")) : null,
-        offered.cover_look ? el("span", { class: "chip" + (drawn ? " on" : ""), onclick: () => edit(() => { delete c.icon; put("cover_look", "drawn"); }) },
-          icon("mdi:shape-outline"), t("Current drawing")) : null,
-        el("span", { class: "chip" + (c.icon ? " on" : ""), onclick: () => iconPicker(c.icon, (v) => edit(() => { c.icon = v; }), ICON_CATEGORY[kind]) },
-          icon("mdi:home-assistant"), t("Home Assistant icons")),
-        chosen ? el("span", { class: "chip", onclick: () => edit(() => { delete c.icon; drop(key); drop("cover_look"); }) }, icon("mdi:restore"), t("Default")) : null)));
+    el("div", { class: "grow" }, el("div", { class: "muted" }, lookCaption(c)), iconChoices(c, offered, edit)));
 }
 
 // The icon picker: the icons a home needs by category (schema/icons.json, as on the panel), a
@@ -2633,6 +2807,7 @@ function roomTileSheet(i, floorId) {
     isAlso ? el("p", { class: "muted" }, t("Shown here too. Its floor: {0}", ownFloor || "—")) : null,
     field(t("Name"), el("input", { value: p.title, onchange: (e) => { const v = e.target.value.trim(); if (v) edit((lay) => { lay.pages[i].title = v; }); } })),
     field(t("Icon"), iconInput(p.icon, "mdi:floor-plan", (v) => edit((lay) => { v && validIcon(v) ? lay.pages[i].icon = v : delete lay.pages[i].icon; }))),
+    roomPictureField(p.id, () => roomTileSheet(i, floorId)),
     field(t("Its card in the rooms menu"), chips([["room.card", t("Room picture")], ["room.summary", t("Details")]], shape,
       (v) => edit((lay) => setTile(lay, g, i, { card: v, size: v === "room.summary" && !["2x2", "4x2"].includes(size) ? "4x2" : size })))),
     shape === "room.card" ? freeSizeFields(size, (v) => edit((lay) => setTile(lay, g, i, { size: v })), R.cards["room.card"]?.min_size)

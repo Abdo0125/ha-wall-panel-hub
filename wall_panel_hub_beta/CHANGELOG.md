@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.98.0
+
+Carries the panel app 0.108.0: one icon for each device everywhere, and a picture you choose for each room.
+Update the add-on first, then the app.
+
+- A device has one look (an icon, a 3D picture, or a cover's drawing): change it on one card and it changes in
+  its room, on My dashboard, in the groups it is in and on every panel. Nothing is written to Home Assistant.
+- Under Change icon: Everywhere, or This card only, which leaves the device as it is elsewhere.
+- A group's icon is its own and never changes its devices'. In a group's settings, tap a device to change its
+  icon everywhere.
+- Room picture: choose any of the 17 pictures for a room, or Automatic (Home Assistant's picture if it has one,
+  else by the room's name). It is apart from the room's icon in the menu. On the panel: edit mode, the room's
+  pencil or its card. In the add-on: the room's pencil or its card.
+- Cards from before that showed one device differently are made one, once: the look of its card in its room
+  stays, else the icon set in Device types, else its card on My dashboard. The add-on's log names each card
+  that changed.
+- A light with no icon chosen no longer takes the picture chosen for its group.
+
 ## 0.97.1
 
 Carries the panel app 0.107.0, the same as before. Fixes panels shown as up to date while the add-on had not

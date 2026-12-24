@@ -20,6 +20,10 @@ serves (docs/audit-10-compat.md).
 
 What a device can do is the hub's to say (catalog.features): it goes with each state to the panels,
 and what a card's settings offer comes from cards.offered_options.
+
+A device's look is the project's (looks.py), in the configuration. An app that knows it says "looks" in
+wallpanel/layout/subscribe, and sends those chosen beside the layout it saves; an older one gets and
+sends them on the cards.
 """
 
 import asyncio
@@ -37,6 +41,7 @@ from . import packages
 from .packages import ABI as APK_ABI
 from .app_updates import AppUpdates
 from .intercom import DOMAIN, networks
+from .looks import dress, undress
 from . import relay as sound
 from . import door_open
 from .access import EditRefused, role_caps
@@ -211,6 +216,8 @@ class PanelConnection:
         self.package_subs: set[int] = set()
         # Layout format the panel's app reads, until it says.
         self.schema = SCHEMA
+        # Its app takes a device's look from the configuration (looks.py); an older one gets it on the cards.
+        self.looks = False
         # Its app reads a format older than this hub serves: no layout for it, only app_too_old.
         self.too_old = False
         # What each of its devices can do, added to the states going to it.
@@ -603,6 +610,8 @@ class PanelConnection:
     def layout_for_panel(self) -> dict | None:
         store = self.gateway.store
         layout = store.get_layout(self.panel_id)
+        if layout is not None and not self.looks:
+            layout = dress(layout, store.get_site().get("devices") or {})
         return None if layout is None else for_app(layout, self.schema)
 
     async def card_options(self, mid, msg: dict) -> None:
@@ -686,6 +695,7 @@ class PanelConnection:
         if kind in ("wallpanel/layout/get", "wallpanel/layout/subscribe") and isinstance(msg.get("schema"), int):
             self.schema = min(msg["schema"], SCHEMA)
             self.too_old = msg["schema"] < OLDEST
+            self.looks = msg.get("looks") is True
         if kind == "wallpanel/layout/save" and isinstance((msg.get("layout") or {}).get("schema"), int):
             self.too_old = self.too_old or msg["layout"]["schema"] < OLDEST
         if self.too_old and kind in ("wallpanel/layout/get", "wallpanel/layout/subscribe", "wallpanel/layout/save"):
@@ -704,9 +714,12 @@ class PanelConnection:
             await self.push_layout()
         elif kind == "wallpanel/layout/save":
             # The PIN entered on the panel says who edits: installer, user or guest.
+            layout, looks = msg.get("layout") or {}, msg.get("looks") if self.looks else None
             try:
-                saved = store.save_from_panel(self.panel_id, msg.get("layout") or {}, msg.get("pin"),
-                                              await _known(self.gateway))
+                if not self.looks:
+                    layout = undress(layout, store.get_site().get("devices") or {})
+                saved = store.save_from_panel(self.panel_id, layout, msg.get("pin"), await _known(self.gateway),
+                                              looks, self.controlled)
             except LayoutInvalid as e:
                 log.warning("panel %s layout invalid: %s", self.panel_id, e)
                 await self.send(_error(mid, "invalid_layout", str(e)))
@@ -723,6 +736,8 @@ class PanelConnection:
                      store.role_for(self.panel_id, msg.get("pin")), layout_summary(saved))
             await self.send({"id": mid, "type": "result", "success": True, "result": {"version": saved["version"]}})
             await self.gateway.notify_layout(self.panel_id)
+            if looks:
+                await self.gateway.notify_config()
         elif kind in ("wallpanel/panel/get", "wallpanel/panel/update", "wallpanel/panel/pin", "wallpanel/panel/unpair"):
             # This panel's own settings, from the panel itself (panel permission; docs/parity.md 4a).
             await self.panel_settings(mid, kind, msg)
@@ -1220,6 +1235,9 @@ class Gateway:
             if panel_id in (None, pid):
                 for conn in list(conns):
                     await conn.push_config()
+                    if panel_id is None and not conn.looks and conn.layout_subs:
+                        # Its devices' looks reach an older app on the cards.
+                        await conn.push_layout()
 
     async def disconnect(self, panel_id: str) -> None:
         """Used when a panel is revoked: its open connections close at once."""

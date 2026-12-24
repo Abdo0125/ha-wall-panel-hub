@@ -69,7 +69,7 @@ def _caps(caps: list) -> list:
 
 
 def new_site() -> dict:
-    return {"version": 1, "installer_pin": None, "user_pin": None, "defaults": {}}
+    return {"version": 1, "installer_pin": None, "user_pin": None, "defaults": {}, "looks_gathered": True}
 
 
 def new_panel() -> dict:
