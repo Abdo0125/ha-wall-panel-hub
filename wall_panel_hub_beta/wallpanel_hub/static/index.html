@@ -274,11 +274,13 @@
   .screens { flex: 1; overflow: auto; min-height: 0; }
   .cell.rtile { position: relative; flex-direction: column; align-items: flex-start; justify-content: flex-end; padding: 10px; cursor: grab; background-size: cover; background-position: center; overflow: hidden; }
   .rtile.pic { color: #fff; }
-  .rtile.pic::before { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 45%, rgba(0,0,0,.65)); }
+  .rtile.pic .rname { --ground: 0 0 0; --k: 1.1; text-shadow: 0 0 6px rgb(var(--ground)); }
+  .rtile.pic .rname::before { content: ""; position: absolute; inset: -14px -22px; z-index: -1; background: radial-gradient(closest-side, rgb(var(--ground) / calc(.6 * var(--k))), rgb(var(--ground) / calc(.52 * var(--k))) 60%, rgb(var(--ground) / calc(.18 * var(--k))) 84%, transparent); }
   .rtile.pic.day { color: var(--text); }
-  .rtile.pic.day::before { background: linear-gradient(transparent 45%, rgba(255,255,255,.8)); }
+  .rtile.pic.day .rname { --ground: 255 255 255; --k: 1.35; }
   .rtile > * { position: relative; }
   .rtile .ricon { position: absolute; top: 10px; inset-inline-start: 10px; font-size: 32px; color: var(--icon); }
+  .rtile .rname { z-index: 0; }
   .rtile .rname b { display: block; font-size: 13px; text-transform: uppercase; }
   .rtile .rname span { font-size: 11px; opacity: .8; }
   .rtile .redit { position: absolute; top: 6px; inset-inline-end: 6px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.45); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; cursor: pointer; }

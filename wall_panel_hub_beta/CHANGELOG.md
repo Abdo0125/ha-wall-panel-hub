@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.95.0
+
+Carries the panel app 0.105.0: better room pictures. Update the add-on first, then the app.
+
+- The evening pictures of all 17 kinds of room, for the dark theme, are lit anew: warm pools of light on the
+  walls, hidden light lines, the dusk at the windows, and richer walls, wood and floors in place of dark grey.
+- The day pictures, for the light theme, have fuller colours.
+- The garage has a new car: a modern SUV.
+- The fade under a room's name is behind the name and its state only, so the rest of the picture keeps its
+  colours at every card size. The same in the designer.
+
 ## 0.94.0
 
 Carries the panel app 0.104.0: a picture for every kind of room. Update the add-on first, then the app.
