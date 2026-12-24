@@ -297,7 +297,8 @@
   .fixture-chip { display: inline-flex; align-items: center; gap: 6px; }
   .fixture-chip img { flex: none; }
   .cell.empty { cursor: pointer; color: color-mix(in srgb, var(--dmuted) 35%, transparent); font-size: 26px; }
-  .cell.empty:hover { color: var(--dmuted); }
+  .cell.empty:hover, .cell.empty.over { color: var(--dmuted); }
+  .cell.empty.little { font-size: 18px; }
   .cell.empty { background: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dmuted) 30%, transparent); }
   .cell.over { outline: 2px dashed var(--accent); outline-offset: -4px; }
   .cell.gap { cursor: default; }
@@ -454,7 +455,7 @@
   input[type=checkbox]:checked::before { inset-inline-start: 21px; background: var(--on-accent); }
   input[type=checkbox]:disabled { opacity: .45; cursor: default; }
   /* ---- the add palette beside the panel: rows dragged onto empty cells ---- */
-  .stage { display: grid; grid-template-columns: minmax(0, 1080px) 340px; gap: 16px; align-items: stretch; }
+  .stage { display: grid; grid-template-columns: minmax(0, 1080px) 380px; gap: 16px; align-items: stretch; }
   /* As high as the panel beside it, whatever its lists hold. */
   .palette { background: var(--pane); border: 1px solid var(--line); contain: size; }
   .palette .addtop { padding: 10px 12px; gap: 10px; }
@@ -471,7 +472,8 @@
   .palette .addsplit > div { flex: 1; min-height: 0; overflow: auto; }
   .palette li[draggable] { cursor: grab; }
   .palette .muted.small { padding: 6px 12px 10px; margin: 0; }
-  @media (max-width: 1150px) { .stage { grid-template-columns: minmax(0, 1fr); } .palette { display: none; } }
+  /* Narrow: under the panel, its rows tapped (no dragging with a finger). */
+  @media (max-width: 1150px) { .stage { grid-template-columns: minmax(0, 1fr); } .palette { contain: none; height: 460px; } }
   @media (max-width: 700px) {
     .addmain { flex-direction: column; }
     .addnav { width: auto; display: flex; flex-wrap: wrap; border-inline-end: none; border-bottom: 1px solid var(--line); }
@@ -662,9 +664,23 @@
   .card .rh.sw::after { inset-inline-start: 3px; bottom: 3px; width: 14px; height: 14px; border-radius: 50%; }
   .device[dir=rtl] .card .rh.se, .device[dir=rtl] .card .rh.nw { cursor: nesw-resize; }
   .device[dir=rtl] .card .rh.ne, .device[dir=rtl] .card .rh.sw { cursor: nwse-resize; }
-  .inspector { margin: 0; align-self: start; }
-  .inspector h3 { margin: 2px 0 0; }
-  .inspector hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0 8px; }
+  /* The panel stays in sight while its card's settings, longer than it, scroll. */
+  @media (min-width: 1151px) { .stage .dcol { position: sticky; top: 72px; align-self: start; } }
+  .tabs.side { display: flex; }
+  .tabs.side button { flex: 1; min-width: 0; white-space: nowrap; }
+  .palette .addtop { flex-direction: column; align-items: stretch; }
+  .inspector { margin: 0; align-self: start; padding: 10px 12px 14px; display: grid; gap: 14px; }
+  .inspector > * { margin: 0; min-width: 0; }
+  .inspector .head { justify-content: space-between; flex-wrap: nowrap; }
+  .inspector h3 { margin: 0; overflow-wrap: anywhere; }
+  .inspector .undo.danger { color: var(--danger); }
+  .inspector input { width: 100%; }
+  .inspector .optrow input { width: 110px; }
+  .inspector section { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .inspector section > * { margin: 0; }
+  .inspector h4 { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .inspector .optrow { border-top: 0; padding: 2px 0; }
+  .inspector .cardicon .big { width: 76px; height: 76px; }
   .szs { display: flex; flex-wrap: wrap; gap: 6px; }
   .szs button { display: grid; justify-items: center; gap: 4px; min-width: 62px; min-height: 0; padding: 6px 10px; font-size: 13px; }
   .szs button.on { border-color: var(--accent); background: var(--accent-bg); color: var(--accent-ink); }

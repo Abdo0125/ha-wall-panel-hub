@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.96.0
+
+Carries the panel app 0.106.0: cards are set up faster, and every empty square takes a card. Update the
+add-on first, then the app.
+
+- Designer: tap a card and all its settings show beside the screen at once, with no Edit settings button and
+  no window over the page: name and icon, look, control, size, then the advanced ones. Each change shows on
+  the card as it is made. "Starts on" is no longer hidden under More options.
+- Designer: two buttons above, Add and Card settings, go from one to the other in one tap, and a card just
+  added shows its settings there. On a narrow page they are under the screen.
+- Designer: the room being set up is the first in the Add list, and Ask before acting shows only for cards
+  that act on a device.
+- Every empty square has a +, however small, on the panel and in the designer; before, only whole 2x2 ones
+  had it. A new card takes the square's size where its type can be that small, else its least size over the
+  square and the free cells beside it. With no room there it goes in the first free place, and a line says so.
+
 ## 0.95.0
 
 Carries the panel app 0.105.0: better room pictures. Update the add-on first, then the app.

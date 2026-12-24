@@ -607,7 +607,17 @@ async function loadConfig(pid) {
 // ---------- changes, undo, draft ----------
 
 const saveTimers = {};
-function change(fn) {
+// A press that leaves a typed field commits it before the press ends: drawn again only once the
+// press is over, else what is pressed would be replaced under it and the click lost.
+let pressing = false;
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+for (const over of ["pointerup", "pointercancel"]) document.addEventListener(over, () => setTimeout(() => { pressing = false; }), true);
+function afterPress(fn) {
+  if (!pressing) fn();
+  else for (const over of ["pointerup", "pointercancel"]) document.addEventListener(over, () => setTimeout(fn), { once: true, capture: true });
+}
+// [typed]: from a field left by typing (see afterPress).
+function change(fn, typed) {
   const w = W();
   if (!w) return;
   w.undo.push(JSON.stringify(w.layout));
@@ -618,7 +628,7 @@ function change(fn) {
   // How many changes are not sent yet (a draft kept from before: not known, 0).
   w.count = (w.count || 0) + 1;
   scheduleSave(S.view.pid);
-  render();
+  if (typed) afterPress(render); else render();
 }
 function scheduleSave(pid) {
   clearTimeout(saveTimers[pid]);
@@ -1110,10 +1120,6 @@ function pageCards(l) {
   return l.dashboard.cards;
 }
 
-function ensureDashboard() {
-  if (S.page === DASH && !L().dashboard) change((l) => { l.dashboard = { cards: defaultDashboard(l) }; });
-}
-
 function renderDesign(view) {
   const layout = L();
   if (!layout) return;
@@ -1149,14 +1155,14 @@ function renderDesign(view) {
       grid.style.height = "100%";
       if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1} (swipe)", s + 1, screens)));
       for (const pl of placed.filter((x) => x.screen === s)) grid.append(cardCell(pl, page));
-      emptyBlocks(grids[s], (c, r, block) => grid.append(emptyCell(s, c, r, block)));
+      emptySquares(grids[s], (col, row, w, h) => grid.append(emptyCell({ screen: s, col, row, w, h })));
       screensBox.append(grid);
     }
     // Room for one more screen after the last, as on the panel in edit mode.
     const grid = screenEl();
     grid.dataset.screen = String(screens);
     grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new, kept once a card is added)", screens + 1)));
-    emptyBlocks(null, (c, r, block) => grid.append(emptyCell(screens, c, r, block)));
+    emptySquares(null, (col, row, w, h) => grid.append(emptyCell({ screen: screens, col, row, w, h })));
     screensBox.append(grid);
     main.append(screensBox);
   }
@@ -1170,7 +1176,7 @@ function renderDesign(view) {
     selected !== null ? inspector(page) : addPalette()));
   view.append(el("p", { class: "muted" }, S.menu
     ? t("Floors are tabs: the pencil for name, icon and deleting, + to add a floor. Drag a room to any cell, or onto another to swap them; + in an empty cell adds a room. A room's pencil sets its name, shape and size; tapping it opens it.")
-    : t("Tap a card to select it, and again for its settings. Drag it to an empty spot, or onto another card to swap them; drag its edge or corner to resize it. + adds a device, an app or a widget.")));
+    : t("Tap a card: its settings show beside the screen. Drag it to an empty spot, or onto another card to swap them; drag its edge or corner to resize it. + adds a device, an app or a widget.")));
   const issues = problems(layout);
   for (const m of issues) view.append(el("div", { class: "msg error" }, m));
 }
@@ -1266,7 +1272,8 @@ function cardCell(pl, page) {
   }, el("span", { class: "kind" }, SHAPES[c.card] || ""), ...body,
     el("span", { class: "szb" }, `${pl.w} × ${pl.h}`),
     // Its sides and corners, to resize it from any of them (e: the inline end, the left in right to left).
-    selected ? ["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((h) => el("span", { class: "rh " + h, "data-rh": h })) : null);
+    // One cell high or wide, its corner alone: the rest is left to drag it by.
+    selected ? (tiny ? ["se"] : ["n", "s", "e", "w", "ne", "nw", "se", "sw"]).map((h) => el("span", { class: "rh " + h, "data-rh": h })) : null);
   return node;
 }
 
@@ -1388,9 +1395,10 @@ function dropCard(cancelled) {
   const { pl, index, to, moved } = grab;
   grab = null;
   if (!moved) {
-    // A tap: selects the card; on the one selected, its settings.
+    // A tap: selects the card, its settings beside the panel (below it on a narrow page).
     if (cancelled) return;
-    if (S.sel === index) { render(); cardSheet(index); } else { S.sel = index; render(); }
+    if (S.sel === index) showSettings();
+    S.sel = index; render();
     return;
   }
   const same = to && to.screen === pl.screen && to.col === pl.col && to.row === pl.row && to.w === pl.w && to.h === pl.h;
@@ -1415,12 +1423,12 @@ function dropCard(cancelled) {
 document.addEventListener("pointerup", () => dropCard(false));
 document.addEventListener("pointercancel", () => dropCard(true));
 
-// The keyboard on a card: Enter selects it (again: its settings); the arrows move it a cell,
+// The keyboard on a card: Enter selects it (again: into its settings); the arrows move it a cell,
 // with Shift they resize it.
 function cardKey(ev, page, index) {
   if (ev.key === "Enter" || ev.key === " ") {
     ev.preventDefault();
-    if (S.sel === index) cardSheet(index); else { S.sel = index; render(); focusCard(index); }
+    if (S.sel === index) document.querySelector(".inspector input")?.focus(); else { S.sel = index; render(); focusCard(index); }
     return;
   }
   const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[ev.key];
@@ -1445,10 +1453,98 @@ function focusCard(index) {
   document.querySelector(`.screens .card[data-index="${index}"]`)?.focus({ preventScroll: true });
 }
 
-// Beside the panel, the selected card: its size (the sizes its shape allows, and exact when
-// free), its settings and removing it.
+// What is beside the panel: the lists to add from, or the selected card's settings; one touch from
+// one to the other.
+let lastSel = null;  // the card selected before going to the lists, by id
+function sideTabs(settings) {
+  const cards = curPage(L())?.cards || [];
+  const back = settings ? S.sel : cards.findIndex((c) => c.id === lastSel);
+  return el("div", { class: "tabs side" },
+    el("button", { class: settings ? "" : "active", onclick: () => { if (settings) { lastSel = cards[S.sel]?.id; S.sel = null; render(); } } }, icon("mdi:plus"), t("Add")),
+    el("button", { class: settings ? "active" : "", disabled: !settings && back < 0, title: !settings && back < 0 ? t("Tap a card on the screen") : "",
+      onclick: () => { if (!settings) { S.sel = back; render(); } } }, icon("mdi:tune-variant"), t("Card settings")));
+}
+// Below the panel on a narrow page: brought into sight.
+function showSettings() {
+  if (innerWidth > 1150) return;
+  queueMicrotask(() => document.querySelector(".inspector")?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+}
+
+// What the selected card's settings offer is the hub's to say, as it is for the panel: asked when
+// it is selected and again after each change; the last answer is shown until the next one comes.
+let offer = {};
+function offeredFor(c) {
+  const of = `${S.view.pid} ${S.page} ${c.id}`;
+  const asked = JSON.stringify([c.card, c.entities, c.options, c.size, c.icon]);
+  if (offer.of !== of) offer = { of };
+  if (offer.asked !== asked) {
+    offer.asked = asked;
+    const mine = offer;
+    api("api/editor/card_options", { method: "POST", body: JSON.stringify({ card: c }) }).then((r) => {
+      if (offer !== mine || mine.asked !== asked) return;
+      if (!r.ok) toast(t("Could not read this card's settings"));
+      mine.got = r.ok ? r.body : {};
+      afterPress(() => {
+        const node = document.querySelector(".inspector");
+        const page = S.view.kind === "panel" && curPage(L());
+        if (node && page?.cards[S.sel]?.id === c.id) node.replaceWith(inspector(page));
+      });
+    });
+  }
+  return offer.got;
+}
+
+// The options about how a card looks, and those that are the installer's; the rest is what it
+// controls (the panel's own sections: ui/CardSettings.kt).
+const LOOK_OPTIONS = new Set(["on_color", "on_look", "lamp_look", "cover_type", "cover_look", "curtain_color", "shutter_color", "blind_color"]);
+const ADVANCED_OPTIONS = new Set(["long_press", "group_members"]);
+// The kinds that act on nothing (CardKind.controllable in PanelLayout.kt, and a camera).
+const NO_ACTION = new Set(["sensor", "camera", "widget", "room", "app"]);
+// Chosen with the card's icon.
+const ICON_OPTIONS = ["fixture", "picture", "speaker_pictures"];
+
+// The selected card's settings, all of them, beside the panel: each change shows on it at once.
+// Its name and icon, look and control first, then its size (dragged on the screen too), then
+// what few need. Nothing is behind another button.
 function inspector(page) {
   const index = S.sel;
+  const c = page.cards[index];
+  const spec = R.cards[c.card] || { sizes: [], options: {} };
+  const kind = kindOfCard(c.card);
+  const d = c.entities[0] ? device(c.entities[0]) : null;
+  const got = offeredFor(c);
+  const offered = got || {};
+  // My dashboard, not customized yet, is saved with this card as it is changed.
+  const edit = (fn, typed) => change((l) => { const cards = pageCards(l); fn(); cards[index] = c; }, typed);
+  const section = (name, ...rows) => rows.flat().some(Boolean) ? el("section", {}, el("h4", {}, name), ...rows) : null;
+  const options = Object.entries(spec.options || {}).filter(([key]) => key in offered && !ICON_OPTIONS.includes(key));
+  const rows = (keys) => options.filter(([key]) => keys(key)).map(([key, opt]) => optionField(c, key, opt, offered, edit));
+  const variants = kind === "widget" ? [] : variantsFor(c);
+  return el("aside", { class: "inspector box" },
+    sideTabs(true),
+    el("div", { class: "row head" },
+      el("div", { class: "grow" }, el("h3", {}, cardLabel(c)),
+        el("div", { class: "muted" }, d ? `${KIND_NAMES[kind] || ""} · ${S.catalog.areas.find((a) => a.id === d.area)?.name || t("No room")}` : SHAPES[c.card] || "")),
+      el("button", { class: "undo danger", title: t("Delete card"), "aria-label": t("Delete card"), onclick: () => change((l) => { pageCards(l).splice(index, 1); S.sel = null; }) }, icon("mdi:delete-outline"))),
+    field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
+      onchange: (e) => { const v = e.target.value.trim(); edit(() => { v ? c.label = v : delete c.label; }, true); } })),
+    cardIconField(c, offered, edit),
+    offered.speaker_pictures && membersOf(c) ? speakerPicturesField(c, offered.speaker_pictures, edit) : null,
+    section(t("Look"),
+      variants.length > 1 ? optionRow(t("Shape"), null, chips(variants.map((v) => [v, SHAPES[v] || v]), c.card, (v) => edit(() => setCardType(c, v)))) : null,
+      rows((key) => LOOK_OPTIONS.has(key))),
+    section(t("Control"), got ? rows((key) => !LOOK_OPTIONS.has(key) && !ADVANCED_OPTIONS.has(key)) : el("p", { class: "muted" }, "…")),
+    section(t("Size"), sizeFields(page, index)),
+    section(t("Advanced"),
+      rows((key) => ADVANCED_OPTIONS.has(key)),
+      // Only a card that acts on its device has something to confirm, as on the panel.
+      NO_ACTION.has(kind) ? null : optionRow(t("Ask before acting"), null, chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
+        (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
+      moveField(c, kind)));
+}
+
+// Its size: those its shape offers, and any width and height when it is free.
+function sizeFields(page, index) {
   const c = page.cards[index];
   const spec = R.cards[c.card] || { sizes: [] };
   const placed = pack(page.cards).placed;
@@ -1471,21 +1567,21 @@ function inspector(page) {
     el("b", {}, value),
     el("button", { class: "sm", disabled: !more, onclick: more, "aria-label": `${label} +` }, icon("mdi:plus")));
   const [mw, mh] = spanOf(spec.min_size || "1x1");
-  const exact = spec.free_size ? el("div", { class: "row" },
+  return [sizes, spec.free_size ? el("div", { class: "row" },
     stepper(t("Width"), pl.w, pl.w > mw ? () => resize(`${pl.w - 1}x${pl.h}`) : null, fits(pl.w + 1, pl.h) ? () => resize(`${pl.w + 1}x${pl.h}`) : null),
-    stepper(t("Height"), pl.h, pl.h > mh ? () => resize(`${pl.w}x${pl.h - 1}`) : null, fits(pl.w, pl.h + 1) ? () => resize(`${pl.w}x${pl.h + 1}`) : null)) : null;
-  return el("aside", { class: "inspector box" },
-    el("div", { class: "row", style: { justifyContent: "space-between", flexWrap: "nowrap", alignItems: "start" } },
-      el("div", {}, el("div", { class: "muted" }, SHAPES[c.card] || ""), el("h3", {}, cardLabel(c))),
-      el("button", { class: "undo", title: t("Close"), "aria-label": t("Close"), onclick: () => { S.sel = null; render(); } }, icon("mdi:close"))),
-    field(t("Size"), sizes),
-    exact ? field(t("Exact size"), exact) : null,
-    el("p", { class: "muted" }, t("Or drag the card's edge or corner on the screen.")),
-    el("div", { class: "row" },
-      el("button", { class: "primary", onclick: () => cardSheet(index) }, icon("mdi:pencil-outline"), t("Edit settings")),
-      el("button", { class: "danger", onclick: () => change((l) => { pageCards(l).splice(index, 1); S.sel = null; }) }, icon("mdi:delete-outline"), t("Remove"))),
-    el("hr"),
-    el("button", { class: "link", onclick: () => { S.sel = null; render(); } }, icon("mdi:plus"), t("Add a card")));
+    stepper(t("Height"), pl.h, pl.h > mh ? () => resize(`${pl.w}x${pl.h - 1}`) : null, fits(pl.w, pl.h + 1) ? () => resize(`${pl.w}x${pl.h + 1}`) : null)) : null];
+}
+
+// A device's card to another room, as on the panel: in its first free cell there.
+function moveField(c, kind) {
+  if (S.page === DASH || ["app", "widget", "room"].includes(kind) || L().pages.length < 2) return null;
+  const sel = selectEl([["", t("— Choose —")], ...L().pages.map((p, i) => [String(i), p.title]).filter(([i]) => Number(i) !== S.page)], "");
+  sel.onchange = () => {
+    if (!sel.value) return;
+    const to = Number(sel.value);
+    change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); delete c.pos; l.pages[to].cards.push(c); S.sel = null; });
+  };
+  return field(t("Move to another room"), sel);
 }
 
 // Under the panel: its grid, and the cards that do not fit its first screen.
@@ -1499,41 +1595,53 @@ function gridNote(page) {
     later.length ? el("span", { class: "pill w", title: later.join(", ") }, t("{0} cards on screen 2 and after: {1}", later.length, later.slice(0, 4).join(", ") + (later.length > 4 ? "…" : ""))) : null);
 }
 
-// The free cells of a screen ([taken]: its grid, null when all free), as the panel's edit mode
-// shows them: a 2x2 block with all four free is one cell with +; the free cells of a block a
-// card takes part of are each a cell of their own, taking drops only.
-function emptyBlocks(taken, fn) {
+// The free cells of a screen ([taken]: its grid, null when all free) as squares, as the panel's edit
+// mode shows them (emptyPlates in PanelHome.kt), by the grid's 2x2 blocks: a block with all four
+// free is one; in the others two free cells side by side are one 2x1, and a cell alone one 1x1.
+function emptySquares(taken, fn) {
   // An odd count of columns or rows: the last block is one cell wide or high.
-  const inside = (c, r) => c < COLS && r < ROWS;
-  const free = (c, r) => inside(c, r) && (!taken || !taken[r][c]);
+  const free = (c, r) => c < COLS && r < ROWS && (!taken || !taken[r][c]);
   for (let r = 0; r < ROWS; r += 2) for (let c = 0; c < COLS; c += 2) {
-    const cells = [[c, r], [c + 1, r], [c, r + 1], [c + 1, r + 1]];
-    if (cells.every(([x, y]) => free(x, y))) fn(c, r, true);
-    else for (const [x, y] of cells) if (free(x, y)) fn(x, y, false);
+    if (free(c, r) && free(c + 1, r) && free(c, r + 1) && free(c + 1, r + 1)) { fn(c, r, 2, 2); continue; }
+    for (const y of [r, r + 1]) {
+      if (free(c, y) && free(c + 1, y)) fn(c, y, 2, 1);
+      else for (const x of [c, c + 1]) if (free(x, y)) fn(x, y, 1, 1);
+    }
   }
 }
 
-// Empty cells take a dragged card (free placement); a 2x2 block ([block]) also a new one (+).
-function emptyCell(screen, col, row, block) {
-  const open = true;
+const squareStyle = (at) => ({ gridColumn: `${at.col + 1} / span ${at.w}`, gridRow: `${at.row + 1} / span ${at.h}` });
+const squareClass = (at) => "cell empty" + (at.w * at.h < 4 ? " little" : "");
+
+// An empty square ([at]: its screen, first cell and size in cells): + adds a card there, and a
+// row of the palette can be dropped on it.
+function emptyCell(at) {
   const node = el("div", {
-    class: "cell" + (block ? " empty" : " gap"), title: block ? t("Add a card") : "",
-    style: { gridColumn: `${col + 1} / span ${block ? 2 : 1}`, gridRow: `${row + 1} / span ${block ? 2 : 1}` },
-    onclick: () => { if (block) addSheet(screen, col, row); },
-    ondragover: (ev) => { if (paletteMake && open) { ev.preventDefault(); node.classList.add("over"); } },
+    class: squareClass(at), title: t("Add a card"), style: squareStyle(at),
+    onclick: () => addSheet(at),
+    ondragover: (ev) => { if (paletteMake) { ev.preventDefault(); node.classList.add("over"); } },
     ondragleave: () => node.classList.remove("over"),
     ondrop: (ev) => {
       ev.preventDefault();
-      // A new card from the palette: in this cell, settings left for later.
-      if (paletteMake) {
-        const make = paletteMake;
-        paletteMake = null;
-        addCards(make, screen, col, row);
-        return;
-      }
+      if (!paletteMake) return;
+      const make = paletteMake;
+      paletteMake = null;
+      addCards(make, at);
     },
-  }, block ? "+" : "");
+  }, "+");
   return node;
+}
+
+// Where a new card of [size] put in the empty square [at] lands over it; null: no room there.
+const newAt = (placed, size, at) => { const [w, h] = spanOf(size); return landing(placed, { screen: -1, w, h }, at.screen, at.col, at.row); };
+
+// The size a new card takes there, by the panel's rule (GridPacking.sizeIn): in a whole 2x2
+// square its smallest, as always; in a smaller one the square's own, where the card may be that
+// small, else its least; its smallest when none lands over it (the first free spot then).
+function newCardSize(type, placed, at) {
+  const smallest = smallestSize(type);
+  const sizes = [at.w >= 2 && at.h >= 2 ? smallest : null, `${at.w}x${at.h}`, R.cards[type].min_size || "1x1"];
+  return sizes.find((v) => v && sizeOk(R.cards[type], v) && newAt(placed, v, at)) || smallest;
 }
 
 // ---------- the panel's app and its update (docs/distribution-plan.md, D4) ----------
@@ -1964,130 +2072,68 @@ function freeSizeFields(size, set, min = "1x1") {
     field(t("Height"), chips(n(ROWS, mh), String(h), (v) => set(`${w}x${v}`))));
 }
 
-// A card: shape, size, name, icon, confirmation, options, remove.
-let sheetAsked = 0;
-// Card settings few need, folded under More options; kept open while the sheet redraws.
-const MORE_OPTIONS = new Set(["start_mode", "long_press"]);
-let moreOpen = false;
-async function cardSheet(index) {
-  ensureDashboard();
-  const page = curPage(L());
-  const c = page.cards[index];
-  if (!c) return;
-  // What its settings offer is the hub's to say, as it is for the panel: asked again after each change.
-  const asked = ++sheetAsked;
-  const r = await api("api/editor/card_options", { method: "POST", body: JSON.stringify({ card: c }) });
-  if (asked !== sheetAsked) return;
-  const offered = r.ok ? r.body : {};
-  if (!r.ok) toast(t("Could not read this card's settings"));
-  const spec = R.cards[c.card] || { sizes: [], options: {} };
-  const d = c.entities[0] ? device(c.entities[0]) : null;
-  const redraw = () => cardSheet(page.cards.indexOf(c));
-  const edit = (fn) => { change(() => fn()); redraw(); };
-  const variants = variantsFor(c);
-  // The picture is chosen with the icon.
-  const optionEntries = Object.entries(spec.options || {}).filter(([key]) => key in offered && !["fixture", "picture", "speaker_pictures"].includes(key));
-  const optionField = ([key, opt]) => {
-    const value = c.options?.[key];
-    const set = (v) => edit(() => {
-      if (v === undefined) { if (c.options) delete c.options[key]; if (c.options && !Object.keys(c.options).length) delete c.options; }
-      else c.options = { ...(c.options || {}), [key]: v };
-    });
-    const label = OPTION_NAMES[key] || key;
-    const note = OPTION_NOTES[key];
-    // On or off, the default shown; the default is left out of the layout.
-    if (opt.type === "bool") return optionRow(label, note, toggle(value ?? opt.default ?? false, (on) => set(on === opt.default ? undefined : on)));
-    // Some of the values (all those the device can use when none is set: left out of the layout).
-    if (opt.type === "set") {
-      const fit = offered[key].values;
-      const now = value ?? fit;
-      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => valueChip(v, now.includes(v), false, () => {
-        const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
-        set(next.length === fit.length ? undefined : next);
-      }))));
-    }
-    // The device's own values (an AC's modes): all of them when none is stored, never none.
-    if (opt.type === "list") {
-      const fit = offered[key].values;
-      const kept = (value || []).filter((v) => fit.includes(v));
-      const now = kept.length ? kept : fit;
-      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => el("span", { class: "chip" + (now.includes(v) ? " on" : ""), onclick: () => {
-        const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
-        if (next.length) set(next.length === fit.length ? undefined : next);
-      } }, HA_WORDS[v] || v))));
-    }
-    // With an icon of Home Assistant's, neither look: choosing one takes the icon off.
-    if (key === "cover_look") {
-      const now = c.icon ? null : value ?? opt.default;
-      return optionRow(label, note, el("div", { class: "chips" }, offered[key].values.map((v) => valueChip(v, v === now, false, () => {
-        delete c.icon;
-        set(v === opt.default ? undefined : v);
-      }))));
-    }
-    // One of the values; drawn from a set ("of"): only those chosen there.
-    if (opt.type === "enum" && opt.of) {
-      const { values: fit, enabled: among } = offered[key];
-      const now = value ?? opt.default;
-      return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) =>
-        valueChip(v, v === now, !among.includes(v), () => set(v === opt.default ? undefined : v)))));
-    }
-    // The values the hub offers (a retired one is left out), the stored one kept in the list.
-    if (opt.type === "enum") {
-      const fit = offered[key].values || opt.values;
-      const shown = value && !fit.includes(value) ? [...fit, value] : fit;
-      const labelOf = (v) => key === "cover_type" ? pictureName(v) : (OPTION_VALUES[v] || [v])[0];
-      return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...shown.map((v) => [v, labelOf(v)])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
-    }
-    if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
-      onchange: (e) => set(e.target.value === "" ? undefined : Number(e.target.value)) }));
-    if (opt.type === "entity") {
-      const s = el("select", { onchange: (e) => set(e.target.value || undefined) },
-        el("option", { value: "" }, t("— None —")),
-        S.catalog.entities.filter((e) => opt.domains.includes(domainOf(e.entity_id))).map((e) =>
-          el("option", { value: e.entity_id, selected: e.entity_id === value }, device(e.entity_id).name)));
-      return field(label, s);
-    }
-    return field(label, el("input", { value: value ?? "", dir: "ltr", onchange: (e) => set(e.target.value.trim() || undefined) }));
-  };
-  const optionFields = optionEntries.filter(([key]) => !MORE_OPTIONS.has(key)).map(optionField);
-  const moreFields = optionEntries.filter(([key]) => MORE_OPTIONS.has(key)).map(optionField);
-  const more = moreFields.length ? el("details", { class: "more" }, el("summary", {}, t("More options")), ...moreFields) : null;
-  if (more) {
-    more.open = moreOpen;
-    more.addEventListener("toggle", () => { moreOpen = more.open; });
+// One option the hub offers, drawn by its type; a value equal to its default is left out of the layout.
+function optionField(c, key, opt, offered, edit) {
+  const value = c.options?.[key];
+  const set = (v, typed) => edit(() => {
+    if (v === undefined) { if (c.options) delete c.options[key]; if (c.options && !Object.keys(c.options).length) delete c.options; }
+    else c.options = { ...(c.options || {}), [key]: v };
+  }, typed);
+  const label = OPTION_NAMES[key] || key;
+  const note = OPTION_NOTES[key];
+  // On or off, the default shown; the default is left out of the layout.
+  if (opt.type === "bool") return optionRow(label, note, toggle(value ?? opt.default ?? false, (on) => set(on === opt.default ? undefined : on)));
+  // Some of the values (all those the device can use when none is set: left out of the layout).
+  if (opt.type === "set") {
+    const fit = offered[key].values;
+    const now = value ?? fit;
+    return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => valueChip(v, now.includes(v), false, () => {
+      const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
+      set(next.length === fit.length ? undefined : next);
+    }))));
   }
-  drawer(
-    el("h3", {}, cardLabel(c)),
-    el("p", { class: "muted" }, d ? `${KIND_NAMES[kindOfCard(c.card)] || ""} · ${S.catalog.areas.find((a) => a.id === d.area)?.name || t("No room")}` : SHAPES[c.card]),
-    // Widgets are each their own thing: no shape to switch to.
-    variants.length > 1 && kindOfCard(c.card) !== "widget" ? field(t("Shape"), chips(variants.map((v) => [v, SHAPES[v] || v]), c.card, (v) => edit(() => setCardType(c, v)))) : null,
-    spec.free_size ? freeSizeFields(sizeOf(c), (v) => edit(() => { c.size = v; }), spec.min_size)
-      : field(t("Size"), chips(R.sizes.map((v) => [v, SIZES[v], !spec.sizes.includes(v)]), sizeOf(c), (v) => edit(() => { c.size = v; }))),
-    field(t("Name on the panel"), el("input", { value: c.label || "", placeholder: d?.name || "",
-      onchange: (e) => edit(() => { const v = e.target.value.trim(); v ? c.label = v : delete c.label; }) })),
-    field(t("Icon"), cardIconField(c, offered, edit)),
-    offered.speaker_pictures && membersOf(c) ? speakerPicturesField(c, offered.speaker_pictures, edit) : null,
-    // A camera does nothing to confirm.
-    kindOfCard(c.card) === "camera" ? null : field(t("Ask before acting"), chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
-      (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
-    ...optionFields,
-    more,
-    // A device's card to another room, as on the panel: in its first free cell there.
-    S.page !== DASH && !["app", "widget", "room"].includes(kindOfCard(c.card)) && L().pages.length > 1 ? field(t("Move to another room"), (() => {
-      const sel = selectEl([["", t("— Choose —")], ...L().pages.map((p, i) => [String(i), p.title]).filter(([i]) => Number(i) !== S.page)], "");
-      sel.onchange = () => {
-        if (!sel.value) return;
-        const to = Number(sel.value);
-        change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); delete c.pos; l.pages[to].cards.push(c); S.sel = null; });
-        closeSheet();
-      };
-      return sel;
-    })()) : null,
-    el("div", { class: "actions" },
-      el("button", { class: "primary", onclick: () => { closeSheet(); render(); } }, t("Done")),
-      el("span", { class: "spacer" }),
-      el("button", { class: "danger", onclick: () => { change((l) => { const cs = pageCards(l); cs.splice(cs.indexOf(c), 1); S.sel = null; }); closeSheet(); } }, t("Delete card"))),
-  );
+  // The device's own values (an AC's modes): all of them when none is stored, never none.
+  if (opt.type === "list") {
+    const fit = offered[key].values;
+    const kept = (value || []).filter((v) => fit.includes(v));
+    const now = kept.length ? kept : fit;
+    return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) => el("span", { class: "chip" + (now.includes(v) ? " on" : ""), onclick: () => {
+      const next = fit.filter((x) => (x === v ? !now.includes(v) : now.includes(x)));
+      if (next.length) set(next.length === fit.length ? undefined : next);
+    } }, HA_WORDS[v] || v))));
+  }
+  // With an icon of Home Assistant's, neither look: choosing one takes the icon off.
+  if (key === "cover_look") {
+    const now = c.icon ? null : value ?? opt.default;
+    return optionRow(label, note, el("div", { class: "chips" }, offered[key].values.map((v) => valueChip(v, v === now, false, () => {
+      delete c.icon;
+      set(v === opt.default ? undefined : v);
+    }))));
+  }
+  // One of the values; drawn from a set ("of"): only those chosen there.
+  if (opt.type === "enum" && opt.of) {
+    const { values: fit, enabled: among } = offered[key];
+    const now = value ?? opt.default;
+    return optionRow(label, note, el("div", { class: "chips" }, fit.map((v) =>
+      valueChip(v, v === now, !among.includes(v), () => set(v === opt.default ? undefined : v)))));
+  }
+  // The values the hub offers (a retired one is left out), the stored one kept in the list.
+  if (opt.type === "enum") {
+    const fit = offered[key].values || opt.values;
+    const shown = value && !fit.includes(value) ? [...fit, value] : fit;
+    const labelOf = (v) => key === "cover_type" ? pictureName(v) : (OPTION_VALUES[v] || [v])[0];
+    return field(label, chips([["", opt.default ? t("Default") : t("Automatic")], ...shown.map((v) => [v, labelOf(v)])], value ?? "", (v) => set(!v || v === opt.default ? undefined : v)));
+  }
+  if (opt.type === "int") return field(label, el("input", { type: "number", min: opt.min, max: opt.max, value: value ?? "", placeholder: opt.default ?? "",
+    onchange: (e) => set(e.target.value === "" ? undefined : Number(e.target.value), true) }));
+  if (opt.type === "entity") {
+    const s = el("select", { onchange: (e) => set(e.target.value || undefined) },
+      el("option", { value: "" }, t("— None —")),
+      S.catalog.entities.filter((e) => opt.domains.includes(domainOf(e.entity_id))).map((e) =>
+        el("option", { value: e.entity_id, selected: e.entity_id === value }, device(e.entity_id).name)));
+    return field(label, s);
+  }
+  return field(label, el("input", { value: value ?? "", dir: "ltr", onchange: (e) => set(e.target.value.trim() || undefined, true) }));
 }
 
 // ---------- adding a card: one window, a list per kind (rooms, devices, apps, widgets) ----------
@@ -2109,40 +2155,47 @@ function appName(pkg) {
     || (cfg?.installed_apps || []).find((a) => a.package === pkg)?.label || pkg;
 }
 
-// New cards made by [make] into the cell (screen, col, row), the next ones in the first free
-// spots after; without a cell, in the first free spots. True when it made one card.
-function addCards(make, screen, col, row) {
-  let single = false;
+// New cards made by [make] in the empty square [at], the next ones in the first free spots after
+// it; without one, in the first free spots. One card added is selected: its settings show beside.
+function addCards(make, at) {
+  let elsewhere = false;
   change((l) => {
     const cards = pageCards(l);
-    let last = null;
     const made = [].concat(make(l, cards));
-    single = made.length === 1;
-    for (const m of made) {
-      // Added by hand: its smallest size, so it stays in the cell chosen.
+    if (at) pinAll(cards);
+    made.forEach((m, i) => {
       m.size = smallestSize(m.card);
+      if (at) {
+        const placed = pack(cards).placed;
+        if (i === 0) {
+          m.size = newCardSize(m.card, placed, at);
+          m.pos = newAt(placed, m.size, at);
+          if (!m.pos) { delete m.pos; elsewhere = true; }
+        } else m.pos = nextFree(placed, m.size, at);
+      }
       cards.push(m);
-      if (screen !== null) placeCard(cards, cards.length - 1, screen, col, row);
-      last = m;
-    }
-    S.sel = last ? cards.indexOf(last) : null;
+    });
+    if (at) pinAll(cards);
+    S.sel = made.length === 1 ? cards.indexOf(made[0]) : null;
   });
-  return single;
+  if (elsewhere) toast(t("No room there: added in the first free place."));
+}
+// The first free spot for [size] from the square [at] on, in reading order, then on the next screens.
+function nextFree(placed, size, at) {
+  const [w, h] = spanOf(size);
+  for (let screen = at.screen, i = at.row * COLS + at.col; ; screen++, i = 0)
+    for (; i < COLS * ROWS; i++) {
+      const pos = { screen, col: i % COLS, row: Math.floor(i / COLS) };
+      if (roomFor(placed, null, { ...pos, w, h })) return pos;
+    }
 }
 
 // What is being dragged from the side palette: how to make its card(s), else null.
 let paletteMake = null;
 
-// + in a cell: the add lists in a window; a pick goes in that cell, then its settings.
-function addSheet(screen, col, row) {
-  const browser = addBrowser({
-    pick: (make) => {
-      const single = addCards(make, screen, col, row);
-      closeSheet();
-      // One card: its settings next, as on the panel.
-      if (single && S.sel !== null) cardSheet(S.sel);
-    },
-  });
+// + in an empty square: the add lists in a window; a pick goes there, its settings beside the panel.
+function addSheet(at) {
+  const browser = addBrowser({ pick: (make) => { closeSheet(); addCards(make, at); showSettings(); } });
   sheet(el("div", { class: "addwin" },
     el("div", { class: "addtop" }, el("h3", {}, t("Add a card")), browser.search),
     browser.main,
@@ -2152,14 +2205,11 @@ function addSheet(screen, col, row) {
 }
 
 // Beside the panel: the same lists, each row dragged onto an empty cell (or tapped: the
-// first free one). Speeds up setting up a page; settings are changed after, by a tap.
+// first free one). One added shows its settings in the same place.
 function addPalette() {
-  const browser = addBrowser({
-    docked: true,
-    pick: (make) => addCards(make, null),
-  });
+  const browser = addBrowser({ docked: true, pick: (make) => addCards(make) });
   return el("aside", { class: "palette addwin" },
-    el("div", { class: "addtop" }, el("h3", {}, t("Add")), browser.search),
+    el("div", { class: "addtop" }, sideTabs(false), browser.search),
     browser.main,
     el("p", { class: "muted small" }, t("Drag onto an empty cell, or tap to add in the first free one.")));
 }
@@ -2170,7 +2220,9 @@ function addBrowser({ pick, docked = false }) {
   const cfg = S.configs[S.view.pid];
   if (!cfg) loadConfig(S.view.pid).then(() => draw());
   const areaName = Object.fromEntries(S.catalog.areas.map((a) => [a.id, a.name]));
-  if (addState.room === null || !areaName[addState.room]) addState.room = areaName[page.id] ? page.id : (S.catalog.areas[0]?.id || "");
+  // Another page opened: its own room first.
+  if (addState.page !== page.id || !areaName[addState.room]) addState.room = areaName[page.id] ? page.id : addState.room || S.catalog.areas[0]?.id || "";
+  addState.page = page.id;
   // Docked, the search outlives the page being drawn again after each change.
   const search = el("input", { placeholder: "", value: docked ? addState.q || "" : "", oninput: () => { if (docked) addState.q = search.value; fillList(); } });
   const nav = el("ul", { class: "addnav" });
@@ -2232,7 +2284,9 @@ function addBrowser({ pick, docked = false }) {
       // Rooms on one side, the chosen room's devices on the other.
       const ents = free();
       const inRoom = (id) => ents.filter((e) => e.area_id === id);
-      const rooms = S.catalog.areas.filter((a) => hits(a.name) || inRoom(a.id).some((e) => hits(device(e.entity_id).name)));
+      const rooms = S.catalog.areas.filter((a) => hits(a.name) || inRoom(a.id).some((e) => hits(device(e.entity_id).name)))
+        // This room first.
+        .sort((x, y) => (y.id === page.id) - (x.id === page.id));
       if (rooms.length && !rooms.some((a) => a.id === addState.room)) addState.room = rooms[0].id;
       const roomList = el("ul", { class: "picklist rooms", "data-scroll": docked ? "palette-rooms" : null }, rooms.map((a) => el("li", { class: a.id === addState.room ? "on" : "", onclick: () => { addState.room = a.id; addState.kind = ""; fillList(); } },
         icon(/^mdi:[a-z0-9-]+$/.test(a.icon || "") ? a.icon : "mdi:floor-plan"), el("span", { class: "grow" }, a.name),
@@ -2393,7 +2447,7 @@ function renderRoomsMenu(main) {
     if (s === screens) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} (new)", screens + 1)));
     else if (screens > 1) grid.append(el("span", { class: "screenlabel" }, t("Screen {0} of {1}", s + 1, screens)));
     for (const pl of placed.filter((x) => x.screen === s)) grid.append(roomTile(pl, g));
-    emptyBlocks(s < screens ? grids[s] : null, (c, r, block) => grid.append(roomCell(g, placed, s, c, r, block)));
+    emptySquares(s < screens ? grids[s] : null, (col, row, w, h) => grid.append(roomCell(g, placed, { screen: s, col, row, w, h })));
     box.append(grid);
   }
   main.append(box);
@@ -2428,15 +2482,16 @@ function roomTile(pl, g) {
 }
 
 // An empty cell of the menu: a dragged room goes there; a 2x2 block's + adds a room there.
-function roomCell(g, placed, screen, col, row, block) {
+function roomCell(g, placed, at) {
+  // A room takes 2x2 at least: + where one can stand over the square.
+  const open = !!newAt(placed, "2x2", at);
   const node = el("div", {
-    class: "cell" + (block ? " empty" : " gap"), title: block ? t("Add a room here") : "",
-    style: { gridColumn: `${col + 1} / span ${block ? 2 : 1}`, gridRow: `${row + 1} / span ${block ? 2 : 1}` },
-    onclick: () => { if (block) roomAddSheet(g, placed, screen, col, row); },
+    class: open ? squareClass(at) : "cell gap", title: open ? t("Add a room here") : "", style: squareStyle(at),
+    onclick: () => { if (open) roomAddSheet(g, placed, at); },
     ondragover: (ev) => { if (roomDrag) { ev.preventDefault(); node.classList.add("over"); } },
     ondragleave: () => node.classList.remove("over"),
-    ondrop: (ev) => { ev.preventDefault(); moveRoom(g, roomDrag, screen, col, row); },
-  }, block ? "+" : "");
+    ondrop: (ev) => { ev.preventDefault(); moveRoom(g, roomDrag, at.screen, at.col, at.row); },
+  }, open ? "+" : "");
   return node;
 }
 
@@ -2453,14 +2508,9 @@ function moveRoom(g, id, screen, col, row) {
 // + in an empty cell: a room of this panel on another floor (shown here too), one of HA's,
 // a whole floor of HA's, or an empty one. One room goes in the cell touched: its picture at
 // 4x2, or 2x2 where 4x2 does not fit.
-function roomAddSheet(g, placed, screen, col, row) {
-  const fits = (size) => {
-    const [w, h] = spanOf(size);
-    return col + w <= COLS && row + h <= ROWS && !placed.some((p) =>
-      p.screen === screen && p.col < col + w && col < p.col + p.w && p.row < row + h && row < p.row + p.h);
-  };
-  const size = fits("4x2") ? "4x2" : "2x2";
-  const spot = { card: "room.card", size, pos: { screen, col, row } };
+function roomAddSheet(g, placed, at) {
+  const size = newAt(placed, "4x2", at) ? "4x2" : "2x2";
+  const spot = { card: "room.card", size, pos: newAt(placed, size, at) };
   const l = L();
   const have = new Set(l.pages.map((p) => p.id));
   const list = el("ul", { class: "picklist" });
