@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.100.1
+
+The panel app stays 0.110.0.
+
+- Intercom: more for a door that rings on after a panel answered. A real door's log showed it taking one answer and
+  not the next three, all written alike but for the name the call server makes up for each call. That name could
+  hold a "." or a "-"; it is now plain letters and digits, as most phones make it. Whether this was the cause shows
+  only on a real door: the log says "the caller confirmed the answer" when it takes it.
+
 ## 0.100.0
 
 Carries the panel app 0.110.0: doors, monitors and phones are added in a few steps. Update the add-on first, then

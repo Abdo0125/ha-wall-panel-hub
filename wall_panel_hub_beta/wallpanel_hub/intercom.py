@@ -27,6 +27,7 @@ import asyncio
 import copy
 import hashlib
 import logging
+import os
 import re
 import secrets
 import shutil
@@ -410,6 +411,9 @@ UNUSED_MODULES = (
     # Asterisk's own debugging: its places in pjsip (32 modules at most) go to res_wallpanel_names.
     "res_pjsip_history", "res_pjsip_maintenance", *(f"res_ari_{name}" for name in ARI),
 )
+
+# Built with the image (asterisk/wallpanel_ids.c): a call's names in plain letters and digits.
+PLAIN_IDS = Path("/usr/lib/asterisk/wallpanel_ids.so")
 
 # Asterisk's own settings it reads at each start, given here so it does not report them missing: no
 # call records, the rest as it would be without them.
@@ -987,9 +991,10 @@ class Intercom:
         wait = 2
         while self.settings["enabled"]:
             log.info("starting Asterisk (SIP port %s)", self.sip_port)
+            env = {**os.environ, "LD_PRELOAD": str(PLAIN_IDS)} if PLAIN_IDS.exists() else None
             self.process = await asyncio.create_subprocess_exec(
                 self.binary, "-f", "-n", "-C", str(self.root / "etc" / "asterisk.conf"),
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
             asyncio.create_task(self._after_start())
             async for line in self.process.stdout:
                 text = line.decode(errors="replace").rstrip()
