@@ -257,6 +257,16 @@ def values_of(catalog: dict):
     return values
 
 
+def id_words(eid: str) -> str:
+    """light.guest_ceiling as "guest ceiling": what a device with no name known is called."""
+    return eid.split(".", 1)[-1].replace("_", " ")
+
+
+def _called(eid: str, state: dict, reg: dict | None) -> str:
+    """Its name; one with none is called by its id's words, as Home Assistant does."""
+    return (state.get("attributes") or {}).get("friendly_name") or (reg or {}).get("name") or id_words(eid)
+
+
 def build(floors: list, areas: list, devices: list, registry: list, states: list) -> dict:
     device_area = {d["id"]: d.get("area_id") for d in devices if "id" in d}
     reg = {e["entity_id"]: e for e in registry if "entity_id" in e}
@@ -272,7 +282,7 @@ def build(floors: list, areas: list, devices: list, registry: list, states: list
                 if not (r and (r.get("hidden_by") or r.get("disabled_by") or r.get("entity_category"))):
                     upcoming.append({
                         "entity_id": eid,
-                        "name": (s.get("attributes") or {}).get("friendly_name") or (r or {}).get("name") or eid,
+                        "name": _called(eid, s, r),
                         "area_id": (r or {}).get("area_id") or device_area.get((r or {}).get("device_id")),
                     })
             continue
@@ -283,7 +293,7 @@ def build(floors: list, areas: list, devices: list, registry: list, states: list
         attrs = s.get("attributes") or {}
         entities.append({
             "entity_id": eid,
-            "name": (s.get("attributes") or {}).get("friendly_name") or (r or {}).get("name") or eid,
+            "name": _called(eid, s, r),
             "area_id": area,
             "type": kind,
             "controllable": KINDS[kind]["controllable"],

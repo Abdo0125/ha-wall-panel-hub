@@ -1067,7 +1067,7 @@ function servicesCard() {
   const ic = intercom && !intercom.error ? intercom : null;
   const doors = ic ? ic.setup.devices.filter((d) => d.kind === "door") : [];
   const waiting = doors.filter((d) => !d.linked).length;
-  const icPill = !ic ? null : !ic.enabled ? el("span", { class: "pill n" }, t("Off"))
+  const icPill = !ic ? null : !ic.enabled ? el("span", { class: "pill n" }, t("Turned off"))
     : !ic.installed ? el("span", { class: "pill b" }, t("Not installed")) : waiting ? el("span", { class: "pill w" }, t("Check"))
     : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   const icLine = !ic ? (intercom?.error ? t("Not available") : t("Loading…"))
@@ -1077,7 +1077,7 @@ function servicesCard() {
   return el("div", { class: "box" }, el("h3", {}, t("Services")), el("div", { class: "lst" }, ha,
     serviceRow("v", "mdi:doorbell-video", t("Intercom"), icLine, icPill, () => openProject("intercom")),
     serviceRow("g", "mdi:cast-audio", "AirPlay", ap ? t("On for {0} of {1} panels", apOn, ap.panels.length) : (airplay?.error ? t("Not available") : t("Loading…")),
-      ap ? el("span", { class: "pill " + (apOn ? "ok" : "n") }, apOn ? t("Running") : t("Off")) : null, () => openProject("airplay"))));
+      ap ? el("span", { class: "pill " + (apOn ? "ok" : "n") }, apOn ? t("Running") : t("Turned off")) : null, () => openProject("airplay"))));
 }
 
 // The first panel asking to pair, with its code to check; or how to start one.
@@ -4312,7 +4312,7 @@ function repoSheet(tab) {
       draw();
     };
     const f = st.repos.fdroid;
-    const checked = st.repos.checked ? new Date(st.repos.checked * 1000).toLocaleString() : null;
+    const checked = st.repos.checked ? new Date(st.repos.checked * 1000).toLocaleString(LANG + "-u-nu-latn", { dateStyle: "medium", timeStyle: "short" }) : null;
     return [
       row("mdi:android", "F-Droid", ["f-droid.org", f.count != null ? t("{0} apps", f.count) : null, f.error].filter(Boolean).join(" · "), null,
         toggle(f.enabled, async (v) => { const r = await put("api/repos/fdroid", { enabled: v }); if (r.ok) { st.repos = r.body; await loadFdroid(); draw(); } })),
@@ -4572,7 +4572,7 @@ async function icSave(changes) {
 function intercomActions() {
   const ic = intercom;
   const on = el("input", { type: "checkbox", checked: ic.enabled, "aria-label": t("Intercom on"), onchange: () => icSave({ enabled: on.checked }) });
-  const status = !ic.enabled ? el("span", { class: "pill n" }, t("Off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
+  const status = !ic.enabled ? el("span", { class: "pill n" }, t("Turned off")) : !ic.installed ? el("span", { class: "pill b" }, t("Asterisk is not installed in this add-on"))
     : ic.running ? el("span", { class: "pill ok" }, t("Running")) : el("span", { class: "pill n" }, t("Starting…"));
   return [el("label", { class: "row" }, on, status),
     el("button", { class: "primary", onclick: addDeviceSheet }, icon("mdi:plus"), " ", t("Add a device"))];
@@ -4602,7 +4602,7 @@ function renderIntercom(view) {
   const ready = ic.panels.filter((p) => p.registered).length;
   const stat = (iconName, value, label, tone) => el("div", { class: "stat" }, el("span", { class: "ico " + tone }, icon(iconName)),
     el("div", {}, el("b", {}, value), el("span", { class: "muted" }, label)));
-  const server = !ic.enabled ? [t("Off"), "n"] : !ic.installed ? [t("Not installed"), "w"] : ic.running ? [t("Running"), "ok"] : [t("Starting…"), "w"];
+  const server = !ic.enabled ? [t("Turned off"), "n"] : !ic.installed ? [t("Not installed"), "w"] : ic.running ? [t("Running"), "ok"] : [t("Starting…"), "w"];
   view.append(el("div", { class: "stats" },
     stat("mdi:doorbell-video", `⁦${regd} / ${doors.length}⁩`, t("doors connected"), doors.length && regd === doors.length ? "ok" : "w"),
     stat("mdi:tablet-dashboard", `⁦${ready} / ${ic.panels.length}⁩`, t("panels ready for calls"), ic.panels.length && ready === ic.panels.length ? "ok" : "w"),
@@ -4654,6 +4654,7 @@ function renderIntercom(view) {
   grid.append(el("button", { class: "box door add", onclick: addDeviceSheet }, icon("mdi:plus-circle-outline"),
     el("b", {}, t("Add a device")), el("span", { class: "muted" }, t("A door (Dahua, Akuvox, Hikvision or any SIP), a monitor or a phone"))));
   view.append(grid);
+  if (doors.length && callable) view.append(callRecordBox());
 
   // The other devices the panels call by name: monitors and phones, here or on a door's server.
   const rooms = devices.filter((d) => d.kind !== "door");
@@ -4690,6 +4691,43 @@ function renderIntercom(view) {
       el("span", { class: "muted" }, t("Every SIP message in the add-on's log, to find why a call fails. Leave it off otherwise.")))));
   adv.append(otherServers(ic));
   view.append(adv);
+}
+
+// One door call written down, from its ring to its end (call_record.py), to find why it fails.
+function callRecordBox() {
+  const box = el("div", { class: "box" });
+  const act = async (on) => {
+    const r = await put("api/intercom/record", { on });
+    if (r.ok) show(r.body); else alert(r.body?.error || r.status);
+  };
+  const what = (v) => !v.rang ? t("No door called while it was recording.")
+    : v.answered_s == null ? t("The door rang and no panel answered.")
+      : v.confirmed ? t("The door took the answer, {0} s after it rang.", v.answered_s)
+        : v.confirmed === false ? t("A panel answered {0} s after the ring, and the door did not take the answer.", v.answered_s)
+          : t("A panel answered {0} s after the ring. The call was too short to say whether the door took it.", v.answered_s);
+  const show = (v) => {
+    const busy = v.state === "waiting" || v.state === "recording";
+    box.replaceChildren(...[el("h3", {}, t("Record a door call")),
+      el("p", { class: "muted" }, t("For a door that keeps ringing, or a call that fails: one call written down from its ring to its end, in one file to send to support. Passwords and codes are left out.")),
+      v.state === "waiting" ? el("p", {}, t("Waiting for the door. Press its button once, answer on a panel within 5 seconds, then wait until the door is silent."))
+        : v.state === "recording" ? el("p", {}, t("Recording the call. It stops by itself about 20 seconds after the call ends."))
+          : v.state === "done" ? el("p", {}, el("b", {}, what(v))) : null,
+      el("div", { class: "row" },
+        busy ? el("button", { onclick: () => act(false) }, icon("mdi:stop"), " ", t("Stop recording"))
+          : el("button", { class: v.state === "done" ? "" : "solid", onclick: () => act(true) }, icon("mdi:record-circle-outline"), " ", v.state === "done" ? t("Record again") : t("Record the next call")),
+        v.state === "done" ? el("button", { class: "solid", onclick: () => { window.location.href = "api/intercom/record/file"; } }, icon("mdi:download"), " ", t("Download the recording")) : null)].filter(Boolean));
+    if (busy) setTimeout(ask, 2000);
+  };
+  const ask = async () => {
+    // Another page is open by now: nothing more to ask.
+    if (asked && !box.isConnected) return;
+    asked = true;
+    const r = await api("api/intercom/record").catch(() => null);
+    if (r?.ok) show(r.body); else setTimeout(ask, 5000);
+  };
+  let asked = false;
+  ask();
+  return box;
 }
 
 // External servers (Dahua VTO, Akuvox, a PBX...): the add-on is one of their monitors. Their devices

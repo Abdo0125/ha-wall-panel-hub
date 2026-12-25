@@ -17,7 +17,7 @@ from pathlib import Path
 import aiohttp
 
 from .cards import KINDS, cards_of, domain_of, kind_of_card
-from .catalog import OWN_SCENE, device_types, features
+from .catalog import OWN_SCENE, device_types, features, id_words
 from .files import read_json, write_json
 
 log = logging.getLogger(__name__)
@@ -293,7 +293,8 @@ class Scenes:
         self.scenes: dict[str, dict] = {}
         for s in (read_json(self.file) or {}).get("scenes") or []:
             try:
-                self.scenes[s["id"]] = {**checked(s), "id": s["id"], "ran": s.get("ran"), "missed": dict(s.get("missed") or {})}
+                self.scenes[s["id"]] = {**checked(s), "id": s["id"], "ran": s.get("ran"), "missed": dict(s.get("missed") or {}),
+                                        "names": {str(k): str(n) for k, n in (s.get("names") or {}).items()}}
             except (SceneInvalid, KeyError, TypeError, ValueError) as e:
                 log.warning("a scene was not read: %s", e)
 
@@ -386,7 +387,7 @@ class Scenes:
             for eid, value in s["devices"].items():
                 e = entities.get(eid) or {}
                 why = wrong(eid) if entities else None
-                devices.append({"entity_id": eid, "name": e.get("name") or eid, "area_id": e.get("area_id"),
+                devices.append({"entity_id": eid, "name": e.get("name") or s.get("names", {}).get(eid) or id_words(eid), "area_id": e.get("area_id"),
                                 "value": value, **({"problem": why} if why else {})})
             out.append({"id": sid, "entity_id": PREFIX + sid, "name": s["name"], "icon": s["icon"], "hold": s["hold"],
                         "ran": s["ran"], "missed": s["missed"], "devices": devices, "panels": self.panels_with(PREFIX + sid)})
@@ -438,7 +439,10 @@ class Scenes:
                 raise SceneInvalid(f"{eid} is not in this Home Assistant")
         sid = sid or secrets.token_hex(4)
         missed = {k: v for k, v in (old or {}).get("missed", {}).items() if k in scene["devices"]}
-        self.scenes[sid] = {**scene, "id": sid, "ran": (old or {}).get("ran"), "missed": missed}
+        # What they are called, for one Home Assistant no longer has.
+        known = (old or {}).get("names", {})
+        names = {e: n for e in scene["devices"] if (n := (entities.get(e) or {}).get("name") or known.get(e))}
+        self.scenes[sid] = {**scene, "id": sid, "ran": (old or {}).get("ran"), "missed": missed, "names": names}
         self._write()
         log.info("scene %s saved: %s devices", sid, len(scene["devices"]))
         await self._tell(sid)

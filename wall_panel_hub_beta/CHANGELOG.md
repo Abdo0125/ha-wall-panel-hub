@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.103.0
+
+Carries the panel app 0.113.0: repairs before the stable release, nothing new to learn. Update the add-on first, then
+the app.
+
+- Intercom: a door now hears its call ring, sent as sound while it rings, as Dahua doors on record need before they
+  confirm an answer. Meant for a door that rings on after a panel answered. It is tried on a pretend door only, not yet
+  on a real one, so it may or may not be the cause.
+- Intercom > Record a door call: the next call from a door is written down from its ring to its end, and the page says
+  whether the door took the answer. Download gives one file to send to support, without passwords or codes.
+- An update of the add-on tries again when the internet drops (five times, over about three minutes), and if it still
+  fails, the last line of its log says the package server was not reached.
+- A group of covers that all stand at 50% says 50% open, not All open.
+- Lights: a large card on a small panel, and a large card of a colour strip, set the level, the white tone and the
+  colour on the card itself.
+- One thing is counted as one (1 door, 1 panel), and Arabic counts, percents and the words for on and off are the same
+  everywhere.
+- A device with no name in Home Assistant is called by its id's words, and a scene keeps the last name of a device
+  that is gone.
+- A panel left on for months takes the card limits of an updated add-on at its next edit: it kept the old ones until
+  its app was started again, so a group stopped at 12 devices instead of 200.
+- The chosen page's name on the designer stays readable under the pointer.
+
 ## 0.102.0
 
 Carries the panel app 0.112.0: scenes made on the panel or on the add-on's page. Update the add-on first, then the app.

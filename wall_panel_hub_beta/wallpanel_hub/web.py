@@ -602,6 +602,31 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             return web.json_response({"error": why}, status=409)
         return web.json_response({"ringing": True})
 
+    async def get_record(_):
+        # A door's call written down (call_record.py): waiting, going on, or done.
+        if intercom is None:
+            raise web.HTTPNotFound()
+        return web.json_response(intercom.record.view())
+
+    async def put_record(request: web.Request):
+        if intercom is None:
+            raise web.HTTPNotFound()
+        if (await _body(request)).get("on"):
+            if not intercom.running():
+                return web.json_response({"error": "the intercom is not running"}, status=409)
+            await intercom.record.start()
+        else:
+            await intercom.record.stop()
+        return web.json_response(intercom.record.view())
+
+    async def record_file(_):
+        if intercom is None or intercom.record.started is None:
+            raise web.HTTPNotFound()
+        version = (await intercom.cli("core show version") or "").strip().split(" built by")[0]
+        text = intercom.record.text([f"Dar Hub {VERSION}, {version or 'Asterisk not running'}"])
+        return web.Response(text=text, content_type="text/plain", charset="utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{intercom.record.name()}"'})
+
     async def device_open(request: web.Request):
         # Opens the door as HA's Open button does (gateway.open_door); one opened in a call
         # only (its code in the call's sound) cannot open from here.
@@ -1142,6 +1167,9 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_put("/api/airplay/{pid}", put_airplay)
     app.router.add_get("/api/intercom", get_intercom)
     app.router.add_put("/api/intercom", put_intercom)
+    app.router.add_get("/api/intercom/record", get_record)
+    app.router.add_put("/api/intercom/record", put_record)
+    app.router.add_get("/api/intercom/record/file", record_file)
     app.router.add_post("/api/intercom/devices", save_device)
     app.router.add_post("/api/intercom/devices/check", check_device)
     app.router.add_delete("/api/intercom/devices/{target}", remove_device)

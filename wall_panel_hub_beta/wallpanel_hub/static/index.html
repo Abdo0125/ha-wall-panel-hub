@@ -119,7 +119,7 @@
   .titlebar h2 { margin: 0; font-size: 18px; }
   .tabs { display: inline-flex; background: var(--pane); border: 1px solid var(--line); border-radius: 12px; padding: 4px; gap: 4px; }
   .tabs button { border: 0; background: none; min-height: 40px; border-radius: 9px; }
-  .tabs button.active { background: var(--accent); color: var(--on-accent); }
+  .tabs button.active, .tabs button.active:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
   .spacer { flex: 1; }
   .box { background: var(--pane); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 14px; }
   .box h3 { font-size: 18px; font-weight: 700; margin: 0 0 6px; }
@@ -156,7 +156,7 @@
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .chip { border: 1px solid var(--line); background: var(--pane); border-radius: 999px; padding: 6px 12px; cursor: pointer; user-select: none; font-size: 14px; font-weight: 600;
           min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
-  .chip.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .chip.on, button.chip.on:hover:not(:disabled) { background: var(--fg); color: var(--bg); border-color: var(--fg); }
   .chip.off { opacity: .4; cursor: default; }
   .chip .mdi { font-size: 16px; }
   .chip .n { opacity: .6; font-weight: 500; }
@@ -459,7 +459,7 @@
   .foldhead .on { color: var(--accent); }
   .foldhead .mdi { color: var(--muted); font-size: 20px; }
   .fold input { width: calc(100% - 16px); margin: 0 8px 6px; }
-  .fold small, .foldhead small, .seg small { color: var(--muted); font-size: 11px; margin-inline-start: 6px; direction: ltr; unicode-bidi: isolate; }
+  .fold small, .foldhead small, .seg small { color: var(--muted); font-size: 11px; margin-inline: 6px; direction: ltr; unicode-bidi: isolate; }
   .seg small { display: block; margin: 2px 0 0; }
   .seg button.on small { color: inherit; opacity: .7; }
   .foldlist { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; border-top: 1px solid var(--line); }
@@ -550,7 +550,7 @@
      The panel preview (.device) keeps the panel's own look. ---- */
   .seg { display: inline-flex; flex-wrap: wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 4px; gap: 4px; }
   .seg button { border: 0; background: none; min-height: 36px; border-radius: 9px; padding: 6px 12px; }
-  .seg button.on { background: var(--accent); color: var(--on-accent); }
+  .seg button.on, .seg button.on:hover:not(:disabled) { background: var(--accent); color: var(--on-accent); }
   .fold { border-radius: 10px; overflow: hidden; }
   .foldhead { min-height: 42px; padding: 8px 12px; }
   .foldhead .on { color: var(--fg); }

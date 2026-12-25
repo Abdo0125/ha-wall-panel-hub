@@ -34,6 +34,7 @@ import shutil
 from pathlib import Path
 
 from . import door_brands
+from .call_record import CallRecord, redact
 from .door_video import video_id
 from .files import read_json, write_json
 
@@ -218,9 +219,11 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
         return f"Dial({'&'.join(users)},{RING_S}{',' + opts if opts else ''})"
 
     def told(ext: str, target: str, dial_step: str) -> list[str]:
-        # The hub hears of the call (and of how it ended, at h), for HA.
+        # The hub hears of the call (and of how it ended, at h), for HA. The door hears that it rings,
+        # then (183) what the call's sound and picture will be: Dahua doors on record confirm no answer
+        # that comes without it, and ring on (docs/audit-2-intercom.md).
         return [f"exten => {ext},1,UserEvent(WallpanelRing,Target: {target},{call},Number: ${{CALLERID(num)}})",
-                f" same => n,{dial_step}", " same => n,Hangup()"]
+                " same => n,Ringing()", " same => n,Progress()", f" same => n,{dial_step}", " same => n,Hangup()"]
 
     end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})"
     # A test call from the add-on's page (Intercom.test_call): rings a door's panels as the door
@@ -424,6 +427,9 @@ QUIET_CONF |= {"cdr.conf": "[general]\nenable=no\n", "cel.conf": "[general]\nena
 
 STATIC_CONF = {
     **QUIET_CONF,
+    # What a door hears while the panels ring: its call's sound is open by then (extensions_conf, told).
+    "indications.conf": "[general]\ncountry=wp\n[wp]\ndescription=Wall Panel Hub\nringcadence=1000,4000\n"
+                        "ring=425/1000,0/4000\nbusy=425/500,0/500\ncongestion=425/250,0/250\ndial=425\n",
     "modules.conf": "[modules]\nautoload=yes\n" + "".join(f"noload => {m}.so\n" for m in UNUSED_MODULES),
     "logger.conf": "[general]\n[logfiles]\nconsole => notice,warning,error,verbose\nmessages.log => notice,warning,error\n",
     # Panels' calls offer this machine's addresses but HA's and Docker's own (and IPv6 link-local).
@@ -450,6 +456,8 @@ class Intercom:
         self.panel_names = lambda: {}
         # The doors' own video (door_video.DoorVideo), once it runs: it follows the doors.
         self.video = None
+        # One door call written down for whoever looks for its fault (call_record.py).
+        self.record = CallRecord(self.sip_logger)
         # Each external server's registration, as last read (watch): server id -> Registered...
         self.links: dict[str, str] = {}
 
@@ -971,7 +979,17 @@ class Intercom:
 
     async def sip_logger(self) -> None:
         """Every SIP message in the add-on's log, while asked (to find why a door's call fails)."""
-        await self.cli(f"pjsip set logger {'on' if self.settings.get('sip_log') else 'off'}")
+        await self.cli(f"pjsip set logger {'on' if self._listens() else 'off'}")
+
+    def _listens(self) -> bool:
+        return bool(self.settings.get("sip_log")) or self.record.active
+
+    def _secrets(self) -> set[str]:
+        """Every password kept here: none is to be in a log."""
+        found = {a.get("password") for a in self.accounts.values()} | {s.get("secret") for s in self.servers}
+        for x in self.doors + self.extra:
+            found |= {x.get("password"), *((x.get(k) or {}).get("password") for k in ("station", "open"))}
+        return {str(s) for s in found if s}
 
     async def _after_start(self) -> None:
         await asyncio.sleep(5)
@@ -979,7 +997,7 @@ class Intercom:
             return
         # Panels say again how their sound goes when they connect.
         await self.cli(f"database deltree {RELAY_DB}")
-        if self.settings.get("sip_log"):
+        if self._listens():
             await self.sip_logger()
 
     async def relay(self, user: str, on: bool) -> None:
@@ -997,8 +1015,9 @@ class Intercom:
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
             asyncio.create_task(self._after_start())
             async for line in self.process.stdout:
-                text = line.decode(errors="replace").rstrip()
+                text = redact(line.decode(errors="replace").rstrip(), self._secrets())
                 if text:
+                    self.record.feed(text)
                     log.info("asterisk: %s", text)
                     # A door (or panel) Asterisk could not take: said plainly, its reason just above.
                     left = re.search(r"Could not create an object of type '(\w+)' with id '([^']+)'", text)
