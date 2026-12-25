@@ -4996,7 +4996,7 @@ function addDeviceSheet() {
       el("div", { class: i + 1 === at ? "on" : i + 1 < at ? "done" : "" }, el("b", {}, i + 1 < at ? icon("mdi:check") : String(i + 1)), n)));
     let body;
     if (at === 1) {
-      body = [el("div", { class: "choices" }, Object.entries(DEVICE_KINDS()).map(([kind, [name, ic, line]]) => el("button", { type: "button",
+      body = [el("div", { class: "choices three" }, Object.entries(DEVICE_KINDS()).map(([kind, [name, ic, line]]) => el("button", { type: "button",
         onclick: () => { st = deviceState(null); st.kind = kind; if (kind !== "door") st.brand = "other"; draw(); } }, icon(ic), el("b", {}, name), el("span", {}, line)))),
         el("div", { class: "actions" }, el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")))];
     } else if (at === 2) {

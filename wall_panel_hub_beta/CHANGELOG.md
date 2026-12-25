@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.103.1
+
+Carries the same panel app, 0.113.0.
+
+- Intercom > Add a device: the cards of the first step (Door, Monitor, Phone) share the whole width of the window, with
+  no empty place beside them. On a narrow window they stand one under another, and the door makes stand four, two or
+  one to a row, never one alone.
+
 ## 0.103.0
 
 Carries the panel app 0.113.0: repairs before the stable release, nothing new to learn. Update the add-on first, then

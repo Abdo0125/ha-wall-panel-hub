@@ -582,7 +582,11 @@
   .steps > div.done b { background: var(--ok); color: #fff; }
   .bigcode { font: 800 40px var(--font-head); letter-spacing: .12em; color: var(--fg); margin: 10px 0 14px; direction: ltr; text-align: start; }
   /* Brands to pick in the add-door wizard. */
-  .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  /* Cards that share the row, with no place left empty: all in one row where the row holds them (--row), else
+     folded to a width that leaves no card alone (--fold): four in two rows of two, three (.three) one under another. */
+  .choices { --row: 630px; --fold: calc(50% - 5px); display: grid; gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(max(min(150px, 100%), min(var(--fold), (var(--row) - 100%) * 999)), 1fr)); }
+  .choices.three { --row: 470px; --fold: 100%; }
   .choices button { display: grid; justify-items: start; justify-content: stretch; align-content: start; gap: 4px; padding: 14px; min-height: 0; background: var(--bg); text-align: start; white-space: normal; }
   .choices button.on { border-color: var(--accent); background: var(--accent-bg); }
   .choices button b { font-size: 16px; } .choices button span { font-size: 13px; color: var(--muted); font-weight: 400; }
