@@ -4852,7 +4852,7 @@ function deviceForm(st, draw) {
   const parts = [];
 
   if (door) {
-    parts.push(el("div", { class: "choices" }, setup.brands.map((b) => { const [name, line] = BRAND_NAMES()[b.id] || [b.name, ""];
+    parts.push(choiceCards(setup.brands.map((b) => { const [name, line] = BRAND_NAMES()[b.id] || [b.name, ""];
       return el("button", { type: "button", class: b.id === st.brand ? "on" : "", onclick: () => {
         st.brand = b.id; st.checked = null;
         if (!st.id) { st.where = st.video = st.open = null; }
@@ -4986,6 +4986,15 @@ function dialList(d) {
     ...intercom.setup.panels.filter((p) => p.number).map((p) => row(p.number, p.name)), ...others.map((x) => row(x.number, x.name)));
 }
 
+// Cards to choose from, filling the row whatever their number. Where one row does not hold them all they stand in two
+// even rows; three stand one under another, so none is left alone beside a wide one.
+function choiceCards(cards) {
+  const box = el("div", { class: "choices" }, cards);
+  box.style.setProperty("--n", cards.length);
+  box.style.setProperty("--per", cards.length === 3 ? 1 : Math.ceil(cards.length / 2));
+  return box;
+}
+
 // Adding a device, in three steps: what it is, its settings, then what to enter on it.
 function addDeviceSheet() {
   let st = null, added = null;
@@ -4996,7 +5005,7 @@ function addDeviceSheet() {
       el("div", { class: i + 1 === at ? "on" : i + 1 < at ? "done" : "" }, el("b", {}, i + 1 < at ? icon("mdi:check") : String(i + 1)), n)));
     let body;
     if (at === 1) {
-      body = [el("div", { class: "choices three" }, Object.entries(DEVICE_KINDS()).map(([kind, [name, ic, line]]) => el("button", { type: "button",
+      body = [choiceCards(Object.entries(DEVICE_KINDS()).map(([kind, [name, ic, line]]) => el("button", { type: "button",
         onclick: () => { st = deviceState(null); st.kind = kind; if (kind !== "door") st.brand = "other"; draw(); } }, icon(ic), el("b", {}, name), el("span", {}, line)))),
         el("div", { class: "actions" }, el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")))];
     } else if (at === 2) {

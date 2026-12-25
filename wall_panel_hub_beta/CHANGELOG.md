@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.103.2
+
+Carries the same panel app, 0.113.0.
+
+- Intercom > Add a device: the cards fill the width of the window whatever their number, so a kind or a make added
+  later finds its place by itself.
+
 ## 0.103.1
 
 Carries the same panel app, 0.113.0.
