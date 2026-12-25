@@ -34,6 +34,7 @@ import ipaddress
 import json
 import logging
 import re
+import time
 
 import aiohttp
 from aiohttp import WSMsgType, web
@@ -49,7 +50,7 @@ from . import device_setup, door_open
 from .door_open import OpenFailed
 from .door_video import hidden, is_door_video
 from .access import EditRefused, role_caps
-from .cards import REGISTRY, cards_of, offered_options
+from .cards import REGISTRY, cards_of, kind_of_card, offered_options
 from .custom_card import CustomCards
 from .scenes import SceneFailed, SceneInvalid, Scenes, is_own
 from .catalog import GROUP_DOMAINS, DeviceFeatures, device_types, features_of, group_members, values_of, with_types
@@ -105,6 +106,14 @@ SERVICES = {
 
 # Data that names devices besides the target: each must be the panel's own too, of the same kind.
 NAMED = {("media_player", "join"): "group_members"}
+
+# What never waits for a PIN (pin_refused): a stop, whatever moves or runs.
+STOPS = {("cover", "stop_cover"), ("cover", "stop_cover_tilt"), ("script", "turn_off")}
+# Cards that run something: the PIN each time. Another card's devices stay open so long after a command.
+RUNS = ("scene", "script", "button")
+PIN_OPEN_S = 60
+# The command follows its PIN at once: the panel sends it again by itself.
+PIN_ONCE_S = 15
 
 # Commands that wait on HA, a camera or a door. Each runs on its own, up to MAX_SLOW at once, so the
 # panel's taps, its SIP and its call's sound go on meanwhile; everything else is answered in order.
@@ -270,6 +279,9 @@ class PanelConnection:
         self._allowed: tuple[tuple, set[str]] | None = None
         self._readable: tuple[tuple, set[str]] | None = None
         self._controlled: tuple[tuple, set[str]] | None = None
+        # What a PIN opened here, by its key (pin_keys), and until when.
+        self.opened: dict[str, float] = {}
+        self._pin_cards: tuple[int, list[tuple[str, bool, set[str]]]] | None = None
 
     @property
     def allowed(self) -> set[str]:
@@ -318,6 +330,76 @@ class PanelConnection:
         for eid in event.get("r") or []:
             groups.pop(eid, None)
         self.groups = {g: m for g, m in groups.items() if m}
+
+    def members(self, entity_id: str) -> set[str]:
+        """The device and, for a Home Assistant group of any kind, all those in it."""
+        found, todo = set(), [entity_id]
+        while todo:
+            eid = todo.pop()
+            if eid in found:
+                continue
+            found.add(eid)
+            listed = self.features.attrs.get(eid, {}).get("entity_id")
+            # A scene lists devices too: it is no group.
+            if isinstance(listed, list) and not eid.startswith("scene."):
+                todo += [m for m in listed if isinstance(m, str)]
+        return found
+
+    def pin_keys(self, ids: list[str]) -> dict[str, bool]:
+        """What asks for a PIN among [ids], each by its key with whether it asks every time: the
+        project's scenes that say so, and the devices of this panel's cards that do ("ask_pin"),
+        wherever else on the panel they are, alone or in a Home Assistant group."""
+        store = self.gateway.store
+        if self._pin_cards is None or self._pin_cards[0] != store.generation:
+            self._pin_cards = store.generation, [
+                (c["id"], kind_of_card(c["card"]) in RUNS, set(c.get("entities", [])))
+                for c in cards_of(store.get_layout(self.panel_id) or {}) if (c.get("options") or {}).get("ask_pin") is True]
+        keys = {e: True for e in ids if (own := self.gateway.scenes.by_entity(e)) is not None and own["ask"] == "pin"}
+        if not self._pin_cards[1]:
+            return keys
+        reached = set().union(*(self.members(e) for e in ids))
+        for card_id, runs, entities in self._pin_cards[1]:
+            if runs:
+                keys |= {e: True for e in ids if e in entities}
+            elif not reached.isdisjoint(set().union(*(self.members(e) for e in entities))):
+                keys["card " + card_id] = False
+        return keys
+
+    def pin_refused(self, msg: dict) -> dict | None:
+        """The answer to a command, allowed already, that waits for a PIN; None when it may go. The
+        PIN comes by itself (wallpanel/pin/open), never with a command: none can reach HA."""
+        domain, service = msg.get("domain"), msg.get("service")
+        if msg.get("type") != "call_service" or (domain, service) in STOPS or (domain, service) in READS:
+            return None
+        data = msg.get("service_data") or {}
+        ids = _ids((msg.get("target") or {}).get("entity_id")) + _ids(data.get("entity_id"))
+        if (domain, service) in NAMED:
+            ids += _ids(data.get(NAMED[domain, service]))
+        keys, now = self.pin_keys(ids), time.monotonic()
+        if any(self.opened.get(k, 0) <= now for k in keys):
+            why = self.gateway.store.pin_refused(self.panel_id, None)
+            log.info("panel %s: %s.%s waits for a PIN (%s)", self.panel_id, domain, service, why)
+            return _error(msg.get("id"), why, "this asks for a PIN" if why == "pin_needed" else "this asks for a PIN, and none is set")
+        for key, every_time in keys.items():
+            if every_time:
+                del self.opened[key]
+            else:
+                self.opened[key] = now + PIN_OPEN_S
+        return None
+
+    async def pin_open(self, mid, msg: dict) -> None:
+        """wallpanel/pin/open: the PIN typed for the devices a command was refused for."""
+        store, pin = self.gateway.store, msg.get("pin")
+        why = store.pin_refused(self.panel_id, pin if isinstance(pin, str) else None)
+        if why:
+            answer = _error(mid, why, "the PIN was not accepted")
+            answer["error"]["seconds"] = store.pin_lock_s(self.panel_id)
+            await self.send(answer)
+            return
+        now = time.monotonic()
+        for key, every_time in self.pin_keys([e for e in _ids(msg.get("entity_id")) if isinstance(e, str)]).items():
+            self.opened[key] = now + (PIN_ONCE_S if every_time else PIN_OPEN_S)
+        await self.send({"id": mid, "type": "result", "success": True, "result": None})
 
     def device_types(self) -> dict:
         """The types the project's device list gives (read again only after something was saved)."""
@@ -1185,6 +1267,8 @@ class PanelConnection:
             await self.card_options(mid, msg)
         elif kind == "wallpanel/card/run":
             await self.card_run(mid, msg)
+        elif kind == "wallpanel/pin/open":
+            await self.pin_open(mid, msg)
         elif kind in ("wallpanel/scenes/get", "wallpanel/scenes/devices", "wallpanel/scenes/save", "wallpanel/scenes/delete",
                       "wallpanel/scenes/run"):
             await self.scenes(mid, kind, msg)
@@ -1654,6 +1738,9 @@ class Gateway:
                     await conn.send({"id": msg.get("id"), "type": "result", "success": True, "result": None})
                     continue
                 forward, reason = check_command(msg, conn.controlled, conn.readable, GROUP_DOMAINS)
+                if forward is not None and (waits := conn.pin_refused(forward)) is not None:
+                    await conn.send(waits)
+                    continue
                 if forward is not None:
                     forward = conn.without_own(forward)
                     if forward is None:

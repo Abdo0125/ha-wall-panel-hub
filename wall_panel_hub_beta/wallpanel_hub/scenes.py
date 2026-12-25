@@ -3,8 +3,10 @@ nothing is made in Home Assistant for them. A scene holds devices with the value
 panels it is one more scene entity, "scene.dar_hub_<id>", so any app shows it and runs it; the hub runs it,
 with one command for all the devices that take the same value.
 
-What a scene may hold is decided here alone, and again as it runs: nothing that opens a door, a gate or
-a garage, and a lock is only ever locked.
+What a scene may hold is decided here alone, and again as it runs: every cover, a garage or a gate too,
+but not the relays that open a door (the intercom's, a garage card's), and a lock is only ever locked.
+What it asks before it runs ("ask") goes to the panels as a feature; the PIN is the hub's to check
+(PanelConnection.pin_refused).
 """
 
 import asyncio
@@ -31,10 +33,12 @@ MAX_DEVICES = 300
 MAX_NAME = 40
 DEFAULT_ICON = "mdi:palette-outline"
 
-# A cover of one of these opens a way in: never in a scene.
+# A cover of one of these opens a way in: a new scene that opens one starts by asking first.
 DOORS = ("garage", "gate", "door")
 # Why a device is left out, as the pages say it.
-DOOR, OPENER, KIND = "door", "opener", "kind"
+OPENER, KIND = "opener", "kind"
+# What a scene asks before it runs: nothing, a yes, or a PIN.
+ASKS = NOTHING, CONFIRM, PIN = "none", "confirm", "pin"
 # Why a scene's device did not follow.
 MISSING, UNAVAILABLE, REFUSED, NO_ANSWER = "missing", "unavailable", "refused", "no_answer"
 
@@ -244,31 +248,28 @@ def openers(store, intercom) -> set[str]:
     return found
 
 
-def left_out(entity_id: str, device_class: str | None, opening: set[str]) -> str | None:
+def left_out(entity_id: str, opening: set[str]) -> str | None:
     """Why this device goes in no scene, or None. A lock may: it is only ever locked."""
     domain = domain_of(entity_id)
     if domain not in _FIELDS:
         return KIND
     if domain == "lock":
         return None
-    if domain == "cover" and device_class in DOORS:
-        return DOOR
     return OPENER if entity_id in opening else None
 
 
-def why_not(entity_id: str, entities: dict[str, dict], types: dict, opening: set[str], inside: tuple = ()) -> str | None:
-    """[left_out] of a device as Home Assistant and the project's list know it, and of a Home Assistant
-    group's own devices: a group with the garage door in it opens it too."""
+def why_not(entity_id: str, entities: dict[str, dict], opening: set[str], inside: tuple = ()) -> str | None:
+    """[left_out] of a device, and of a Home Assistant group's own devices: a group with the door's
+    relay in it opens it too."""
     e = entities.get(entity_id) or {}
-    why = left_out(entity_id, types.get(entity_id) or e.get("device_class"), opening)
+    why = left_out(entity_id, opening)
     if why or domain_of(entity_id) == "lock":
         return why
     listed = (e.get("attributes") or {}).get("entity_id")
     for m in listed if isinstance(listed, list) else ():
         if isinstance(m, str) and m != entity_id and m not in inside:
-            found = why_not(m, entities, types, opening, (*inside, entity_id))
-            if found in (DOOR, OPENER):
-                return found
+            if why_not(m, entities, opening, (*inside, entity_id)) == OPENER:
+                return OPENER
     return None
 
 
@@ -316,6 +317,8 @@ class Scenes:
         attrs = {"friendly_name": s["name"], "icon": s["icon"]}
         if s["hold"]:
             attrs["hold"] = True
+        if s["ask"] != NOTHING:
+            attrs["ask"] = s["ask"]
         if s["missed"]:
             attrs["missed"] = len(s["missed"])
         return attrs
@@ -362,8 +365,8 @@ class Scenes:
 
     def _guard(self, entities: dict[str, dict]):
         """Why a device goes in no scene, or None, by [entities]."""
-        types, opening = device_types(self.store.get_site()), openers(self.store, self.intercom())
-        return lambda eid: why_not(eid, entities, types, opening)
+        opening = openers(self.store, self.intercom())
+        return lambda eid: why_not(eid, entities, opening)
 
     def panels_with(self, entity_id: str) -> list[str]:
         """The panels that show it, by id."""
@@ -389,17 +392,17 @@ class Scenes:
                 why = wrong(eid) if entities else None
                 devices.append({"entity_id": eid, "name": e.get("name") or s.get("names", {}).get(eid) or id_words(eid), "area_id": e.get("area_id"),
                                 "value": value, **({"problem": why} if why else {})})
-            out.append({"id": sid, "entity_id": PREFIX + sid, "name": s["name"], "icon": s["icon"], "hold": s["hold"],
+            out.append({"id": sid, "entity_id": PREFIX + sid, "name": s["name"], "icon": s["icon"], "hold": s["hold"], "ask": s["ask"],
                         "ran": s["ran"], "missed": s["missed"], "devices": devices, "panels": self.panels_with(PREFIX + sid)})
         return sorted(out, key=lambda s: s["name"].lower())
 
     async def devices(self) -> dict:
         """What a scene may keep, each with its value now (none for one that is away), and what is left
-        out because it opens a door. Read from HA as asked: a scene keeps what is so now."""
+        out because it opens a door. "door": a garage, a gate or a door among the covers. Read from HA as asked: a scene keeps what is so now."""
         entities = await self._entities(refresh=True)
         if not entities:
             raise SceneFailed("no Home Assistant connection")
-        guard = self._guard(entities)
+        guard, types = self._guard(entities), device_types(self.store.get_site())
         found, out = [], []
         for eid, e in entities.items():
             why = guard(eid)
@@ -411,11 +414,13 @@ class Scenes:
                 continue
             attrs, can = e.get("attributes") or {}, e.get("features") or []
             row |= {"features": can, "value": value_of(eid, e.get("state"), attrs, can)}
+            if domain_of(eid) == "cover" and (types.get(eid) or e.get("device_class")) in DOORS:
+                row["door"] = True
             if domain_of(eid) == "climate":
                 row |= {"modes": [str(m) for m in attrs.get("hvac_modes") or []], "min": attrs.get("min_temp", 7),
                         "max": attrs.get("max_temp", 35), "step": attrs.get("target_temp_step") or 0.5}
             found.append(row)
-        return {"devices": found, "left_out": out, "most": MAX_DEVICES}
+        return {"devices": found, "left_out": out, "most": MAX_DEVICES, "asks": list(ASKS)}
 
     async def save(self, given: dict) -> dict:
         """A new scene (no "id"), or another in the place of the one with it. Raises SceneInvalid."""
@@ -430,13 +435,16 @@ class Scenes:
         if old is None and len(self.scenes) >= MAX_SCENES:
             raise SceneInvalid(f"at most {MAX_SCENES} scenes")
         for eid in scene["devices"]:
-            # One that is away, or became a door since, stays as it was: the hub skips it as the scene runs.
+            # One that is away, or opens a door since, stays as it was: the hub skips it as the scene runs.
             if old and eid in old["devices"]:
                 continue
             if guard(eid):
                 raise SceneInvalid(f"{eid} opens a door: it cannot be in a scene")
             if entities and eid not in entities:
                 raise SceneInvalid(f"{eid} is not in this Home Assistant")
+        # An app from before "ask" says nothing of it: the scene goes on asking what it asked.
+        if old and "ask" not in given:
+            scene["ask"] = old["ask"]
         sid = sid or secrets.token_hex(4)
         missed = {k: v for k, v in (old or {}).get("missed", {}).items() if k in scene["devices"]}
         # What they are called, for one Home Assistant no longer has.
@@ -502,7 +510,7 @@ class Scenes:
             if why:
                 log.warning("scene %s: %s opens a door, left as it is", sid, eid)
             elif domain_of(eid) == "cover" and eid not in last:
-                # Not known to be no door: nothing is sent to it.
+                # Not known to have no door's relay in it: nothing is sent to it.
                 why = MISSING
             if why:
                 missed[eid] = why
@@ -583,7 +591,7 @@ class Scenes:
 
 
 def checked(given) -> dict:
-    """A scene as it is kept: its name, its icon, whether it is held to run, its devices."""
+    """A scene as it is kept: its name, its icon, whether it is held to run, what it asks first, its devices."""
     if not isinstance(given, dict):
         raise SceneInvalid("not a scene")
     name = given.get("name")
@@ -598,7 +606,10 @@ def checked(given) -> dict:
         raise SceneInvalid("a scene needs a device")
     if len(devices) > MAX_DEVICES:
         raise SceneInvalid(f"at most {MAX_DEVICES} devices")
-    return {"name": name, "icon": icon, "hold": given.get("hold") is True,
+    ask = given.get("ask", NOTHING)
+    if ask not in ASKS:
+        raise SceneInvalid(f"a scene asks one of {', '.join(ASKS)}")
+    return {"name": name, "icon": icon, "hold": given.get("hold") is True, "ask": ask,
             "devices": {e: check_value(e, v) for e, v in devices.items()}}
 
 

@@ -38,7 +38,7 @@ MEDIA_PAUSE, MEDIA_VOLUME_SET, MEDIA_MUTE, MEDIA_PREVIOUS, MEDIA_NEXT = 1, 4, 8,
 MEDIA_TURN_ON, MEDIA_TURN_OFF, MEDIA_PLAY, MEDIA_GROUPING = 128, 256, 16384, 524288
 # What a device's features are read from.
 FEATURE_ATTRS = ("supported_color_modes", "supported_features", "device_class", "entity_id", "current_position",
-                 "unit_of_measurement", "state_class", "swing_modes", "icon", "hold")
+                 "unit_of_measurement", "state_class", "swing_modes", "icon", "hold", "ask")
 # What HA and Hue give every light group: nobody chose it, so it is no icon of the group's own.
 GROUP_ICON = "mdi:lightbulb-group"
 # What a cover is, by HA's device_class: the 3D picture its card shows until the installer picks one (cover_type).
@@ -133,6 +133,11 @@ def features(entity_id: str, attrs: dict) -> list[str]:
         # Held to run, wherever it shows.
         if attrs.get("hold"):
             found.append("hold")
+        # What it asks before it runs: a yes, or a PIN.
+        if attrs.get("ask") == "confirm":
+            found.append("asks_confirm")
+        if attrs.get("ask") == "pin":
+            found.append("asks_pin")
     return found
 
 

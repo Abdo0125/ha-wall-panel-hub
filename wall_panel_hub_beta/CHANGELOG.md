@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.104.0
+
+Carries the panel app 0.114.0. Update the add-on first, then the app.
+
+- Scenes move every cover now, a garage, a gate or a door too. What still goes in no scene: the relays that open a door
+  (the intercom's, a garage card's). A lock is still only ever locked.
+- A scene can ask before it runs: nothing, a Yes or Cancel window, or the PIN. Chosen where the scene is made or changed,
+  on the panel and in Dar Hub, for every panel. A new scene that opens a garage, a gate or a door starts with the
+  window; it can be turned off.
+- Any card that works a device, a group or one of Home Assistant's scenes can ask for the PIN first: card settings >
+  Advanced > Ask for the PIN first, on that panel. It is the user's or the installer's PIN, there is no new one. The hub
+  checks it, so the card's window, one device of the group, or another card of the same device on that panel ask too.
+  The devices stay open for a minute after the last command; a scene asks each time. A stop never asks.
+- With no PIN set, what asks for one does not work, and the panel says where to set it. A panel app older than 0.114.0
+  says "Command rejected" for it.
+- Ask before acting did nothing on a group of lights, switches or fans, and on covers: it asks now, on the card and in
+  the cover's window. In a scene bar the question names the scene, not the bar.
+- A light or a group of lights no longer stays shown as on after its question was answered with Cancel.
+- Scene bar: a long name no longer squeezes the scene's icon away; the time it last ran gives way instead.
+
 ## 0.103.2
 
 Carries the same panel app, 0.113.0.

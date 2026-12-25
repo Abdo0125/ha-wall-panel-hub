@@ -234,6 +234,10 @@
           "type": "bool",
           "default": true,
           "requires": "group"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -264,6 +268,10 @@
           "domains": [
             "sensor"
           ]
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -335,6 +343,10 @@
           "default": true,
           "requires": "tilt",
           "any_device": true
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -371,6 +383,10 @@
           "type": "bool",
           "default": true,
           "requires": "swing"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -400,6 +416,10 @@
           "type": "bool",
           "default": true,
           "requires": "speeds"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -424,6 +444,10 @@
         "picture": {
           "type": "enum",
           "values_from": "devices"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -458,6 +482,11 @@
           "type": "bool",
           "default": false,
           "not_feature": "hold"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false,
+          "not_feature": "asks_pin"
         }
       }
     },
@@ -479,6 +508,10 @@
       ],
       "options": {
         "hold_to_run": {
+          "type": "bool",
+          "default": false
+        },
+        "ask_pin": {
           "type": "bool",
           "default": false
         }
@@ -509,6 +542,10 @@
         "hold_to_run": {
           "type": "bool",
           "default": false
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       }
     },
@@ -528,6 +565,10 @@
         "picture": {
           "type": "enum",
           "values_from": "devices"
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [
@@ -625,6 +666,10 @@
           "domains": ["media_player"],
           "values_from": "devices",
           "members": true
+        },
+        "ask_pin": {
+          "type": "bool",
+          "default": false
         }
       },
       "targets": [

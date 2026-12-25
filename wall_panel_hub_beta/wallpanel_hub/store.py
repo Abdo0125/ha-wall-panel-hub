@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import re
 import secrets
 import time
@@ -806,8 +807,25 @@ class Store:
         eff = self.effective_config(panel_id)
         if eff["installer_pin"] is None:
             return "installer"
+        return self._pin_role(panel_id, pin, eff) if pin else "guest"
+
+    def pin_refused(self, panel_id: str, pin: str | None) -> str | None:
+        """Why [pin] does not open what asks for one on this panel, or None: the user's or the
+        installer's does. With neither set nothing opens: it is never open without a word."""
+        eff = self.effective_config(panel_id)
+        if eff["installer_pin"] is None and eff["user_pin"] is None:
+            return "pin_none"
         if not pin:
-            return "guest"
+            return "pin_needed"
+        if self._pin_role(panel_id, pin, eff) != "guest":
+            return None
+        return "pin_locked" if self.pin_lock_s(panel_id) else "pin_wrong"
+
+    def pin_lock_s(self, panel_id: str) -> int:
+        """How long the panel's PINs count for nothing still, after too many wrong ones."""
+        return max(0, math.ceil(self._locked.get(panel_id, 0) - time.monotonic()))
+
+    def _pin_role(self, panel_id: str, pin: str, eff: dict) -> str:
         now = time.monotonic()
         if self._locked.get(panel_id, 0) > now:
             return "guest"

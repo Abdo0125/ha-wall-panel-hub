@@ -106,7 +106,7 @@ const OPTION_NAMES = {
   long_press: t("Long press opens the popup"), group_members: t("Group lights in the popup"),
   speaker_pictures: t("Each speaker's picture"), fixture: t("Light fitting"), on_color: t("Colour when on"), on_look: t("When on"), quick_positions: t("Quick positions"),
   curtain_color: t("Curtain colour"), shutter_color: t("Shutter colour"), blind_color: t("Blind colour"),
-  hold_to_run: t("Hold to run"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
+  hold_to_run: t("Hold to run"), ask_pin: t("Ask for the PIN first"), warn_levels: t("Warn when high"), group_value: t("The group shows"),
   picture: t("Device picture"), cover_type: t("Type"), cover_look: t("Look on the card"), tilt_control: t("Slat tilt control"),
   hvac_shown: t("AC modes"), fan_shown: t("Fan speeds"), swing_control: t("Air direction button"),
   // A custom card's (docs/custom-cards-plan.md).
@@ -115,6 +115,7 @@ const OPTION_NAMES = {
 };
 // A line under a setting's name, where it says more than the name.
 const OPTION_NOTES = {
+  ask_pin: t("The user's or the installer's PIN, on this panel. The card's devices stay open a minute after the last command; a scene asks each time. With no PIN set nothing works."),
   modes: t("The popup always shows all"), group_members: t("Only for a Home Assistant group"),
   quick_positions: t("Up to 8, comma separated: 75, 50, Privacy:30"),
   cover_type: t("Decides the picture and the drawing. Automatic: as Home Assistant says"), cover_look: t("You can go back to the other at any time"),
@@ -1642,7 +1643,7 @@ function offeredFor(c) {
 // The options about how a card looks, and those that are the installer's; the rest is what it
 // controls (the panel's own sections: ui/CardSettings.kt).
 const LOOK_OPTIONS = new Set(["on_color", "on_look", "lamp_look", "cover_type", "cover_look", "curtain_color", "shutter_color", "blind_color"]);
-const ADVANCED_OPTIONS = new Set(["long_press", "group_members"]);
+const ADVANCED_OPTIONS = new Set(["ask_pin", "long_press", "group_members"]);
 // The kinds that act on nothing (CardKind.controllable in PanelLayout.kt, and a camera).
 const NO_ACTION = new Set(["sensor", "camera", "widget", "room", "app"]);
 // Chosen with the card's icon.
@@ -1660,6 +1661,10 @@ function inspector(page) {
   const spec = R.cards[c.card] || { sizes: [], options: {} };
   const kind = kindOfCard(c.card);
   const d = c.entities[0] ? device(c.entities[0]) : null;
+  // A scene of the project's that asks by itself, on every panel: said, not set on its card.
+  const own = c.entities.length === 1 ? d?.features || [] : [];
+  const asksItself = own.includes("asks_pin") ? t("This scene asks for the PIN on every panel. Change it where the scene is edited.")
+    : own.includes("asks_confirm") ? t("This scene asks to confirm on every panel. Change it where the scene is edited.") : null;
   const got = offeredFor(c);
   const offered = got || {};
   // My dashboard, not customized yet, is saved with this card as it is changed.
@@ -1694,7 +1699,7 @@ function inspector(page) {
     section(t("Advanced"),
       rows((key) => ADVANCED_OPTIONS.has(key)),
       // Only a card that acts on its device has something to confirm, as on the panel.
-      NO_ACTION.has(kind) ? null : optionRow(t("Ask before acting"), null, chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
+      NO_ACTION.has(kind) ? null : asksItself ? el("p", { class: "muted" }, asksItself) : optionRow(t("Ask before acting"), null, chips([["", t("Automatic")], ["true", t("Yes")], ["false", t("No")]], c.confirm === undefined ? "" : String(c.confirm),
         (v) => edit(() => { v === "" ? delete c.confirm : c.confirm = v === "true"; }))),
       moveField(stored, kind)));
 }
@@ -3671,7 +3676,13 @@ function renderProject(view) {
 const SCENE_ICONS = ["mdi:palette-outline", "mdi:movie-open", "mdi:silverware-fork-knife", "mdi:weather-night", "mdi:weather-sunny", "mdi:home", "mdi:lock", "mdi:sofa", "mdi:bed"];
 const SCENE_WHY = {
   missing: t("No longer in Home Assistant"), unavailable: t("Not available now"), refused: t("Home Assistant refused the command"),
-  no_answer: t("No response"), door: t("A door, gate or garage: no scene opens it"), opener: t("Opens a door: in no scene"),
+  no_answer: t("No response"), opener: t("Opens a door: in no scene"),
+};
+// What a scene asks before it runs (scenes.ASKS): its name, its icon, and what it means.
+const SCENE_ASKS = {
+  none: [t("Run at once"), "mdi:play", t("With one touch, no question.")],
+  confirm: [t("Ask to confirm"), "mdi:help-circle-outline", t("A Yes or Cancel window opens, on every panel.")],
+  pin: [t("Ask for the PIN"), "mdi:lock-outline", t("The user's or the installer's PIN, each time and on every panel. With no PIN set the scene does not run.")],
 };
 // A mode of an AC, in words.
 const modeText = (m) => (m === "off" ? t("Off") : HA_WORDS[m] || m);
@@ -3724,7 +3735,8 @@ function renderScenes(view) {
     return el("div", { class: "scenerow" },
       icon(s.icon, { style: { fontSize: "26px" } }),
       el("div", { class: "grow" },
-        el("div", {}, el("b", {}, s.name), s.hold ? el("span", { class: "pill n" }, t("Hold to run")) : null),
+        el("div", {}, el("b", {}, s.name), s.hold ? el("span", { class: "pill n" }, t("Hold to run")) : null,
+          s.ask !== "none" ? el("span", { class: "pill n" }, SCENE_ASKS[s.ask][0]) : null),
         el("div", { class: "muted" }, countDevices(s.devices.length), " · ", s.ran ? t("Last run {0}", sinceText((Date.now() - Date.parse(s.ran)) / 1000)) : t("Never run")),
         el("div", { class: "muted" }, on.length ? t("On: {0}", on.join(", ")) : t("On no panel yet: add its card in a panel's design")),
         troubles.length ? el("div", { class: "bad" }, t("To check: {0}", troubles.slice(0, 4).map(([n]) => n).join(", ") + (troubles.length > 4 ? ` +${troubles.length - 4}` : ""))) : null),
@@ -3750,7 +3762,7 @@ function renderScenes(view) {
 
 // A scene made or changed: its devices ticked with their values of now, then its name and what it sets.
 function sceneSheet(saved) {
-  const draft = { name: saved?.name || "", icon: saved?.icon || SCENE_ICONS[0], hold: !!saved?.hold,
+  const draft = { name: saved?.name || "", icon: saved?.icon || SCENE_ICONS[0], hold: !!saved?.hold, ask: saved?.ask,
     devices: new Map((saved?.devices || []).map((d) => [d.entity_id, d.value])) };
   const names = new Map((saved?.devices || []).map((d) => [d.entity_id, d]));
   let now = null, picking = !saved, note = "", bad = false, query = "";
@@ -3763,6 +3775,8 @@ function sceneSheet(saved) {
     for (const r of rows) groups.set(room(r), [...(groups.get(room(r)) || []), r]);
     return [...groups].sort(([a], [b]) => (a === t("No room")) - (b === t("No room")) || a.localeCompare(b));
   };
+  // As chosen; a new scene that opens a garage, a gate or a door starts by asking (SceneDraft.asks on the panel).
+  const asks = () => draft.ask || ([...draft.devices].some(([id, v]) => names.get(id)?.door && (v.open === true || v.position > 0)) ? "confirm" : "none");
   const read = async (capture) => {
     const r = await api("api/scenes/devices");
     bad = !r.ok;
@@ -3855,7 +3869,7 @@ function sceneSheet(saved) {
   function drawSet() {
     const save = el("button", { class: "primary", onclick: async () => {
       save.disabled = true;
-      const r = await post("api/scenes", { ...(saved ? { id: saved.id } : {}), name: draft.name.trim(), icon: draft.icon, hold: draft.hold, devices: Object.fromEntries(draft.devices) });
+      const r = await post("api/scenes", { ...(saved ? { id: saved.id } : {}), name: draft.name.trim(), icon: draft.icon, hold: draft.hold, ask: asks(), devices: Object.fromEntries(draft.devices) });
       if (!r.ok) { bad = true; note = t("Not saved: ") + (r.body?.error || r.status); return draw(); }
       closeSheet();
       // The palette and the previews have its name and icon from the catalog.
@@ -3872,10 +3886,14 @@ function sceneSheet(saved) {
       const line = el("div", { class: "scenerow" },
         icon(cardIcon({ card: R.kinds[kindOf(id)]?.default || "sensor", entities: [id] }), { style: { fontSize: "22px" } }),
         el("div", { class: "grow" }, nameOf(id), el("div", { class: "muted" }, sceneValueText(id, v)), why ? el("div", { class: "bad" }, SCENE_WHY[why] || why) : null),
-        el("div", { class: "scenectl" }, control(id, v, (to) => { draft.devices.set(id, to); line.replaceWith(deviceRow(id)); })),
+        el("div", { class: "scenectl" }, control(id, v, (to) => { draft.devices.set(id, to); line.replaceWith(deviceRow(id)); fillAsk(); })),
         el("button", { class: "iconbtn", title: t("Remove from the scene"), onclick: () => { draft.devices.delete(id); draw(); } }, icon("mdi:close")));
       return line;
     };
+    const askRow = el("div", { style: { marginTop: "12px" } });
+    const fillAsk = () => askRow.replaceChildren(optionRow(t("Before it runs"), SCENE_ASKS[asks()][2],
+      chips(Object.entries(SCENE_ASKS).map(([id, [label]]) => [id, label]), asks(), (id) => { draft.ask = id; fillAsk(); })));
+    fillAsk();
     box.replaceChildren(
       bar(saved?.name || t("New scene"), saved ? el("button", { onclick: closeSheet }, t("Cancel")) : el("button", { onclick: () => { picking = true; note = ""; draw(); } }, t("Back")), save),
       el("div", { class: "addpane" }, el("div", { class: "addbody", "data-keep": "set" }, said(),
@@ -3884,6 +3902,7 @@ function sceneSheet(saved) {
           icons.map((i) => el("span", { class: "chip" + (i === draft.icon ? " on" : ""), title: i.slice(4), onclick: () => { draft.icon = i; draw(); } }, icon(i, { style: { fontSize: "22px" } }))),
           el("span", { class: "chip", onclick: () => iconPicker(draft.icon, (i) => { draft.icon = i; draw(); }) }, t("Another icon"))),
         el("div", { style: { marginTop: "12px" } }, optionRow(t("Hold to run"), t("For scenes that should not run by a quick tap. On every panel."), toggle(draft.hold, (on) => { draft.hold = on; draw(); }))),
+        askRow,
         el("h3", { style: { marginTop: "16px" } }, t("What the scene sets · {0}", countDevices(draft.devices.size))),
         el("div", { class: "row" },
           el("button", { onclick: () => read(true) }, icon("mdi:camera-outline"), t("Capture again from now")),
