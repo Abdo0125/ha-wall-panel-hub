@@ -1833,6 +1833,58 @@ function ownerLine(p) {
       el("button", { onclick: () => provisionSheet({ name: p.name, owner: true }) }, icon("mdi:usb-port"), " ", t("Make it the device owner over adb")));
 }
 
+// Whether the panel's boot logo could be ours (boot_check.py): the hub only reads its Android, over adb.
+const bootBox = (p) => el("div", { class: "box" }, el("h3", {}, t("Boot logo")),
+  el("p", { class: "muted" }, t("Whether our logo can take Android's place as the panel starts. This only reads, and changes nothing on the panel.")),
+  el("button", { onclick: () => bootSheet(p) }, icon("mdi:magnify-scan"), " ", t("Check the panel")));
+
+async function bootSheet(p) {
+  const addr = el("input", { dir: "ltr", placeholder: "192.168.1.30", value: (await api(`api/panels/${enc(p.id)}/boot`)).body?.address || "" });
+  const result = el("div", { "aria-live": "polite" });
+  const check = el("button", { class: "primary", onclick: async () => {
+    check.disabled = true;
+    result.replaceChildren(stateLine("var(--accent)", t("Reading… If the panel asks to allow debugging, tap Allow on it.")));
+    const r = await post(`api/panels/${enc(p.id)}/boot`, { address: addr.value });
+    check.disabled = false;
+    result.replaceChildren(...(r.ok ? bootResult(p, r.body) : [stateLine("var(--danger)", r.body?.error || String(r.status))]));
+  } }, t("Check the panel"));
+  sheet(el("h3", {}, t("Boot logo of {0}", p.name)),
+    el("p", { class: "muted" }, t("The hub reads the panel's Android over adb, and changes nothing. The panel must be on the hub's network, with adb open.")),
+    field(t("Panel address"), addr), result,
+    el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } }, el("button", { onclick: closeSheet }, t("Close")), check));
+}
+
+// What the hub read, in plain words first, then what it rests on.
+function bootResult(p, r) {
+  const say = (color, title, text, ...more) => [stateLine(color, el("b", {}, title)), el("p", { class: "muted" }, text), ...more.filter(Boolean)];
+  if (r.code) {
+    const why = {
+      closed: t("The panel is there, but adb is closed on it."),
+      unreachable: t("The hub does not reach this address. Is the panel on, and on the hub's network?"),
+      timeout: t("The panel did not answer in time."),
+      not_allowed: t("The panel did not allow this hub. Check again, and tap Allow on the panel."),
+      no_answer: t("The panel answered, but not as Android does."),
+    }[r.code] || provisionWhy(r);
+    return say("var(--danger)", t("Could not read"), why,
+      r.code === "closed" && p.app?.device_owner ? el("p", {}, t("The hub keeps adb closed on this panel. In Panel lock, set \"adb on device owner panels\" to Open and save, check again, then set it back.")) : null);
+  }
+  const rows = [
+    [t("Model"), r.model], [t("Android"), r.android], [t("Firmware"), r.firmware], [t("Build type"), r.type],
+    [t("Start-up lock"), r.guarded === null ? t("not said") : r.guarded ? t("locked") : t("open")],
+    [t("Boot animation file"), r.files.join("\n") || t("not found")],
+  ];
+  const facts = el("div", { class: "form" }, ...rows.flatMap(([k, v]) => [el("label", {}, k), el("bdi", { style: { whiteSpace: "pre-line", overflowWrap: "anywhere" } }, v || "-")]));
+  const other = p.model && r.model && p.model !== r.model
+    ? el("p", { style: { color: "var(--danger)" } }, t("This address is another panel's: {0}, not {1}.", r.model, p.model)) : null;
+  if (r.build === "open") {
+    return say("var(--ok)", t("This Android is open"), r.guarded
+      ? t("Its files can be changed, but its start-up is locked. Unlocking it usually erases the panel.")
+      : t("Its files can be changed, so our logo has a good chance. Only a real try will prove it."), other, facts);
+  }
+  if (r.build === "locked") return say("var(--danger)", t("This Android is locked"), t("It protects its files, so the hub cannot change the logo. The panel's maker can."), other, facts);
+  return say("var(--muted)", t("Could not tell"), t("The panel did not say which kind of Android it has."), other, facts);
+}
+
 // The panel app's file is not on the hub (fetch_app.py): what the hub does about it, and why it is
 // not there if that is known. "" when the file is there. Every page that speaks of updates asks here.
 function appMissing(app = S.overview.app) {
@@ -3421,6 +3473,7 @@ function panelSection(body, p) {
         render();
       } }, t("Save"))), msg),
     appBox(p),
+    bootBox(p),
     el("div", { class: "box" }, el("h3", {}, t("Unpair")),
       el("p", { class: "muted" }, t("The panel is cut off from Home Assistant at once and must be paired again.")),
       el("button", { class: "danger", onclick: async () => {

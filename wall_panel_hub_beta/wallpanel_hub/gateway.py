@@ -236,6 +236,7 @@ class PanelConnection:
         self.panel_id = panel_id
         # Connected through HA's address, not the home network's.
         self.via_ha = False
+        self.address: str | None = None  # its own there
         self.ws = ws
         self.layout_subs: set[int] = set()
         self.config_subs: set[int] = set()
@@ -1584,6 +1585,10 @@ class Gateway:
     def online(self, panel_id: str) -> bool:
         return bool(self.connections.get(panel_id))
 
+    def address(self, panel_id: str) -> str | None:
+        """Its address on the home network, while it is connected there; None through HA's address."""
+        return next((c.address for c in self.connections.get(panel_id, ()) if c.address), None)
+
     def app_too_old(self, panel_id: str) -> bool:
         """Connected with an app that reads a layout format this hub no longer serves."""
         return any(c.too_old for c in self.connections.get(panel_id, ()))
@@ -1680,6 +1685,7 @@ class Gateway:
         new_key = self.store.secure_connection(panel.id, key) if request.secure else None
         conn = PanelConnection(self, panel.id, ws)
         conn.via_ha = loopback(request)
+        conn.address = None if conn.via_ha else request.remote
         self.connections.setdefault(panel.id, set()).add(conn)
         self.store.seen(panel.id, via_ha=loopback(request))
         log.info("panel %s (%s) connected%s", panel.name, panel.id, ", encrypted" if request.secure else "")

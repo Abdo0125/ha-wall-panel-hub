@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import backup, install_link, packages, panel_app, provision, room_menu
+from . import backup, boot_check, install_link, packages, panel_app, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from . import device_setup
@@ -924,6 +924,24 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             raise web.HTTPNotFound()
         return web.json_response({"found": await provisioner.scan()})
 
+    # Whether a panel's boot logo could be ours (boot_check.py): asked by a button, and read only.
+    async def boot_address(request: web.Request):
+        return web.json_response({"address": gateway.address(_panel(request))})
+
+    async def boot_look(request: web.Request):
+        panel = store.panels[_panel(request)]
+        if provisioner is None:
+            raise web.HTTPNotFound()
+        try:
+            found = await boot_check.look(provisioner, str((await _body(request)).get("address") or ""))
+        except provision.Invalid as e:
+            return _invalid(e)
+        except provision.Failed as e:
+            log.info("boot logo check of %s: not read (%s)", panel.name, e.code)
+            return web.json_response({"code": e.code, "detail": e.detail[:200]})
+        log.info("boot logo check of %s: %s", panel.name, ", ".join(f"{k} {v}" for k, v in found.items()))
+        return web.json_response(found)
+
     # App updates (D4): the installer asks, for a panel or for all that need it.
     async def update_panel(request: web.Request):
         pid = request.match_info["pid"]
@@ -1099,6 +1117,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_get("/api/app", app_status)
     app.router.add_post("/api/app/link", open_link)
     app.router.add_delete("/api/app/link", close_link)
+    app.router.add_get("/api/panels/{pid}/boot", boot_address)
+    app.router.add_post("/api/panels/{pid}/boot", boot_look)
     app.router.add_get("/api/provision", provision_status)
     app.router.add_post("/api/provision", provision_start)
     app.router.add_post("/api/provision/scan", provision_scan)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.108.0
+
+Only the add-on changed: it carries the same panel app, 0.115.1.
+
+- A panel's page, Settings, Panel, has a new box, Boot logo, with a button, Check the panel. It tells whether our logo
+  could take Android's place as the panel starts: this Android is open, locked, or could not be read, and why. The hub
+  only reads, over adb, and changes nothing on the panel. The panel must be on the hub's network, with adb open.
+  Changing the logo is not part of this version.
+
 ## 0.107.0
 
 Only the add-on changed: it carries the same panel app, 0.115.1. Nothing changes until a choice below is made.

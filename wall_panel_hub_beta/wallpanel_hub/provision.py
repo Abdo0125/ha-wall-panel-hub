@@ -189,6 +189,7 @@ class Provisioner:
         self.adb = adb
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
+        self.looking = asyncio.Lock()  # one look at a panel's boot at a time (boot_check.py)
 
     def start(self, body: dict) -> Job:
         """A setup from the management page: {address, pair_address?, pair_code?, name?, area_id?, owner?, replace?}."""
