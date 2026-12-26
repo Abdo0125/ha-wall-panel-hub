@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.106.0
+
+Only the add-on's page changed: it carries the same panel app, 0.115.1.
+
+- The Intercom page is laid out by SIP server. Each server has its own section, at the top of the page: its name, its
+  address, the hub's account on it, and whether the hub is linked to it, with the reason when it is not. Its doors,
+  monitors and phones are inside it. The hub's own server is always the last section, with the panels.
+- A door's card shows its way as one path: the door, its SIP server, the panels that ring and how many are ready. A
+  broken link is marked where it is broken.
+- A server is edited and removed from its own section, a device is added to it from there, and "Add a SIP server" is on
+  the page itself. Advanced keeps the sound check, the SIP log, and which server typed numbers go through.
+- A device's own window starts with its SIP server and its state, and opens that server's settings.
+
 ## 0.105.1
 
 Carries the panel app 0.115.1. Update the add-on first, then the app.
