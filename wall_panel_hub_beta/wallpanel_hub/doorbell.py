@@ -11,6 +11,7 @@ panel.
 
 import asyncio
 import logging
+import time
 
 from .intercom import AMI_PORT, AMI_USER
 
@@ -31,13 +32,24 @@ def parse(block: str) -> dict[str, str]:
     return out
 
 
+def spoken(c: dict, now: float) -> str:
+    """Whether what the panel sent the door held speech, in one line for the log."""
+    spoke = c.get("spoke", 0) + (now - c["speaks"] if c.get("speaks") else 0)
+    # Speech may be heard just before the call is told answered.
+    whole = max(now - c["since"], spoke)
+    if not spoke and not c.get("speaks"):
+        return f"the panel's sound to the door held no speech in {whole:.1f} s: silence all through"
+    return f"the panel's sound to the door held speech for {spoke:.1f} s of {whole:.1f} s"
+
+
 class Doorbell:
     def __init__(self, intercom, emit, panel_name):
         self.intercom = intercom
         # emit(target, event, data): to HA (Speakers.door_event).
         self.emit = emit
         self.panel_name = panel_name
-        # Calls ringing or taken, by Asterisk's linkedid: {"target", "answered"}.
+        # Calls ringing or taken, by Asterisk's linkedid: {"target", "answered"}, and where the
+        # panel's sound is listened to: "since" (when), "spoke" (seconds), "speaks" (since when, now).
         self.calls: dict[str, dict] = {}
 
     async def restarted(self) -> None:
@@ -66,12 +78,26 @@ class Doorbell:
             if c is None or c["answered"]:
                 return
             c["answered"] = True
+            if ev.get("Several") == "1":
+                c["since"] = time.monotonic()
             pid = self.intercom.panel_of(ev.get("Panel") or "")
             await self.emit(c["target"], "answered", {"panel": self.panel_name(pid) if pid else None})
         elif name == "WallpanelEnd":
             c = self.calls.pop(call, None)
+            if c is not None and "since" in c:
+                log.info("intercom: %s", spoken(c, time.monotonic()))
             if c is not None and not c["answered"]:
                 await self.emit(c["target"], "missed", {"status": ev.get("Status") or None})
+
+    def talking(self, ev: dict) -> None:
+        """A panel in a call started or stopped speaking (Asterisk's TALK_DETECT)."""
+        c = self.calls.get(ev.get("Linkedid") or "")
+        if c is None:
+            return
+        if ev["Event"] == "ChannelTalkingStart":
+            c["speaks"] = time.monotonic()
+        elif c.pop("speaks", None):
+            c["spoke"] = c.get("spoke", 0) + int(ev.get("Duration") or 0) / 1000
 
     async def run(self) -> None:
         """Listens to Asterisk while it runs; again after each restart of it."""
@@ -85,7 +111,7 @@ class Doorbell:
                 reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", AMI_PORT), 5)
                 await asyncio.wait_for(reader.readline(), 5)  # Asterisk Call Manager/x
                 writer.write(f"Action: Login\r\nUsername: {AMI_USER}\r\nSecret: {self.intercom.ami_secret}\r\n"
-                             "Events: user\r\n\r\n".encode())
+                             "Events: user,call\r\n\r\n".encode())
                 await writer.drain()
                 while True:
                     first = parse((await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)).decode(errors="replace"))
@@ -99,7 +125,9 @@ class Doorbell:
                 await self.restarted()
                 while True:
                     ev = parse((await reader.readuntil(b"\r\n\r\n")).decode(errors="replace"))
-                    if ev.get("Event") == "UserEvent":
+                    if (ev.get("Event") or "").startswith("ChannelTalking"):
+                        self.talking(ev)
+                    elif ev.get("Event") == "UserEvent":
                         try:
                             await self.handle(ev)
                         except Exception:

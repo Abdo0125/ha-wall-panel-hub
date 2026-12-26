@@ -17,6 +17,9 @@
  * would go on with nobody. It is given our tag and the next number here, before pjsip looks, when it
  * is the call's own caller that says it: the same Call-ID, tag and address. Its answer goes back
  * with the number it had.
+ *
+ * Such a door (Group-Call in its INVITE) that was told nothing of the call's sound while it rang (the
+ * dialplan's choice) is told just before the answer: a 183 with the answer's own text.
  */
 #include "asterisk.h"
 
@@ -44,6 +47,8 @@ struct call {
 	char source[PJ_INET6_ADDRSTRLEN];
 	pj_int32_t cseq;               /* its INVITE's number */
 	pj_int32_t bye;                /* the number of its BYE without our tag; -1: none came */
+	int several;                   /* it calls several monitors at once */
+	int described;                 /* it was told of the call's sound */
 };
 
 /* The last calls, the oldest given up for a new one. */
@@ -128,6 +133,7 @@ static pj_bool_t on_rx_request(pjsip_rx_data *rdata)
 	const char *a, *b, *c, *d;
 	struct call *call;
 	const pj_str_t taken = { "AcceptForGroup", 14 };
+	const pj_str_t group = { "Group-Call", 10 };
 	int first = 0;
 
 	if (method == PJSIP_INVITE_METHOD && !rdata->msg_info.to->tag.slen
@@ -142,6 +148,8 @@ static pj_bool_t on_rx_request(pjsip_rx_data *rdata)
 			call->answers = 0;
 			call->ours[0] = '\0';
 			call->bye = -1;
+			call->several = pjsip_msg_find_hdr_by_name(rdata->msg_info.msg, &group, NULL) != NULL;
+			call->described = 0;
 			call->cseq = rdata->msg_info.cseq->cseq;
 			ast_copy_pj_str(call->theirs, &rdata->msg_info.from->tag, TEXT);
 			ast_copy_string(call->source, rdata->pkt_info.src_name, sizeof(call->source));
@@ -209,12 +217,39 @@ static void put_back(pjsip_tx_data *tdata, const char *name, char short_name, co
 	*tdata->buf.cur = '\0';
 }
 
+/* The answer, already written, sent first as a 183: what the call's sound and picture are. */
+static void describe(pjsip_tx_data *tdata)
+{
+	static const char start[] = "SIP/2.0 183 Session Progress";
+	const char *rest = memchr(tdata->buf.start, '\r', tdata->buf.cur - tdata->buf.start);
+	pjsip_transport *tp = tdata->tp_info.transport;
+	pj_ssize_t size;
+	char *text;
+
+	if (!rest || !tp || tp->key.type != PJSIP_TRANSPORT_UDP) {
+		return;
+	}
+	size = sizeof(start) - 1 + (tdata->buf.cur - rest);
+	text = ast_malloc(size);
+	if (!text) {
+		return;
+	}
+	memcpy(text, start, sizeof(start) - 1);
+	memcpy(text + sizeof(start) - 1, rest, tdata->buf.cur - rest);
+	if (pj_sock_sendto(pjsip_udp_transport_get_socket(tp), text, &size, 0,
+			&tdata->tp_info.dst_addr, tdata->tp_info.dst_addr_len) == PJ_SUCCESS) {
+		ast_log(LOG_NOTICE, "Intercom: the door is told of the call's sound as it is answered\n");
+	}
+	ast_free(text);
+}
+
 static pj_status_t on_tx(pjsip_tx_data *tdata)
 {
 	pjsip_cid_hdr *cid = pjsip_msg_find_hdr(tdata->msg, PJSIP_H_CALL_ID, NULL);
 	pjsip_cseq_hdr *cseq = pjsip_msg_find_hdr(tdata->msg, PJSIP_H_CSEQ, NULL);
 	int response = tdata->msg->type == PJSIP_RESPONSE_MSG;
 	int unheard = 0;
+	int tell = 0;
 	struct call *call;
 
 	if (!cid || !cseq || tdata->buf.cur == tdata->buf.start) {
@@ -238,11 +273,18 @@ static pj_status_t on_tx(pjsip_tx_data *tdata)
 			snprintf(number, sizeof(number), "%d BYE", (int) call->bye);
 			put_back(tdata, "CSeq", '\0', number);
 		}
+		if (response && cseq->method.id == PJSIP_INVITE_METHOD && tdata->msg->body && tdata->msg->line.status.code < 300) {
+			tell = call->several && !call->described && tdata->msg->line.status.code >= 200;
+			call->described = 1;
+		}
 		if (response && tdata->msg->line.status.code == 200 && cseq->method.id == PJSIP_INVITE_METHOD && call->answers >= 0) {
 			unheard = ++call->answers == UNHEARD;
 		}
 	}
 	ast_mutex_unlock(&calls_lock);
+	if (tell) {
+		describe(tdata);
+	}
 	if (unheard) {
 		ast_log(LOG_WARNING, "Intercom: the caller does not confirm the answer (sent %d times): it may ring on\n", UNHEARD);
 	}

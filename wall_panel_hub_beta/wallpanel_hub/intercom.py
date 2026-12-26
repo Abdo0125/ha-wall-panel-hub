@@ -73,7 +73,8 @@ NO_TONE = "Unable to handle indication 3 for"
 # asterisk/res_wallpanel_names.c: a door that calls several monitors says another one took the call.
 TAKEN = "Intercom: another monitor took the call"
 # What the dialplan says of an answered door call's sound, at its end (extensions_conf, sound).
-SOUND = re.compile(r'UserEvent\(.*"WallpanelSound,Said: (\S*?),At: (\S*?),Sent: (\d*),Got: (\d*),Lost: (\d*)"\)')
+SOUND = re.compile(r'UserEvent\(.*"WallpanelSound,Said: (\S*?),At: (\S*?),Sent: (\d*),Got: (\d*),Lost: (\d*),In: \(?([\w|]*)\)?"\)')
+CODECS = {"ulaw": "PCMU", "alaw": "PCMA", "g722": "G722"}
 # How long a panel's SIP line waits for an Asterisk that is starting.
 STARTING_S = 8
 # What Asterisk takes in an endpoint's from_user: an account such as Dahua's second monitor
@@ -95,6 +96,12 @@ CAMERA = re.compile(r"camera\.[a-z0-9_]{1,100}")
 OPENER = re.compile(r"(lock|switch|input_boolean|script|button|input_button|cover)\.[a-z0-9_]{1,100}")
 NUMBER = re.compile(r"[0-9*#+]{1,32}")
 KINDS = ("door", "panel", "phone")
+# How a door that calls several monitors at once is told of the call's sound (docs/audit-2-intercom.md): as
+# ever; only as a panel answers; as ever, the sound in PCMA. To be tried on a door that does not hear the
+# panels with the hub as its second monitor: none is known to help.
+TALKS = ("usual", "late", "pcma")
+# A Dahua door's own server, by the account it gives its monitors (a door set up before makes were asked for).
+DAHUA_ACCOUNT = re.compile(r"\d+#\d+")
 
 
 class IntercomInvalid(ValueError):
@@ -120,11 +127,11 @@ def panel_username(panel_id: str) -> str:
     return "panel_" + hashlib.sha256(panel_id.encode()).hexdigest()[:10]
 
 
-def _endpoint(user: str, context: str) -> list[str]:
+def _endpoint(user: str, context: str, first: str = "ulaw,alaw") -> list[str]:
     return [
         f"[{user}]", "type=endpoint", f"context={context}", "disallow=all",
         # Video passed through as it comes (H.264 from most door stations).
-        "allow=ulaw,alaw,g722,h264,vp8",
+        f"allow={first},g722,h264,vp8",
         # Behind NAT or a VPN: answer where the door's packets come from.
         "direct_media=no", "rtp_symmetric=yes", "force_rport=yes", "rewrite_contact=yes",
         # No session timers: some door stations end a call that requires them.
@@ -157,7 +164,7 @@ def pjsip_conf(doors: list[dict], sip_port: int, panels: list[dict] = (), server
         user, host = s["username"], s["server"]
         # Our calls there come from the monitor's account: here, else set by the dialplan (through).
         own = [f"from_user={s['user']}"] if FROM_USER.fullmatch(s["user"]) else []
-        lines += _endpoint(user, f"server-{s['id']}") + [
+        lines += _endpoint(user, f"server-{s['id']}", "alaw,ulaw" if s.get("talk") == "pcma" else "ulaw,alaw") + [
             f"outbound_auth={user}", f"aors={user}", *own, f"from_domain={host.split(':')[0]}", "",
             # Asterisk as one of the server's indoor monitors.
             f"[{user}]", "type=registration", "transport=transport-udp", f"outbound_auth={user}",
@@ -209,9 +216,10 @@ def sound_line(text: str) -> str | None:
     m = SOUND.search(text)
     if m is None:
         return None
-    said, at, sent, got, lost = m.groups()
-    where = f"from {at}" + (f", though its call said {said}" if at != said else "") if int(got or 0) else f"none from {said}"
-    return f"the door's call is over: sound sent to the door {sent or 0} packets, come from it {got or 0} ({where}), lost on the way here {lost or 0}"
+    said, at, sent, got, lost, codec = m.groups()
+    # [said] is empty for a call whose sound was only agreed on as it was answered (TALKS, late).
+    where = f"from {at}" + (f", though its call said {said}" if said and at != said else "") if int(got or 0) else f"none from {said or at}"
+    return f"the door's call is over: sound in {CODECS.get(codec, codec) or 'no codec'}, sent to the door {sent or 0} packets, come from it {got or 0} ({where}), lost on the way here {lost or 0}"
 
 
 def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None, extra: list[dict] = (),
@@ -226,7 +234,9 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
              "[wallpanel-door]", "exten => s,1,Set(PJSIP_HEADER(add,X-Wallpanel-Door)=${ARG1})", " same => n,Return()", "",
              # A panel took the call: told to the hub (doorbell.py), for HA.
              "[wallpanel-answered]", "exten => s,1,Set(GLOBAL(RINGS_${FILTER(a-zA-Z0-9,${ARG1})})=)",
-             f" same => n,UserEvent(WallpanelAnswered,Target: ${{ARG1}},{call},Panel: ${{CHANNEL(endpoint)}})",
+             # Whether the panel's sound holds speech, for the log (doorbell.py): told of a group call only (told).
+             ' same => n,ExecIf($["${SEVERAL}" = "1"]?Set(TALK_DETECT(set)=))',
+             f" same => n,UserEvent(WallpanelAnswered,Target: ${{ARG1}},{call},Panel: ${{CHANNEL(endpoint)}},Several: ${{SEVERAL}})",
              " same => n,Return()", ""]
     echo = [f"exten => {ECHO},1,Answer()", " same => n,Echo()", " same => n,Hangup()"]
 
@@ -240,12 +250,13 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
         opts = (f"b(wallpanel-door^s^1({header}))" if header else "") + (f"U(wallpanel-answered^{target})" if target else "")
         return f"Dial({'&'.join(users)},{RING_S}{',' + opts if opts else ''})"
 
-    def told(ext: str, target: str, dial_step: str) -> list[str]:
+    def told(ext: str, target: str, dial_step: str, late: bool = False) -> list[str]:
         # The hub hears of the call (and of how it ended, at h), for HA. The door hears that it rings,
         # then (183) what the call's sound and picture will be: Dahua doors on record confirm no answer
         # that comes without it, and ring on (docs/audit-2-intercom.md). One that calls several monitors
         # at once (Dahua's Group-Call) gets no ring tone: it has one ear for all of them, and another
-        # monitor may be the one that answers.
+        # monitor may be the one that answers. [late] (TALKS): such a call hears of its sound only as it is
+        # answered, from res_wallpanel_names.
         # A door makes one call at a time: one that calls again has left its last call, though it did not
         # say so (seen on a VTO2111D). That one ends here, or the panels it still rings are busy.
         key = "RINGS_" + re.sub("[^a-zA-Z0-9]", "", target)
@@ -254,15 +265,19 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
                  " same => n(first),NoOp()"] if not target.startswith("server:") else []
         return [f"exten => {ext},1,UserEvent(WallpanelRing,Target: {target},{call},Number: ${{CALLERID(num)}})",
                 f" same => n,Set(RINGS={key})", *again,
-                " same => n,ExecIf($[${LEN(${PJSIP_HEADER(read,Group-Call)})} > 0]?Set(CHANNEL(tonezone)=quiet))",
-                " same => n,Ringing()", " same => n,Progress()", " same => n,Set(SAID=${CHANNEL(rtp,dest)})",
+                " same => n,ExecIf($[${LEN(${PJSIP_HEADER(read,Group-Call)})} > 0]?Set(__SEVERAL=1))",
+                ' same => n,ExecIf($["${SEVERAL}" = "1"]?Set(CHANNEL(tonezone)=quiet))',
+                " same => n,Ringing()",
+                *([' same => n,GotoIf($["${SEVERAL}" = "1"]?ring)'] if late else []),
+                " same => n,Progress()", " same => n,Set(SAID=${CHANNEL(rtp,dest)})", *([" same => n(ring),NoOp()"] if late else []),
                 f" same => n,{dial_step}", " same => n,Hangup()"]
 
     end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})\n" \
           ' same => n,ExecIf($["${GLOBAL(${RINGS})}" = "${CHANNEL}"]?Set(GLOBAL(${RINGS})=))\n' \
           ' same => n,GotoIf($["${DIALSTATUS}" != "ANSWER"]?over)\n' \
           " same => n,UserEvent(WallpanelSound,Said: ${SAID},At: ${CHANNEL(rtp,dest)},Sent: ${CHANNEL(rtcp,txcount)}," \
-          "Got: ${CHANNEL(rtcp,rxcount)},Lost: ${CHANNEL(rtcp,rxploss)})\n" \
+          "Got: ${CHANNEL(rtcp,rxcount)},Lost: ${CHANNEL(rtcp,rxploss)}," \
+          "In: ${CHANNEL(audionativeformat)})\n" \
           " same => n(over),NoOp()"
     # A test call from the add-on's page (Intercom.test_call): rings a door's panels as the door
     # does, its name and camera on them, and what is said on the panel that answers comes back
@@ -286,6 +301,7 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
         # set up under the server), else it rings every panel as the server's.
         here, there = f"server-{s['id']}", f"server-{s['id']}-from"
         exts = ["_[0-9*#+]!", "s"] + ([] if re.fullmatch(r"[0-9*#+]*", s["user"]) else [s["user"]])
+        late = s.get("talk") == "late"
         lines += [f"[{here}]"]
         for ext in exts:
             lines += [f"exten => {ext},1,Set(WHO=${{FILTER(0-9*#+,${{CALLERID(num)}})}})",
@@ -294,8 +310,8 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
         for c in extra:
             if c.get("via") == s["id"]:
                 target = f"contact:{c['id']}"
-                lines += told(c["number"], target, ring(c.get("panels"), target, target))
-        lines += told("any", f"server:{s['id']}", ring(None, None, f"server:{s['id']}")) + [end, ""]
+                lines += told(c["number"], target, ring(c.get("panels"), target, target), late)
+        lines += told("any", f"server:{s['id']}", ring(None, None, f"server:{s['id']}"), late) + [end, ""]
     # A panel calls: a door registered here, another panel, a device by name through its
     # server, or a number through the server chosen for numbers.
     lines += ["[from-panel]"] + echo
@@ -405,11 +421,12 @@ def contacts(doors: list[dict], accounts: dict[str, dict], names: dict[str, str]
 
 
 def manager_conf(secret: str) -> str:
-    """Asterisk's manager, for the hub only: its user reads the dialplan's events, nothing else."""
+    """Asterisk's manager, for the hub only: its user reads the dialplan's events and whether a panel
+    speaks (TALK_DETECT), nothing else."""
     return "\n".join([
         "[general]", "enabled=yes", f"port={AMI_PORT}", "bindaddr=127.0.0.1", "",
         f"[{AMI_USER}]", f"secret={secret}", "deny=0.0.0.0/0.0.0.0", "permit=127.0.0.1/255.255.255.255",
-        "read=user", "write=", "",
+        "read=user,call", "eventfilter=Event: UserEvent", "eventfilter=Event: ChannelTalking", "write=", "",
     ])
 
 
@@ -545,6 +562,12 @@ class Intercom:
     def extra(self) -> list[dict]:
         """The devices on the external servers: door stations, doorbells, monitors, phones."""
         return self.settings["contacts"]
+
+    def talks(self, server: dict) -> tuple[str, ...]:
+        """What may be tried on [server] (TALKS): a Dahua door's own server only, no other's calls change."""
+        dahua = DAHUA_ACCOUNT.fullmatch(server["user"]) or any(
+            (c.get("station") or {}).get("brand") == "dahua" for c in self.extra if c.get("via") == server["id"])
+        return TALKS if dahua else ()
 
     def devices(self) -> list[tuple[str, dict]]:
         """Every door, monitor and phone, by its target ("door:<id>" here, "contact:<id>" on a server)."""
@@ -836,6 +859,10 @@ class Intercom:
         if numbers not in ("any", "devices"):
             raise IntercomInvalid("numbers typed: any, or the server's devices only")
         server["numbers"] = numbers
+        talk = w.get("talk", server.get("talk", "usual"))
+        if talk not in TALKS:
+            raise IntercomInvalid(f"a door's sound: {', '.join(TALKS)}")
+        server["talk"] = talk
         if "secret" in w:
             secret = str(w["secret"] or "")
             if len(secret) > 64 or re.search(r"[\r\n]", secret):
@@ -973,9 +1000,10 @@ class Intercom:
         names = self.panel_names()
         panels = [{**self.accounts[p], "name": names.get(p)} for p in sorted(self.accounts)]
         users = {p: a["username"] for p, a in self.accounts.items()}
+        servers = [s if self.talks(s) else {**s, "talk": "usual"} for s in self.servers]
         files = {**STATIC_CONF, "asterisk.conf": asterisk_conf(self.root),
-                 "pjsip.conf": pjsip_conf(self.doors, self.sip_port, panels, self.servers),
-                 "extensions.conf": extensions_conf(self.doors, users, self.extra, self.servers, self.settings.get("numbers_via"),
+                 "pjsip.conf": pjsip_conf(self.doors, self.sip_port, panels, servers),
+                 "extensions.conf": extensions_conf(self.doors, users, self.extra, servers, self.settings.get("numbers_via"),
                                                     {p: a["number"] for p, a in self.accounts.items() if a.get("number")}),
                  "manager.conf": manager_conf(self.ami_secret)}
         for name, text in files.items():

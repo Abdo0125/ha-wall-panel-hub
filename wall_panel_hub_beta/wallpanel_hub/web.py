@@ -501,7 +501,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         def server(s: dict) -> dict:
             status = registrations.get(s["username"])
             shown = {k: v for k, v in s.items() if k != "secret"}
-            return {**shown, "secret_set": bool(s.get("secret")), "registration": status}
+            return {**shown, "secret_set": bool(s.get("secret")), "registration": status, "talks": intercom.talks(s)}
 
         def door(d: dict) -> dict:
             return {**shown(d), "registered": registered.get(d["username"])}

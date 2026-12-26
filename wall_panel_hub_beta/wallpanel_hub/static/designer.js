@@ -4758,18 +4758,24 @@ function serverSheet(s) {
   const secret = field("", { type: "password", autocomplete: "new-password", placeholder: s?.secret_set ? t("(unchanged)") : "" });
   // A PBX with outside lines: its devices only, so no panel calls out.
   const numbers = selectEl([["any", t("Allowed")], ["devices", t("Its devices only")]], s?.numbers || "any");
+  const mine = s ? intercom.setup.devices.filter((d) => d.via === s.id) : [];
+  // A door that calls several monitors at once (Dahua) and does not hear the panels: what may be tried.
+  const several = !!s?.talks?.length;
+  const talkName = { usual: t("As usual"), late: t("Sound told at the answer"), pcma: t("Sound sent as PCMA") };
+  const talk = selectEl((s?.talks || []).map((k) => [k, talkName[k]]), s?.talk || "usual");
   const list = () => intercom.servers.map((x) => ({ id: x.id, name: x.name, server: x.server, user: x.user }));
   const value = () => ({ ...(s ? { id: s.id } : {}), name: name.value.trim(), server: server.value.trim(), user: user.value.trim(), numbers: numbers.value,
-    ...(secret.value ? { secret: secret.value } : {}) });
+    ...(several ? { talk: talk.value } : {}), ...(secret.value ? { secret: secret.value } : {}) });
   const save = async (servers) => { if (await icSave({ servers })) closeSheet(); };
-  const mine = s ? intercom.setup.devices.filter((d) => d.via === s.id) : [];
   const now = s && serverOf(s.id);
   drawer(el("h3", {}, s ? s.name : t("Add a SIP server")),
     now ? el("div", { class: "row" }, el("span", { class: "pill " + (now.ok ? "ok" : "w") }, now.state), mine.length ? el("span", { class: "muted" }, t("Its devices: {0}", mine.map((d) => d.name).join(t(", ")))) : null) : null,
     now?.why ? el("p", { class: "muted" }, now.why) : null,
     s ? null : el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901#0), enter it here, then add its devices with their numbers (Add a device).")),
     el("div", { class: "form" }, el("label", {}, t("Name")), name, el("label", {}, t("Server's address")), server,
-      el("label", {}, t("The hub's account there")), user, el("label", {}, t("Password")), secret, el("label", {}, t("Numbers typed on panels")), numbers),
+      el("label", {}, t("The hub's account there")), user, el("label", {}, t("Password")), secret, el("label", {}, t("Numbers typed on panels")), numbers,
+      several ? [el("label", {}, t("If the visitor does not hear you")), talk] : null),
+    several ? el("p", { class: "muted" }, t("To try when the hub is not the door's main monitor (#0). Neither choice is known to help: if the visitor still hears nothing, or the door rings on after you answer, go back to As usual.")) : null,
     el("div", { class: "actions" },
       el("button", { class: "primary", onclick: () => save(s ? list().map((x) => (x.id === s.id ? value() : x)) : [...list(), value()]) }, s ? t("Save") : t("Add server")),
       el("span", { class: "spacer" }),

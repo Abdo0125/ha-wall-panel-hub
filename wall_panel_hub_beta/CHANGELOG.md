@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.107.0
+
+Only the add-on changed: it carries the same panel app, 0.115.1. Nothing changes until a choice below is made.
+
+- A Dahua door that does not hear the panels while a Dahua monitor is its main one (#0): two things to try, in the
+  door's SIP server's window, If the visitor does not hear you. "Sound told at the answer" tells the door what the
+  call's sound is only when a panel answers, not while it rings. "Sound sent as PCMA" uses another sound code. Neither
+  is known to help, and both were tried on a pretend door only. As usual stays the default, and the hub as #0 stays the
+  setup that works. The choice is there for a Dahua door's server only, and no other device's calls change.
+- The log's line on each answered door call also names its sound code. For a door that calls several monitors at once, a
+  second line says for how long the panel's sound held speech, or that it was silence all through.
+
 ## 0.106.0
 
 Only the add-on's page changed: it carries the same panel app, 0.115.1.
