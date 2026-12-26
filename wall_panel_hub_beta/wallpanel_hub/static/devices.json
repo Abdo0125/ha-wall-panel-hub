@@ -9,7 +9,8 @@
     "me": {"en": "Media and network", "ar": "الوسائط والشبكة", "fr": "Médias et réseau", "es": "Medios y red"},
     "ki": {"en": "Kitchen and home", "ar": "المطبخ والمنزل", "fr": "Cuisine et maison", "es": "Cocina y hogar"},
     "ou": {"en": "Outdoors", "ar": "الخارج", "fr": "Extérieur", "es": "Exterior"},
-    "ho": {"en": "Hotel", "ar": "الفنادق", "fr": "Hôtel", "es": "Hotel"}
+    "ho": {"en": "Hotel", "ar": "الفنادق", "fr": "Hôtel", "es": "Hotel"},
+    "sc": {"en": "Scenes", "ar": "المشاهد", "fr": "Scènes", "es": "Escenas"}
   },
   "guess": {
     "dishwasher": ["غسالة صحون", "غسالة الصحون", "جلاية", "dishwasher", "lave vaisselle", "lavavajillas"],
@@ -159,6 +160,8 @@
     "pool_jet_fall": {"cat": "ou", "names": {"en": "Pool edge waterfall", "ar": "شلال على حافة المسبح", "fr": "Cascade au bord du bassin", "es": "Cascada de piscina"}, "words": "مسبح pool", "states": {"off": "off", "on": "on"}},
     "hottub": {"cat": "ou", "names": {"en": "Hot tub", "ar": "جاكوزي", "fr": "Jacuzzi", "es": "Jacuzzi"}, "words": "spa", "states": {"off": "off", "on": "on"}},
     "keycard": {"cat": "ho", "names": {"en": "Room key card", "ar": "مفتاح بطاقة الغرفة", "fr": "Carte de chambre", "es": "Tarjeta de habitación"}, "words": "بطاقة card", "states": {"off": "out", "on": "in"}},
-    "dnd": {"cat": "ho", "names": {"en": "Do not disturb", "ar": "لوحة باب الغرفة", "fr": "Ne pas déranger", "es": "No molestar"}, "words": "عدم الإزعاج", "states": {"off": "off", "on": "dnd"}}
+    "dnd": {"cat": "ho", "names": {"en": "Do not disturb", "ar": "لوحة باب الغرفة", "fr": "Ne pas déranger", "es": "No molestar"}, "words": "عدم الإزعاج", "states": {"off": "off", "on": "dnd"}},
+    "moon": {"cat": "sc", "names": {"en": "Moon", "ar": "قمر", "fr": "Lune", "es": "Luna"}, "words": "night sleep bedtime ليل ليلي نوم مساء nuit sommeil soir noche dormir", "states": {"off": "off", "on": "on"}},
+    "sun": {"cat": "sc", "names": {"en": "Sun", "ar": "شمس", "fr": "Soleil", "es": "Sol"}, "words": "day morning wake نهار نهاري صباح استيقاظ jour matin réveil día mañana despertar", "states": {"off": "off", "on": "on"}}
   }
 }

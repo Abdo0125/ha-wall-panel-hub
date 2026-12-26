@@ -1382,7 +1382,7 @@ class Gateway:
         # The project's own scenes (scenes.py).
         self.scenes = Scenes(store.dir, store, session, lambda: self.ha_http, lambda: self.ha_auth)
         self.scenes.intercom, self.scenes.catalog = lambda: self.intercom, lambda: self.catalog
-        self.scenes.on_event = self.notify_scenes
+        self.scenes.on_event, self.scenes.on_looks = self.notify_scenes, self.notify_config
         # The app updates asked for in the add-on (app_updates.py).
         self.updates = AppUpdates(store)
         # The other apps managed from the add-on (packages.Packages).

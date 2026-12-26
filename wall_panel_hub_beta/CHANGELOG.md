@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.105.0
+
+Carries the panel app 0.115.0. Update the add-on first, then the app.
+
+- 3D icons: All now shows every picture for every card, its own kind's first: a light can show a device, a switch or a
+  scene a light fitting, a cover any of them (lit while it is open).
+- A scene can have a 3D picture as it is made or changed: Another icon opens the 3D pictures, with Home Assistant's icons
+  beside them, on the panel and in Dar Hub. It shows on every card of the scene.
+- New 3D pictures: a moon and a sun, in a category of their own, Scenes.
+- A 3D picture chosen for a scene in its card's settings did not show on the card: it does now.
+- On the panel, what an icon search finds is seen while the keyboard is open, and choosing an icon closes it.
+- In Dar Hub on a phone, the icon window's Cancel was cut off and its categories left little room for the icons.
+
 ## 0.104.1
 
 Carries the panel app 0.114.1. Update the add-on first, then the app.

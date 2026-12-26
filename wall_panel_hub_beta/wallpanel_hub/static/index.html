@@ -518,7 +518,15 @@
   .icongrid button.on { border-color: var(--accent); background: var(--accent-bg); }
   .icongrid button.pic span { white-space: normal; min-height: 2.6em; display: grid; align-items: center; text-align: center; }
   .pickcats { flex: none; }
+  .sceneicons .chip { padding: 5px 11px; min-height: 46px; display: inline-flex; align-items: center; }
+  .sceneicons .chip.on, .sceneicons button.chip.on:hover:not(:disabled) { background: var(--accent-bg); border-color: var(--accent); color: inherit; }
   .pickcats small { margin-inline-start: 6px; color: var(--muted); }
+  .pickbar { flex: none; flex-wrap: nowrap; }
+  /* A phone: the title on its own line, and the categories on one that scrolls, to leave room for the icons. */
+  @media (max-width: 700px) {
+    .pickbar { flex-wrap: wrap; } .pickbar h3 { width: 100%; } .pickbar .spacer { display: none; }
+    .pickcats { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .pickcats .chip { flex: none; }
+  }
   .cardicon { display: flex; align-items: center; gap: 14px; }
   .cardicon .big { width: 92px; height: 92px; flex: none; display: grid; place-items: center; border-radius: 16px; background: var(--bg); }
   .cardicon .grow { flex: 1; display: grid; gap: 8px; }

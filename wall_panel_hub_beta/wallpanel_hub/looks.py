@@ -1,7 +1,7 @@
 """How a device looks on its cards (docs/looks-plan.md): one look each, the same everywhere.
 
 A look is {"icon": "mdi:..."}, {"picture": key} or {"drawn": true} (a cover as its own drawing), or
-several of them, as a card holds them: its icon and its picture's option ([OPTION]). The project's
+several of them, as a card holds them: its icon and its picture's option ([OPTIONS]). The project's
 device list keeps it, and every card about that device alone shows it. A card with a look of its
 own keeps that one: the exception chosen for that card. A card of several devices has its own look
 always, and gives it to none of them.
@@ -16,8 +16,9 @@ from .cards import CARDS, DOMAIN_KIND, KINDS, domain_of, kind_of, kind_of_card
 
 log = logging.getLogger("wallpanel.looks")
 
-# The option that holds a card's picture, by its kind; "picture" for the others.
-OPTION = {"light": "fixture", "cover": "cover_type"}
+# The options that hold a card's picture, by its kind; "picture" for the others. A cover's is what it
+# is (cover_type), which moves with it, or any other picture: the first that knows it.
+OPTIONS = {"light": ("fixture",), "cover": ("cover_type", "picture")}
 DRAWN = "cover_look"
 # These show something else than a device: they take no part.
 APART = ("widget", "room", "app")
@@ -29,8 +30,13 @@ class Unknown(ValueError):
     """Not a look its device can have."""
 
 
-def _option(card: dict) -> str:
-    return OPTION.get(kind_of_card(card.get("card") or ""), "picture")
+def _options(card: dict) -> tuple[str, ...]:
+    return OPTIONS.get(kind_of_card(card.get("card") or ""), ("picture",))
+
+
+def _holds(known: dict, names: tuple[str, ...], picture) -> str | None:
+    """Which of the options [names] takes [picture], by the card's options [known]."""
+    return next((n for n in names if picture in known.get(n, {}).get("values", ())), None)
 
 
 def device_of(card: dict) -> str | None:
@@ -45,7 +51,8 @@ def device_of(card: dict) -> str | None:
 def look_of(source: dict) -> dict:
     """The look a card holds."""
     options = source.get("options") or {}
-    look = {"icon": source.get("icon"), "picture": options.get(_option(source)), "drawn": options.get(DRAWN) == "drawn"}
+    look = {"icon": source.get("icon"), "picture": next((options[n] for n in reversed(_options(source)) if options.get(n)), None),
+            "drawn": options.get(DRAWN) == "drawn"}
     return {k: v for k, v in look.items() if v}
 
 
@@ -56,7 +63,7 @@ def look_in(device: dict | None) -> dict:
 
 def without(card: dict) -> dict:
     out = {k: v for k, v in card.items() if k not in ("icon", "options")}
-    options = {k: v for k, v in (card.get("options") or {}).items() if k not in (_option(card), DRAWN)}
+    options = {k: v for k, v in (card.get("options") or {}).items() if k not in (*_options(card), DRAWN)}
     return {**out, **({"options": options} if options else {})}
 
 
@@ -64,8 +71,8 @@ def with_look(card: dict, look: dict) -> dict:
     out = without(card)
     known = CARDS.get(card.get("card"), {}).get("options", {})
     options = dict(out.get("options") or {})
-    if look.get("picture") in (known.get(_option(card)) or {}).get("values", ()):
-        options[_option(card)] = look["picture"]
+    if look.get("picture") and (name := _holds(known, _options(card), look["picture"])):
+        options[name] = look["picture"]
     if look.get("drawn") and DRAWN in known:
         options[DRAWN] = "drawn"
     return {**out, **({"icon": look["icon"]} if look.get("icon") else {}), **({"options": options} if options else {})}
@@ -123,7 +130,7 @@ def check(entity: str, look) -> dict:
     kept = {k: v for k, v in look.items() if v}
     if "icon" in kept and not (isinstance(kept["icon"], str) and _ICON.fullmatch(kept["icon"])):
         raise Unknown(f"{entity}: not an icon")
-    if "picture" in kept and kept["picture"] not in options.get(OPTION.get(kind, "picture"), {}).get("values", ()):
+    if "picture" in kept and _holds(options, OPTIONS.get(kind, ("picture",)), kept["picture"]) is None:
         raise Unknown(f"{entity}: no such picture")
     if "drawn" in kept and (kept["drawn"] is not True or DRAWN not in options):
         raise Unknown(f"{entity} has no drawing")

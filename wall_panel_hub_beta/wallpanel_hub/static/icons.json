@@ -1,5 +1,5 @@
 {
- "about": "Material Design Icons for the pickers (docs/pictures-plan.md): the ones a home needs, by category, and words of the panel's languages that find an icon by its English name (a word is taken by its start, with no accents). A search looks through every icon.",
+ "about": "Material Design Icons for the pickers (docs/pictures-plan.md): the ones a home needs, by category, and words of the panel's languages that find an icon by its English name (a word is taken by its start, with no accents). A search looks through every icon. scene_pictures: what a scene shows for one of these icons, a picture of devices.json, else a drawing of assets/panel/icons ({key}_grn.webp).",
  "categories": [
   {
    "key": "light",
@@ -72,6 +72,17 @@
    "icons": ["power-plug", "power-socket-eu", "flash", "lightning-bolt", "solar-panel", "solar-power", "battery-charging", "ev-station", "car-electric", "meter-electric", "gauge", "washing-machine", "dishwasher", "microwave", "kettle", "coffee-maker", "robot-vacuum", "water-boiler", "water-pump", "sprinkler", "valve", "router-wireless", "printer", "toggle-switch", "toggle-switch-outline", "water", "car"]
   }
  ],
+ "scene_pictures": {
+  "scene": ["palette", "palette-outline"],
+  "sun": ["weather-sunny", "white-balance-sunny"],
+  "film": ["movie", "movie-open", "movie-open-outline", "filmstrip", "film", "television-classic", "theater"],
+  "moon": ["weather-night", "moon-waning-crescent", "sleep", "power-sleep"],
+  "bed": ["bed"],
+  "dinner": ["silverware-fork-knife", "food", "food-fork-drink", "silverware"],
+  "sofa": ["sofa", "sofa-outline"],
+  "home": ["home", "home-outline", "home-heart"],
+  "lock_lockedtrue": ["lock", "lock-outline"]
+ },
  "words": {
   "ضو": "light lamp bulb",
   "اضاء": "light lamp bulb",

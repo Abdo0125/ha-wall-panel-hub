@@ -298,6 +298,10 @@
           "type": "enum",
           "values": ["curtain", "shutter", "blind", "shade", "awning", "screen", "garage", "gate", "door", "window", "skylight", "pergola", "barrier"]
         },
+        "picture": {
+          "type": "enum",
+          "values_from": "devices"
+        },
         "cover_look": {
           "with_icon": "drawn",
           "type": "enum",

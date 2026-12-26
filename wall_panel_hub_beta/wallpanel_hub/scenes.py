@@ -18,6 +18,7 @@ from pathlib import Path
 
 import aiohttp
 
+from . import looks
 from .cards import KINDS, cards_of, domain_of, kind_of_card
 from .catalog import OWN_SCENE, device_types, features, id_words
 from .files import read_json, write_json
@@ -287,6 +288,8 @@ class Scenes:
         self.catalog = lambda: None
         # Told what changed, as a subscribe_entities event, for the panels that follow it.
         self.on_event = None
+        # Told when a scene's look changed: it is in the project's device list, as any device's (looks.py).
+        self.on_looks = None
         self.running: dict[str, asyncio.Task] = {}
         self.load()
 
@@ -368,6 +371,18 @@ class Scenes:
         opening = openers(self.store, self.intercom())
         return lambda eid: why_not(eid, entities, opening)
 
+    def _look(self, sid: str) -> dict:
+        return looks.look_in((self.store.get_site().get("devices") or {}).get(PREFIX + sid))
+
+    def _wear(self, sid: str, look: dict | None) -> bool:
+        """[look] as the scene's in the project's device list; None: its icon alone. Whether it changed."""
+        site = self.store.get_site()
+        before = site.get("devices") or {}
+        after = looks.put(before, {PREFIX + sid: look})
+        if after != before:
+            self.store.save_site({**site, "devices": after})
+        return after != before
+
     def panels_with(self, entity_id: str) -> list[str]:
         """The panels that show it, by id."""
         return [pid for pid in self.store.panels
@@ -392,7 +407,10 @@ class Scenes:
                 why = wrong(eid) if entities else None
                 devices.append({"entity_id": eid, "name": e.get("name") or s.get("names", {}).get(eid) or id_words(eid), "area_id": e.get("area_id"),
                                 "value": value, **({"problem": why} if why else {})})
-            out.append({"id": sid, "entity_id": PREFIX + sid, "name": s["name"], "icon": s["icon"], "hold": s["hold"], "ask": s["ask"],
+            # As its cards show it, chosen here or in a card's settings.
+            look = self._look(sid)
+            out.append({"id": sid, "entity_id": PREFIX + sid, "name": s["name"], "icon": look.get("icon") or s["icon"],
+                        "picture": look.get("picture"), "hold": s["hold"], "ask": s["ask"],
                         "ran": s["ran"], "missed": s["missed"], "devices": devices, "panels": self.panels_with(PREFIX + sid)})
         return sorted(out, key=lambda s: s["name"].lower())
 
@@ -420,7 +438,7 @@ class Scenes:
                 row |= {"modes": [str(m) for m in attrs.get("hvac_modes") or []], "min": attrs.get("min_temp", 7),
                         "max": attrs.get("max_temp", 35), "step": attrs.get("target_temp_step") or 0.5}
             found.append(row)
-        return {"devices": found, "left_out": out, "most": MAX_DEVICES, "asks": list(ASKS)}
+        return {"devices": found, "left_out": out, "most": MAX_DEVICES, "asks": list(ASKS), "pictures": True}
 
     async def save(self, given: dict) -> dict:
         """A new scene (no "id"), or another in the place of the one with it. Raises SceneInvalid."""
@@ -445,6 +463,15 @@ class Scenes:
         # An app from before "ask" says nothing of it: the scene goes on asking what it asked.
         if old and "ask" not in given:
             scene["ask"] = old["ask"]
+        picture = given.get("picture")
+        if picture:
+            try:
+                looks.check(PREFIX + "0" * 8, {"picture": picture})
+            except looks.Unknown as e:
+                raise SceneInvalid("no such picture") from e
+        # What it shows is what was chosen last. An app from before the pictures says nothing of them: the
+        # look stays unless another icon was chosen there.
+        same = old is not None and "picture" not in given and scene["icon"] in (old["icon"], self._look(sid).get("icon"))
         sid = sid or secrets.token_hex(4)
         missed = {k: v for k, v in (old or {}).get("missed", {}).items() if k in scene["devices"]}
         # What they are called, for one Home Assistant no longer has.
@@ -453,7 +480,10 @@ class Scenes:
         self.scenes[sid] = {**scene, "id": sid, "ran": (old or {}).get("ran"), "missed": missed, "names": names}
         self._write()
         log.info("scene %s saved: %s devices", sid, len(scene["devices"]))
+        worn = not same and self._wear(sid, {"picture": picture} if picture else None)
         await self._tell(sid)
+        if worn and self.on_looks:
+            await self.on_looks()
         return {"id": sid, "entity_id": PREFIX + sid}
 
     async def delete(self, sid: str) -> list[str]:
@@ -462,6 +492,7 @@ class Scenes:
             raise SceneInvalid("this scene was deleted")
         self._write()
         changed = self.store.drop_entity(PREFIX + sid)
+        self._wear(sid, None)
         log.info("scene %s deleted, its cards from %s panels", sid, len(changed))
         if self.on_event:
             await self.on_event({"r": [PREFIX + sid]})

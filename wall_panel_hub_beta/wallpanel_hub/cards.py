@@ -15,12 +15,13 @@ def _load(name: str) -> dict:
 
 
 def _registry() -> dict:
-    """cards.json, an option's "values_from" filled in: the light fittings' keys and the 3D
-    devices' have their own registries, with their names and pictures."""
+    """cards.json, an option's "values_from" filled in: the light fittings and the 3D
+    devices have their own registries, with their names and pictures. Any card may show any of them:
+    "fixtures" is all of them, a light's first (and its older values), "devices" the devices first."""
     registry = _load("cards.json")
     fixtures = _load("fixtures.json")
-    pictures = fixtures["renders"]["order"]
-    lists = {"fixtures": pictures + [k for k in fixtures["order"] if k not in pictures], "devices": list(_load("devices.json")["devices"])}
+    pictures, devices = fixtures["renders"]["order"], list(_load("devices.json")["devices"])
+    lists = {"fixtures": pictures + [k for k in fixtures["order"] if k not in pictures] + devices, "devices": devices + pictures}
     for spec in registry["cards"].values():
         for opt in spec.get("options", {}).values():
             if "values_from" in opt:
