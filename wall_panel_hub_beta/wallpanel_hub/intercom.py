@@ -33,6 +33,8 @@ import secrets
 import shutil
 from pathlib import Path
 
+import aiohttp
+
 from . import door_brands
 from .call_record import CallRecord, redact
 from .door_video import video_id
@@ -68,6 +70,12 @@ HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?")
 USER = re.compile(r"[A-Za-z0-9_.+#*-]{1,40}")
 # Asterisk, asked for a ring tone its zone does not have ("quiet", STATIC_CONF).
 NO_TONE = "Unable to handle indication 3 for"
+# asterisk/res_wallpanel_names.c: a door that calls several monitors says another one took the call.
+TAKEN = "Intercom: another monitor took the call"
+# What the dialplan says of an answered door call's sound, at its end (extensions_conf, sound).
+SOUND = re.compile(r'UserEvent\(.*"WallpanelSound,Said: (\S*?),At: (\S*?),Sent: (\d*),Got: (\d*),Lost: (\d*)"\)')
+# How long a panel's SIP line waits for an Asterisk that is starting.
+STARTING_S = 8
 # What Asterisk takes in an endpoint's from_user: an account such as Dahua's second monitor
 # "9901#2" is not, and would leave the door out (its calls then "not found").
 FROM_USER = re.compile(r"[A-Za-z0-9_.~-]+")
@@ -195,6 +203,17 @@ def default_server(servers: list[dict], numbers_via: str | None) -> dict | None:
     return next((s for s in servers if s["id"] == numbers_via), servers[0] if servers else None)
 
 
+def sound_line(text: str) -> str | None:
+    """The sound of a door's answered call in one line for the log, from Asterisk's line of it: whether the
+    door was sent any, and whether it sends any, and from where its call said."""
+    m = SOUND.search(text)
+    if m is None:
+        return None
+    said, at, sent, got, lost = m.groups()
+    where = f"from {at}" + (f", though its call said {said}" if at != said else "") if int(got or 0) else f"none from {said}"
+    return f"the door's call is over: sound sent to the door {sent or 0} packets, come from it {got or 0} ({where}), lost on the way here {lost or 0}"
+
+
 def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None, extra: list[dict] = (),
                     servers: list[dict] = (), numbers_via: str | None = None, numbers: dict[str, str] | None = None) -> str:
     """[panels]: panel id -> its user name, for the panels with an account; [extra]: the
@@ -206,7 +225,8 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
              # Each call to a panel says who: a door's id, a device's target ("contact:<id>").
              "[wallpanel-door]", "exten => s,1,Set(PJSIP_HEADER(add,X-Wallpanel-Door)=${ARG1})", " same => n,Return()", "",
              # A panel took the call: told to the hub (doorbell.py), for HA.
-             "[wallpanel-answered]", f"exten => s,1,UserEvent(WallpanelAnswered,Target: ${{ARG1}},{call},Panel: ${{CHANNEL(endpoint)}})",
+             "[wallpanel-answered]", "exten => s,1,Set(GLOBAL(RINGS_${FILTER(a-zA-Z0-9,${ARG1})})=)",
+             f" same => n,UserEvent(WallpanelAnswered,Target: ${{ARG1}},{call},Panel: ${{CHANNEL(endpoint)}})",
              " same => n,Return()", ""]
     echo = [f"exten => {ECHO},1,Answer()", " same => n,Echo()", " same => n,Hangup()"]
 
@@ -226,11 +246,24 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
         # that comes without it, and ring on (docs/audit-2-intercom.md). One that calls several monitors
         # at once (Dahua's Group-Call) gets no ring tone: it has one ear for all of them, and another
         # monitor may be the one that answers.
+        # A door makes one call at a time: one that calls again has left its last call, though it did not
+        # say so (seen on a VTO2111D). That one ends here, or the panels it still rings are busy.
+        key = "RINGS_" + re.sub("[^a-zA-Z0-9]", "", target)
+        again = [f" same => n,Set(BEFORE=${{GLOBAL({key})}})", f" same => n,Set(GLOBAL({key})=${{CHANNEL}})",
+                 ' same => n,GotoIf($["${BEFORE}" = ""]?first)', " same => n,SoftHangup(${BEFORE})", " same => n,Wait(0.3)",
+                 " same => n(first),NoOp()"] if not target.startswith("server:") else []
         return [f"exten => {ext},1,UserEvent(WallpanelRing,Target: {target},{call},Number: ${{CALLERID(num)}})",
+                f" same => n,Set(RINGS={key})", *again,
                 " same => n,ExecIf($[${LEN(${PJSIP_HEADER(read,Group-Call)})} > 0]?Set(CHANNEL(tonezone)=quiet))",
-                " same => n,Ringing()", " same => n,Progress()", f" same => n,{dial_step}", " same => n,Hangup()"]
+                " same => n,Ringing()", " same => n,Progress()", " same => n,Set(SAID=${CHANNEL(rtp,dest)})",
+                f" same => n,{dial_step}", " same => n,Hangup()"]
 
-    end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})"
+    end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})\n" \
+          ' same => n,ExecIf($["${GLOBAL(${RINGS})}" = "${CHANNEL}"]?Set(GLOBAL(${RINGS})=))\n' \
+          ' same => n,GotoIf($["${DIALSTATUS}" != "ANSWER"]?over)\n' \
+          " same => n,UserEvent(WallpanelSound,Said: ${SAID},At: ${CHANNEL(rtp,dest)},Sent: ${CHANNEL(rtcp,txcount)}," \
+          "Got: ${CHANNEL(rtcp,rxcount)},Lost: ${CHANNEL(rtcp,rxploss)})\n" \
+          " same => n(over),NoOp()"
     # A test call from the add-on's page (Intercom.test_call): rings a door's panels as the door
     # does, its name and camera on them, and what is said on the panel that answers comes back
     # (the other side is Echo). Not told to HA: no one is at the door.
@@ -465,6 +498,8 @@ class Intercom:
         self.video = None
         # One door call written down for whoever looks for its fault (call_record.py).
         self.record = CallRecord(self.sip_logger)
+        # on_taken(): a door's call was taken on another of its monitors (gateway.call_taken).
+        self.on_taken = None
         # Each external server's registration, as last read (watch): server id -> Registered...
         self.links: dict[str, str] = {}
 
@@ -1035,6 +1070,10 @@ class Intercom:
                 if text:
                     self.record.feed(text)
                     log.info("asterisk: %s", text)
+                    if said := sound_line(text):
+                        log.info("intercom: %s", said)
+                    if TAKEN in text and self.on_taken is not None:
+                        self.on_taken()
                     # A door (or panel) Asterisk could not take: said plainly, its reason just above.
                     left = re.search(r"Could not create an object of type '(\w+)' with id '([^']+)'", text)
                     if left:
@@ -1094,11 +1133,27 @@ class Intercom:
         out = await self.cli("pjsip show registrations") or ""
         return parse_registrations(out)
 
+    def on(self) -> bool:
+        """Turned on, and possible here; Asterisk may still be starting (running)."""
+        return bool(self.settings["enabled"] and self.binary)
+
     def running(self) -> bool:
         return self.process is not None and self.process.returncode is None
 
     async def connect(self, session):
-        """A SIP WebSocket to Asterisk, for one panel (carried by the hub, gateway.py)."""
+        """A SIP WebSocket to Asterisk, for one panel (carried by the hub, gateway.py). Asterisk just
+        started (the intercom turned on, a restart) is waited for: a panel told no asks again much later,
+        and a door that rings meanwhile does not find it."""
+        till = asyncio.get_running_loop().time() + STARTING_S
+        while True:
+            try:
+                return await self._connect(session)
+            except (aiohttp.ClientError, OSError):
+                if asyncio.get_running_loop().time() > till or not self.on():
+                    raise
+            await asyncio.sleep(0.5)
+
+    async def _connect(self, session):
         return await session.ws_connect(f"ws://127.0.0.1:{HTTP_PORT}/ws", protocols=("sip",), heartbeat=30, timeout=10)
 
 

@@ -80,6 +80,7 @@ async def main() -> None:
         gateway.speakers = Speakers(store, gateway, secret)
         intercom = Intercom(cfg.data_dir, cfg.sip_port)
         gateway.intercom = intercom
+        intercom.on_taken = gateway.call_taken
         intercom.panel_names = lambda: {pid: p.name for pid, p in store.panels.items()}
         # The doors' own video follows them (door_video.py).
         intercom.video = DoorVideo(cfg.data_dir, intercom, session)

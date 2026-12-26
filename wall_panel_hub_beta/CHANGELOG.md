@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.105.1
+
+Carries the panel app 0.115.1. Update the add-on first, then the app.
+
+- A Dahua door with several monitors: when another monitor answered in the same moment as the panel, the door's way of
+  ending the panel's call was not understood, and the panel stayed in a call with nobody. It ends at once now, and the
+  panel says "Answered on another monitor".
+- A door that gives up without saying so and is pressed again rings the panels at once. They were busy with its first
+  call for up to 30 seconds.
+- After the intercom is turned on, or restarts, the panels are ready for a call within seconds, not up to half a minute.
+- The log has one line on the sound of each answered door call: the packets sent to the door and come from it, from which
+  address, and how many were lost. No recording is needed.
+
 ## 0.105.0
 
 Carries the panel app 0.115.0. Update the add-on first, then the app.

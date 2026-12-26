@@ -10,6 +10,13 @@
  *
  * Only calls that come in over UDP, and only the text before ";tag=". It says in the log whether
  * the caller confirmed the answer (its ACK).
+ *
+ * A Dahua door that calls several monitors ends the call at the others when one takes it: with a
+ * CANCEL, or, when the other answered in that very moment, with a BYE without our tag and with a
+ * number below its INVITE's. pjsip finds no call for such a BYE and refuses it, and the panel's call
+ * would go on with nobody. It is given our tag and the next number here, before pjsip looks, when it
+ * is the call's own caller that says it: the same Call-ID, tag and address. Its answer goes back
+ * with the number it had.
  */
 #include "asterisk.h"
 
@@ -32,6 +39,11 @@ struct call {
 	char from[TEXT];
 	char to[TEXT];
 	int answers;   /* 200s sent to its INVITE; -1 once its ACK came */
+	char theirs[TEXT];             /* the caller's tag, ours, and where it calls from */
+	char ours[TEXT];
+	char source[PJ_INET6_ADDRSTRLEN];
+	pj_int32_t cseq;               /* its INVITE's number */
+	pj_int32_t bye;                /* the number of its BYE without our tag; -1: none came */
 };
 
 /* The last calls, the oldest given up for a new one. */
@@ -115,6 +127,8 @@ static pj_bool_t on_rx_request(pjsip_rx_data *rdata)
 	pj_str_t *id = &rdata->msg_info.cid->id;
 	const char *a, *b, *c, *d;
 	struct call *call;
+	const pj_str_t taken = { "AcceptForGroup", 14 };
+	int first = 0;
 
 	if (method == PJSIP_INVITE_METHOD && !rdata->msg_info.to->tag.slen
 		&& rdata->tp_info.transport->key.type == PJSIP_TRANSPORT_UDP && id->slen < TEXT) {
@@ -126,6 +140,11 @@ static pj_bool_t on_rx_request(pjsip_rx_data *rdata)
 				next_call = (next_call + 1) % CALLS;
 			}
 			call->answers = 0;
+			call->ours[0] = '\0';
+			call->bye = -1;
+			call->cseq = rdata->msg_info.cseq->cseq;
+			ast_copy_pj_str(call->theirs, &rdata->msg_info.from->tag, TEXT);
+			ast_copy_string(call->source, rdata->pkt_info.src_name, sizeof(call->source));
 			if (keep(call->from, a, b) && keep(call->to, c, d)) {
 				ast_copy_pj_str(call->id, id, TEXT);
 			} else {
@@ -146,6 +165,21 @@ static pj_bool_t on_rx_request(pjsip_rx_data *rdata)
 		if (answers) {
 			ast_log(LOG_NOTICE, "Intercom: the caller confirmed the answer (sent %d time(s))\n", answers);
 		}
+	}
+	if (method == PJSIP_BYE_METHOD && !rdata->msg_info.to->tag.slen) {
+		ast_mutex_lock(&calls_lock);
+		call = find(id);
+		if (call && call->ours[0] && !pj_strcmp2(&rdata->msg_info.from->tag, call->theirs)
+			&& !strcmp(rdata->pkt_info.src_name, call->source)) {
+			first = call->bye < 0;
+			call->bye = rdata->msg_info.cseq->cseq;
+			rdata->msg_info.cseq->cseq = call->cseq + 1;
+			pj_strdup2(rdata->tp_info.pool, &rdata->msg_info.to->tag, call->ours);
+		}
+		ast_mutex_unlock(&calls_lock);
+	}
+	if ((method == PJSIP_CANCEL_METHOD || first) && pjsip_msg_find_hdr_by_name(rdata->msg_info.msg, &taken, NULL)) {
+		ast_log(LOG_NOTICE, "Intercom: another monitor took the call\n");
 	}
 	return PJ_FALSE;
 }
@@ -192,6 +226,18 @@ static pj_status_t on_tx(pjsip_tx_data *tdata)
 		/* A request of ours in the caller's call goes the other way. */
 		put_back(tdata, "From", 'f', response ? call->from : call->to);
 		put_back(tdata, "To", 't', response ? call->to : call->from);
+		if (response && cseq->method.id == PJSIP_INVITE_METHOD) {
+			pjsip_to_hdr *to = pjsip_msg_find_hdr(tdata->msg, PJSIP_H_TO, NULL);
+
+			if (to && to->tag.slen && to->tag.slen < TEXT) {
+				ast_copy_pj_str(call->ours, &to->tag, TEXT);
+			}
+		} else if (response && cseq->method.id == PJSIP_BYE_METHOD && call->bye >= 0 && cseq->cseq == call->cseq + 1) {
+			char number[32];
+
+			snprintf(number, sizeof(number), "%d BYE", (int) call->bye);
+			put_back(tdata, "CSeq", '\0', number);
+		}
 		if (response && tdata->msg->line.status.code == 200 && cseq->method.id == PJSIP_INVITE_METHOD && call->answers >= 0) {
 			unheard = ++call->answers == UNHEARD;
 		}

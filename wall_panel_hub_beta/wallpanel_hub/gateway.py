@@ -127,6 +127,7 @@ SLOW = {
     "wallpanel/card/run",
     "wallpanel/panel/get",
     "wallpanel/project/get",
+    "wallpanel/intercom/subscribe",
     "wallpanel/intercom/open",
     "wallpanel/intercom/devices",
     "wallpanel/intercom/device/save",
@@ -696,7 +697,7 @@ class PanelConnection:
         wallpanel/intercom/send, Asterisk's as events of its wallpanel/intercom/subscribe."""
         ic = self.gateway.intercom
         if kind == "wallpanel/intercom/subscribe":
-            if ic is None or not ic.running():
+            if ic is None or not ic.on():
                 await self.send(_error(mid, "off", "the intercom is off"))
                 return
             account = await ic.panel_account(self.panel_id)
@@ -1592,6 +1593,13 @@ class Gateway:
             await conn.push_layout()
             # Its menu's rooms and their icons follow the layout (room_menu.py).
             await conn.push_config()
+
+    def call_taken(self) -> None:
+        """A door's call was taken on another of its monitors: said to the panels, for the one it rang on."""
+        for conns in list(self.connections.values()):
+            for conn in list(conns):
+                for sub in list(conn.tunnels):
+                    conn.spawn(conn.send({"id": sub, "type": "event", "event": {"taken": True}}))
 
     async def notify_app(self, panel_id: str) -> None:
         """An update asked for: offered to the panel at once if it is connected."""
