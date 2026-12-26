@@ -4724,13 +4724,15 @@ function callRecordBox() {
       : v.confirmed ? t("The door took the answer, {0} s after it rang.", v.answered_s)
         : v.confirmed === false ? t("A panel answered {0} s after the ring, and the door did not take the answer.", v.answered_s)
           : t("A panel answered {0} s after the ring. The call was too short to say whether the door took it.", v.answered_s);
+  const sound = (v) => [v.sent?.packets ? t("Sound sent to the door: {0} packets, the first {1} s after it rang.", v.sent.packets, v.sent.first_s) : t("No sound was sent to the door."),
+    v.got?.packets ? t("Sound from the door: {0} packets, the first {1} s after it rang.", v.got.packets, v.got.first_s) : t("No sound came from the door.")];
   const show = (v) => {
     const busy = v.state === "waiting" || v.state === "recording";
     box.replaceChildren(...[el("h3", {}, t("Record a door call")),
       el("p", { class: "muted" }, t("For a door that keeps ringing, or a call that fails: one call written down from its ring to its end, in one file to send to support. Passwords and codes are left out.")),
       v.state === "waiting" ? el("p", {}, t("Waiting for the door. Press its button once, answer on a panel within 5 seconds, then wait until the door is silent."))
         : v.state === "recording" ? el("p", {}, t("Recording the call. It stops by itself about 20 seconds after the call ends."))
-          : v.state === "done" ? el("p", {}, el("b", {}, what(v))) : null,
+          : v.state === "done" ? el("div", {}, el("p", {}, el("b", {}, what(v))), ...(v.rang ? sound(v).map((line) => el("p", {}, line)) : [])) : null,
       el("div", { class: "row" },
         busy ? el("button", { onclick: () => act(false) }, icon("mdi:stop"), " ", t("Stop recording"))
           : el("button", { class: v.state === "done" ? "" : "solid", onclick: () => act(true) }, icon("mdi:record-circle-outline"), " ", v.state === "done" ? t("Record again") : t("Record the next call")),
@@ -4758,7 +4760,7 @@ function otherServers(ic) {
   const serverFields = (s) => {
     const name = el("input", { value: s.name || "", placeholder: "Dahua VTO" });
     const server = el("input", { value: s.server || "", placeholder: "192.168.1.108", dir: "ltr" });
-    const user = el("input", { value: s.user || "", placeholder: "9901", dir: "ltr" });
+    const user = el("input", { value: s.user || "", placeholder: "9901#0", dir: "ltr" });
     const secret = el("input", { type: "password", autocomplete: "new-password", placeholder: s.secret_set ? t("(unchanged)") : "" });
     // A PBX with outside lines: its devices only, so no panel calls out.
     const numbers = selectEl([["any", t("Allowed")], ["devices", t("Its devices only")]], s.numbers || "any");
@@ -4774,7 +4776,7 @@ function otherServers(ic) {
     return { rows, value };
   };
   const ext = el("div", { id: "extServers", style: { marginTop: "14px" } }, el("h4", {}, t("Other call servers")),
-    el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901), enter it here, then add its devices with their numbers (Add a device).")));
+    el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901#0), enter it here, then add its devices with their numbers (Add a device).")));
   for (const s of servers) {
     const state = s.registration === "Registered" ? stateText(t("● Linked to {0}", s.server)) : stateText(t("○ Not linked")) + (s.registration ? ` (${s.registration})` : "");
     const fields = serverFields(s);
@@ -4834,7 +4836,12 @@ const BRAND_TIPS = () => ({
   akuvox: t("On the door's page, Account › Basic: turn the account on, then this address as the SIP server, the user name and the password."),
   hikvision: t("In the door's SIP account: this address as the server, the user name and the password. Some Hikvision models have no SIP account: their video and lock work here, without calls."),
 });
-const JOIN_TIP = () => t("On the door's own page, add an indoor monitor with this account and password (Dahua: a room number such as 9901). The hub then rings as that monitor.");
+const JOIN_TIP = () => t("On the door's own page, add an indoor monitor with this account and password (Dahua: a room number such as 9901#0). The hub then rings as that monitor.");
+const DAHUA_TIP = () => t("On the door's own page, turn Group Call on and add an indoor monitor with this account and password. The hub is to be the main monitor: 9901#0. Other Dahua monitors take 9901#1, 9901#2…, each set as a sub (extension) monitor with the door's address as the main monitor's IP.");
+const joinTip = (brand) => (brand?.main_monitor ? DAHUA_TIP() : JOIN_TIP());
+// A make whose main monitor is to be the hub: said when [user], its account there, is not that one.
+const mainWarn = (brand, user) => (brand?.main_monitor && user && !user.trim().endsWith(brand.main_monitor)
+  ? el("div", { class: "said" }, el("span", { class: "pill w" }, icon("mdi:alert-outline")), el("span", {}, t("The hub is not {0} here. If this door has a Dahua monitor too, the door may hear nobody, whoever answers. Give the hub the account that ends in {0}, and the other monitors #1, #2…", brand.main_monitor))) : "");
 
 // One device's form. [st] holds what is typed and lives while the sheet is open; [draw] shows it
 // again when a choice changes which fields are needed.
@@ -4899,19 +4906,22 @@ function deviceForm(st, draw) {
   }
 
   // Where it registers: chosen once, when it is added.
+  const warn = el("div", {});
+  const warned = () => warn.replaceChildren(mainWarn(door ? brand : null, st.where === "join" ? st.account : setup.servers.find((s) => s.id === st.where)?.user));
+  warned();
   if (!st.id) {
     const join = door ? t("Its own server: the hub joins it as a monitor") : t("The door's own server");
     const where = [["here", t("This hub")], ...setup.servers.map((s) => [s.id, s.name]), ["join", join]];
     const rows = [[t("Registers with"), pick(where, "where")]];
     if (st.where === "join") {
       rows.push([t("Server's address"), input("server", { placeholder: has ? t("(the door's address)") : "192.168.1.108", dir: has ? "auto" : "ltr" })],
-        [t("The hub's account there"), input("account", { placeholder: brand?.account || "9901" })], [t("Its password"), secret("secret")]);
+        [t("The hub's account there"), input("account", { placeholder: brand?.account || "9901#0", onchange: warned })], [t("Its password"), secret("secret")]);
     }
     if (st.where !== "here") rows.push([door ? t("The door's number") : t("Its number"), input("number", { placeholder: (door && brand?.number) || "8001" })]);
-    parts.push(part(t("Calls"), st.where === "join" ? JOIN_TIP()
-      : st.where === "here" ? t("The hub makes its account: you enter it on the device at the next step.") : null, form(...rows)));
+    parts.push(part(t("Calls"), st.where === "join" ? joinTip(door ? brand : null)
+      : st.where === "here" ? t("The hub makes its account: you enter it on the device at the next step.") : null, form(...rows), warn));
   } else if (st.where !== "here") {
-    parts.push(form([t("Its number"), input("number")]));
+    parts.push(form([t("Its number"), input("number")]), warn);
   }
 
   if (door) {
@@ -5040,7 +5050,7 @@ function addDeviceSheet() {
         el("button", { class: "quiet", onclick: closeSheet }, t("Cancel")))];
     } else {
       const d = added = intercom.setup.devices.find((x) => x.id === added.id) || added;
-      const tip = d.via ? JOIN_TIP() : d.kind === "door" ? BRAND_TIPS()[d.station.brand] || t("In the door's SIP account: this address as the server, the user name and the password.")
+      const tip = d.via ? joinTip(d.kind === "door" ? intercom.setup.brands.find((b) => b.id === d.station.brand) : null) : d.kind === "door" ? BRAND_TIPS()[d.station.brand] || t("In the door's SIP account: this address as the server, the user name and the password.")
         : t("In the device's SIP account: this address as the server, the user name and the password.");
       body = [el("p", { class: "muted" }, tip),
         d.via ? joinedBox(d, draw) : accountBox(d, draw),

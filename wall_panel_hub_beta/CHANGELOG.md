@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.104.1
+
+Carries the panel app 0.114.1. Update the add-on first, then the app.
+
+- A Dahua door that calls several monitors at once is sent no ring tone any more while it rings: a door that listens to
+  the first sound it gets would not hear the monitor that answers. What the call's sound and picture will be is still
+  told while it rings (0.103.0), which the door needs to take the answer. Other doors hear the tone as before.
+- Add a device > Dahua: the hub's account is now suggested as 9901#0, the main monitor. The other Dahua monitors take
+  9901#1, 9901#2... as sub monitors, and a warning says when the hub is not #0. On the panel and in Dar Hub.
+- Known limit: with a Dahua monitor as the main one (#0) and the hub as #1, the door may still not hear the panel. Dahua's
+  monitors talk to each other in a protocol of their own, which the hub does not have. Give the hub #0.
+- Record a door call also counts the sound: how many packets went to the door and came from it, their addresses, and when
+  the first one went.
+
 ## 0.104.0
 
 Carries the panel app 0.114.0. Update the add-on first, then the app.

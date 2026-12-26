@@ -41,6 +41,10 @@ class Brand:
     # The account an indoor monitor usually has there, and the door's own number.
     account: str = ""
     number: str = ""
+    # How the main monitor's account ends. Its other monitors take their settings from that one by the
+    # make's own protocol, which the hub does not speak: with one of them as the main monitor, a real
+    # door heard nobody (docs/audit-2-intercom.md). So the hub is to be the main one.
+    main_monitor: str = ""
 
 
 BRANDS = {b.id: b for b in (
@@ -48,7 +52,7 @@ BRANDS = {b.id: b for b in (
           main="/cam/realmonitor?channel=1&subtype=0", sub="/cam/realmonitor?channel=1&subtype=1",
           still=Request("/cgi-bin/snapshot.cgi?channel=1"),
           opens=(Request("/cgi-bin/accessControl.cgi?action=openDoor&channel={n}&UserID=101&Type=Remote"),),
-          own_server=True, account="9901", number="8001"),
+          own_server=True, account="9901#0", number="8001", main_monitor="#0"),
     Brand("akuvox", "Akuvox",
           main="/live/ch00_0", sub="/live/ch00_1",
           # The form every firmware takes, high security on or off; then the older one, off only.
@@ -107,4 +111,5 @@ def openings(station: dict, lock: int) -> list[tuple[str, Request]]:
 def offered() -> list[dict]:
     """The makes as the add-on's page and the panel's settings offer them."""
     return [{"id": b.id, "name": b.name, "video": b.main is not None, "opens": bool(b.opens),
-             "own_server": b.own_server, "account": b.account, "number": b.number} for b in BRANDS.values()]
+             "own_server": b.own_server, "account": b.account, "number": b.number,
+             "main_monitor": b.main_monitor} for b in BRANDS.values()]

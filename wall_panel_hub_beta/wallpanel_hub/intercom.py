@@ -66,6 +66,8 @@ NAME = re.compile(r"[^\n\r\[\];=\"]{1,40}")
 NAME_UNSAFE = re.compile(r"[\n\r\[\];=\"\\]")
 HOST = re.compile(r"[A-Za-z0-9.-]{1,253}(:\d{1,5})?")
 USER = re.compile(r"[A-Za-z0-9_.+#*-]{1,40}")
+# Asterisk, asked for a ring tone its zone does not have ("quiet", STATIC_CONF).
+NO_TONE = "Unable to handle indication 3 for"
 # What Asterisk takes in an endpoint's from_user: an account such as Dahua's second monitor
 # "9901#2" is not, and would leave the door out (its calls then "not found").
 FROM_USER = re.compile(r"[A-Za-z0-9_.~-]+")
@@ -221,8 +223,11 @@ def extensions_conf(doors: list[dict] = (), panels: dict[str, str] | None = None
     def told(ext: str, target: str, dial_step: str) -> list[str]:
         # The hub hears of the call (and of how it ended, at h), for HA. The door hears that it rings,
         # then (183) what the call's sound and picture will be: Dahua doors on record confirm no answer
-        # that comes without it, and ring on (docs/audit-2-intercom.md).
+        # that comes without it, and ring on (docs/audit-2-intercom.md). One that calls several monitors
+        # at once (Dahua's Group-Call) gets no ring tone: it has one ear for all of them, and another
+        # monitor may be the one that answers.
         return [f"exten => {ext},1,UserEvent(WallpanelRing,Target: {target},{call},Number: ${{CALLERID(num)}})",
+                " same => n,ExecIf($[${LEN(${PJSIP_HEADER(read,Group-Call)})} > 0]?Set(CHANNEL(tonezone)=quiet))",
                 " same => n,Ringing()", " same => n,Progress()", f" same => n,{dial_step}", " same => n,Hangup()"]
 
     end = f"exten => h,1,UserEvent(WallpanelEnd,{call},Status: ${{DIALSTATUS}})"
@@ -429,7 +434,9 @@ STATIC_CONF = {
     **QUIET_CONF,
     # What a door hears while the panels ring: its call's sound is open by then (extensions_conf, told).
     "indications.conf": "[general]\ncountry=wp\n[wp]\ndescription=Wall Panel Hub\nringcadence=1000,4000\n"
-                        "ring=425/1000,0/4000\nbusy=425/500,0/500\ncongestion=425/250,0/250\ndial=425\n",
+                        "ring=425/1000,0/4000\nbusy=425/500,0/500\ncongestion=425/250,0/250\ndial=425\n"
+                        # No ring tone in it, so not a packet of sound (told); with none at all Asterisk refuses it.
+                        "[quiet]\ndescription=No ringing\nringcadence=1000,4000\nbusy=425/500,0/500\n",
     "modules.conf": "[modules]\nautoload=yes\n" + "".join(f"noload => {m}.so\n" for m in UNUSED_MODULES),
     "logger.conf": "[general]\n[logfiles]\nconsole => notice,warning,error,verbose\nmessages.log => notice,warning,error\n",
     # Panels' calls offer this machine's addresses but HA's and Docker's own (and IPv6 link-local).
@@ -978,8 +985,10 @@ class Intercom:
             self.task = asyncio.create_task(self._run())
 
     async def sip_logger(self) -> None:
-        """Every SIP message in the add-on's log, while asked (to find why a door's call fails)."""
+        """Every SIP message in the add-on's log, while asked (to find why a door's call fails); and
+        each packet of sound told to the call's record, which counts them (never in the log)."""
         await self.cli(f"pjsip set logger {'on' if self._listens() else 'off'}")
+        await self.cli(f"rtp set debug {'on' if self.record.active else 'off'}")
 
     def _listens(self) -> bool:
         return bool(self.settings.get("sip_log")) or self.record.active
@@ -1015,7 +1024,14 @@ class Intercom:
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env)
             asyncio.create_task(self._after_start())
             async for line in self.process.stdout:
-                text = redact(line.decode(errors="replace").rstrip(), self._secrets())
+                text = line.decode(errors="replace").rstrip()
+                # Hundreds a second while a call is recorded: counted there, kept nowhere else.
+                if self.record.packet(text):
+                    continue
+                # As meant, not a fault: no ring tone to a door that calls several monitors (told).
+                if NO_TONE in text:
+                    continue
+                text = redact(text, self._secrets())
                 if text:
                     self.record.feed(text)
                     log.info("asterisk: %s", text)
