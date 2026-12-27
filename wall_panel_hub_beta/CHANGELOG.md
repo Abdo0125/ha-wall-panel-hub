@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.110.0
+
+It carries panel app 0.115.2. Update the add-on first, then the panels.
+
+- Boot logo: no more maintenance on the panel, neither to start nor after each restart. The hub opens adb on a panel
+  with the full lock by itself, for the check or the work you start on its page, keeps it open through the restarts,
+  and closes it when the work ends or fails. This works with the panel app you have now.
+- Only one touch may still be needed: where the panel's Android does not know this hub, or has forgotten it after
+  about a week without adb, it asks to allow it. With panel app 0.115.2 the question stays on the panel until it is
+  answered; before, the lock hid it.
+- Fixed: the maker's own logo could be lost if the power was cut while one logo of ours was being replaced by another.
+  It is now never written over, wherever the power is cut.
+- Fixed: when the work stops before a restart, adb on the panel is no longer left with full rights.
+
 ## 0.109.0
 
 Only the add-on changed: it carries the same panel app, 0.115.1.

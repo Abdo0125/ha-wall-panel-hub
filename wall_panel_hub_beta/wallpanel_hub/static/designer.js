@@ -1856,7 +1856,7 @@ async function bootSheet(p) {
     if (can) result.append(bootLogo(p, r.body, now.body.logo, addr.value));
   } }, t("Check the panel"));
   sheet(el("h3", {}, t("Boot logo of {0}", p.name)),
-    el("p", { class: "muted" }, t("The hub reads the panel's Android over adb, and changes nothing. The panel must be on the hub's network, with adb open.")),
+    el("p", { class: "muted" }, t("The hub reads the panel's Android over adb, and changes nothing. The panel must be on the hub's network. A panel with the full lock opens its adb by itself for this, and closes it after.")),
     field(t("Panel address"), addr), result,
     el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } }, el("button", { onclick: closeSheet }, t("Close")), check));
 }
@@ -1961,7 +1961,7 @@ function bootWhy(s) {
     closed: t("The panel is there, but adb is closed on it."),
     unreachable: t("The hub does not reach this address. Is the panel on, and on the hub's network?"),
     timeout: t("The panel did not answer in time."),
-    not_allowed: t("The panel did not allow this hub. Check again, and tap Allow on the panel."),
+    not_allowed: t("The panel did not allow this hub. Try again, tick \"Always allow\" on the panel, and tap Allow. The question stays on the panel from its app 0.115.2."),
     no_answer: t("The panel answered, but not as Android does."),
     other_panel: t("This address is another panel's: {0}.", s.detail || "-"),
     locked_build: t("It protects its files, so the hub cannot change the logo. The panel's maker can."),
@@ -1972,7 +1972,7 @@ function bootWhy(s) {
     not_writable: t("Android did not open its files for writing. The logo was not changed."),
     not_written: t("The logo did not fit, or was not written whole. The hub put back what was there."),
     not_back: t("The panel did not come back in five minutes. Look at it: if it is on, check it again here."),
-    back_no_adb: t("The panel is up again, but its adb is closed. Look at its logo at the next start, or open adb and check again."),
+    back_no_adb: t("The panel is up again, but its adb did not open. Look at its logo at the next start, or check again."),
     not_kept: t("After the restart the panel does not hold what was written."),
   }[s.code] || provisionWhy(s);
 }
@@ -2013,11 +2013,11 @@ function bootResult(p, r) {
       closed: t("The panel is there, but adb is closed on it."),
       unreachable: t("The hub does not reach this address. Is the panel on, and on the hub's network?"),
       timeout: t("The panel did not answer in time."),
-      not_allowed: t("The panel did not allow this hub. Check again, and tap Allow on the panel."),
+      not_allowed: t("The panel did not allow this hub. Try again, tick \"Always allow\" on the panel, and tap Allow. The question stays on the panel from its app 0.115.2."),
       no_answer: t("The panel answered, but not as Android does."),
     }[r.code] || provisionWhy(r);
     return say("var(--danger)", t("Could not read"), why,
-      r.code === "closed" && p.app?.device_owner ? el("p", {}, t("The hub keeps adb closed on this panel. In Panel lock, set \"adb on device owner panels\" to Open and save, check again, then set it back.")) : null);
+      r.code === "closed" && p.app?.device_owner ? el("p", {}, t("The hub opens adb on this panel by itself, while the panel is connected to it. See that the panel is online, and check again.")) : null);
   }
   const rows = [
     [t("Model"), r.model], [t("Android"), r.android], [t("Firmware"), r.firmware], [t("Build type"), r.type],

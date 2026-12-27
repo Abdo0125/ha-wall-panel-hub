@@ -251,6 +251,8 @@ class Store:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self.panels_file = data_dir / "panels.json"
         self.panels: dict[str, Panel] = {}
+        # What a panel is sent in place of its settings while a job works on it (adb_hold.py). Never stored.
+        self.held: dict[str, dict] = {}
         # One more at each write: what was read from the files may have changed (gateway.py keeps
         # each panel's devices until then).
         self.generation = 0
@@ -601,8 +603,8 @@ class Store:
 
     def sent_config(self, panel_id: str) -> dict:
         """What the panel is sent: its effective configuration, with its menu's rooms and every
-        room's icon (room_menu.py), which follow its layout."""
-        return {**self.effective_config(panel_id),
+        room's icon (room_menu.py), which follow its layout, and what a job holds (adb_hold.py)."""
+        return {**self.effective_config(panel_id), **self.held.get(panel_id, {}),
                 **room_menu.shown(self.get_site(), self.get_panel_config(panel_id), self.get_layout(panel_id))}
 
     def set_menu_rooms(self, panel_id: str, rooms) -> None:

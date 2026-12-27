@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import backup, boot_check, boot_logo, install_link, packages, panel_app, provision, room_menu
+from . import adb_hold, backup, boot_check, boot_logo, install_link, packages, panel_app, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from . import device_setup
@@ -927,7 +927,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     # A panel's boot logo: whether it could be ours, read only (boot_check.py); then ours put there, or
     # Android's put back, each by its own button (boot_logo.py).
     boot_choice = boot_logo.Choice(store.dir)
-    boot_logos = boot_logo.BootLogo(provisioner, lambda pid: gateway.connections.get(pid, ())) if provisioner else None
+    boot_logos = boot_logo.BootLogo(provisioner, gateway) if provisioner else None
 
     async def boot_address(request: web.Request):
         pid = _panel(request)
@@ -938,7 +938,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         if provisioner is None:
             raise web.HTTPNotFound()
         try:
-            found = await boot_check.look(provisioner, str((await _body(request)).get("address") or ""))
+            async with adb_hold.hold(gateway, panel.id) as held:
+                found = await boot_check.look(provisioner, str((await _body(request)).get("address") or ""), held)
         except provision.Invalid as e:
             return _invalid(e)
         except provision.Failed as e:

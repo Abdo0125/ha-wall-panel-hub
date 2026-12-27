@@ -110,6 +110,10 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "adb_ask": {
+          "description": "Sent for a moment only: the hub works on this panel over adb, and its Android is about to ask to allow it (docs/kiosk-plan.md, 10). The full lock gives way meanwhile.",
+          "type": "boolean"
+        },
         "version": {
           "description": "site.version + panel.version: grows whenever either changes.",
           "type": "integer",

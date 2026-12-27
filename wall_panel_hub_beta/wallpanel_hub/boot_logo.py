@@ -3,6 +3,8 @@
 Only the installer's button starts it, never an update or the hub by itself. It works on a maker's
 test build (userdebug), whose adb may become root, and only where the panel starts with changed files:
 
+- A fully locked panel opens its adb for this job alone, through its restarts, and closes it as the job
+  ends or fails (adb_hold.py). No touch on the panel, unless its Android asks to allow this hub.
 - The maker's file is never lost. Android writes such a change in a layer over the partition where it
   can, and a file already there is kept beside ours ([KEPT]) until it is put back.
 - A partition whose files Android verifies is touched only when the bootloader says it is unlocked: a
@@ -28,7 +30,7 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from . import boot_check
+from . import adb_hold, boot_check
 from .provision import Failed, Invalid, address
 
 log = logging.getLogger(__name__)
@@ -40,6 +42,7 @@ KEPT = ".dar-original"
 TEMP = "/data/local/tmp/dar-boot-logo.zip"
 ROOT_WAIT_S = 30
 BACK_WAIT_S = 300
+AGAIN_WAIT_S = 30
 POLL_S = 2
 # Where a panel's Android looks, as its own library says; a maker may have added a place.
 PLACE = re.compile(r"/[a-z0-9_]+(?:/[a-z0-9_.]+)*/bootanimation(?:-dark)?\.zip")
@@ -128,25 +131,32 @@ class Choice:
 
 # ---- the panel ----
 
+# Beside a file: every logo of ours by its md5, one a line, so ours is known whatever was cut short. A file
+# kept beside is the maker's, always: it is never written over, and it is the one put back.
+_OURS = "now=$(md5sum $F 2>/dev/null | cut -d' ' -f1); ours() { [ -n \"$now\" ] && grep -qx \"$now\" $M 2>/dev/null; }; "
+
+
+def _names(place: str) -> str:
+    return f"F={place}; K={place}{KEPT}; M={place}{boot_check.MARK}; N={place}.dar-new; L=$M.new; "
+
+
 def put_script(place: str, md5: str) -> str:
-    """Ours at [place]. The maker's own file there is moved beside it first, in one move; ours comes in with
-    one move too, once it is whole. Cut at any point, [undo_script] still knows which file is whose."""
+    """Ours at [place]. The maker's own file there is moved beside it first, in one move; the mark names
+    ours before it comes in, with one move too, once it is whole. Cut at any point, the maker's file is
+    there, and [undo_script] and another put still know which file is whose."""
     folder = place.rsplit("/", 1)[0]
-    return (f"F={place}; M={place}{boot_check.MARK}; N={place}.dar-new; "
-            f"[ -d {folder} ] || {{ mkdir -p {folder} && chmod 755 {folder}; }}; "
-            "was=$(cat $M 2>/dev/null); now=$(md5sum $F 2>/dev/null | cut -d' ' -f1); "
+    return (f"{_names(place)}[ -d {folder} ] || {{ mkdir -p {folder} && chmod 755 {folder}; }}; "
             f"cp {TEMP} $N && chmod 644 $N && [ \"$(md5sum $N | cut -d' ' -f1)\" = {md5} ] || {{ rm -f $N; echo DAR_FULL; exit 0; }}; "
-            f"if [ -n \"$now\" ] && [ \"$now\" != \"$was\" ]; then mv -f $F $F{KEPT} || {{ rm -f $N; echo DAR_FULL; exit 0; }}; fi; "
-            f"echo {md5} > $M && chmod 644 $M && sync && mv -f $N $F && sync && echo DAR_DONE")
+            f"{_OURS}if [ -e $F ] && [ ! -e $K ] && ! ours; then mv -f $F $K && sync || {{ rm -f $N; echo DAR_FULL; exit 0; }}; fi; "
+            f"{{ cat $M 2>/dev/null; echo {md5}; }} > $L && chmod 644 $L && sync && mv -f $L $M && sync && "
+            "mv -f $N $F && sync && echo DAR_DONE")
 
 
 def undo_script(place: str) -> str:
-    """The maker's file back at [place], or none where there was none. A file there that is not ours (an
-    update brought it) stays."""
-    return (f"F={place}; M={place}{boot_check.MARK}; "
-            "was=$(cat $M 2>/dev/null); now=$(md5sum $F 2>/dev/null | cut -d' ' -f1); "
-            f"if [ -z \"$now\" ] || [ \"$now\" = \"$was\" ]; then if [ -e $F{KEPT} ]; then mv -f $F{KEPT} $F; else rm -f $F; fi; fi; "
-            f"rm -f $F{KEPT} $F.dar-new $M; sync; [ -e $M ] || echo DAR_DONE")
+    """The maker's file back at [place], or none where there was none. With none kept, a file there that is
+    not ours (an update brought it) stays."""
+    return (f"{_names(place)}{_OURS}if [ -e $K ]; then mv -f $K $F; elif ours; then rm -f $F; fi; sync; "
+            "[ -e $K ] || { rm -f $N $L; rm -f $M; sync; [ -e $M ] || echo DAR_DONE; }")
 
 
 class Job:
@@ -154,6 +164,8 @@ class Job:
         self.panel_id, self.serial, self.action, self.model = panel_id, serial, action, model
         self.steps = {s: {"state": "pending"} for s in STEPS}
         self.state = "running"
+        self.held = adb_hold.Held()
+        self.root = False  # its adb is root now: until its next start
 
     def step(self, name: str, state: str, code: str = "", detail: str = "") -> None:
         self.steps[name] = {"state": state, **({"code": code} if code else {}), **({"detail": detail[:200]} if detail else {})}
@@ -163,8 +175,8 @@ class Job:
 
 
 class BootLogo:
-    def __init__(self, provisioner, links=lambda panel_id: set()):
-        self.provisioner, self.adb, self.links = provisioner, provisioner.adb, links
+    def __init__(self, provisioner, gateway=None):
+        self.provisioner, self.adb, self.gateway = provisioner, provisioner.adb, gateway
         self.jobs: dict[str, Job] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -188,33 +200,43 @@ class BootLogo:
         return job
 
     async def _run(self, job: Job, data: bytes) -> None:
+        async with self.provisioner.looking, adb_hold.hold(self.gateway, job.panel_id) as job.held:
+            await self._steps(job, data)
+
+    def links(self, job: Job) -> set:
+        """The panel's links to this hub now: another one means its app started again."""
+        return set(self.gateway.connections.get(job.panel_id, ())) if self.gateway else set()
+
+    async def _connect(self, job: Job, step: str) -> None:
+        await boot_check.connect(self.adb, job.serial, job.held, lambda: job.step(step, "running", "allow_on_panel"))
+
+    async def _steps(self, job: Job, data: bytes) -> None:
         current = "connect"
         try:
-            async with self.provisioner.looking:
-                job.step(current, "running")
-                await boot_check.connect(self.adb, job.serial)
-                job.step(current, "done")
-                current = "read"
-                job.step(current, "running")
-                found = await self._read(job)
-                places = await self._places(job, found)
-                job.step(current, "done")
-                current = "open"
-                job.step(current, "running")
-                await self._open(job, found, places)
-                job.step(current, "done")
-                current = "write"
-                job.step(current, "running")
-                await self._write(job, places, data)
-                job.step(current, "done")
-                current = "restart"
-                job.step(current, "running")
-                await self._restart(job)
-                job.step(current, "done")
-                current = "check"
-                job.step(current, "running")
-                await self._check(job, places, data)
-                job.step(current, "done")
+            job.step(current, "running")
+            await self._connect(job, current)
+            job.step(current, "done")
+            current = "read"
+            job.step(current, "running")
+            found = await self._read(job)
+            places = await self._places(job, found)
+            job.step(current, "done")
+            current = "open"
+            job.step(current, "running")
+            await self._open(job, found, places)
+            job.step(current, "done")
+            current = "write"
+            job.step(current, "running")
+            await self._write(job, places, data)
+            job.step(current, "done")
+            current = "restart"
+            job.step(current, "running")
+            await self._restart(job)
+            job.step(current, "done")
+            current = "check"
+            job.step(current, "running")
+            await self._check(job, places, data)
+            job.step(current, "done")
             job.state = "done"
             log.info("boot logo of %s: %s, done", job.serial, job.action)
         except Failed as e:
@@ -226,6 +248,11 @@ class BootLogo:
             job.state = "failed"
             log.exception("boot logo of %s failed", job.serial)
         finally:
+            if job.root:  # stopped before a restart: its adb is no longer root
+                try:
+                    await self.adb.run("-s", job.serial, "unroot", timeout=20)
+                except Failed:
+                    pass
             await boot_check.disconnect(self.adb, job.serial)
 
     async def _shell(self, job: Job, command: str, timeout: float = 30) -> str:
@@ -246,6 +273,7 @@ class BootLogo:
         """adb as root. The panel's adb starts again for it, so the link is made again."""
         if (await self._shell(job, "id -u")).strip() == "0":
             return
+        job.root = True
         out = await self.adb.run("-s", job.serial, "root", timeout=20)
         if "cannot" in out or "not allowed" in out or "disabled" in out:
             raise Failed("no_root", out.splitlines()[-1])
@@ -272,7 +300,9 @@ class BootLogo:
         said = await self._shell(job, "strings /system/lib64/libbootanimation.so /system/lib/libbootanimation.so "
                                       "/system/bin/bootanimation 2>/dev/null")
         looked = [w for w in dict.fromkeys(said.split()) if PLACE.fullmatch(w)] or list(boot_check.FILES)
-        there = set((await self._shell(job, "ls " + " ".join(looked) + " 2>/dev/null")).split())
+        # A file kept beside counts as there: a put cut short had just moved it.
+        there = {f.removesuffix(KEPT) for f in (await self._shell(job, "ls " + " ".join(
+            f + end for f in looked for end in ("", KEPT)) + " 2>/dev/null")).split()}
         dark = (await self._shell(job, "getprop ro.boot.theme")).strip() == "1"
         looked = [w for w in looked if dark or not w.endswith("-dark.zip")]
         have = [w for w in looked if w in there]
@@ -322,9 +352,9 @@ class BootLogo:
         for place in places:
             out = await self._shell(job, put_script(place, md5) if job.action == "put" else undo_script(place), timeout=60)
             if "DAR_DONE" not in out:
-                # As it was: what was done before this place is taken back too.
+                # As it was: what was done before this place is taken back too. One that did not fit changed nothing.
                 if job.action == "put":
-                    for p in places:
+                    for p in places[:places.index(place) + ("DAR_FULL" not in out)]:
                         await self._shell(job, undo_script(p))
                 raise Failed("not_written", out.splitlines()[-1] if out else "")
         await self._shell(job, f"rm -f {TEMP}")
@@ -333,14 +363,21 @@ class BootLogo:
         """Restarted, and up again: another boot id, and Android says it is done."""
         ask = "cat /proc/sys/kernel/random/boot_id; getprop sys.boot_completed"
         before = (await self._shell(job, ask)).split()[:1]
-        links = set(self.links(job.panel_id))
+        links, opened = self.links(job), None
         try:
             await self._shell(job, "sync; reboot", timeout=15)
         except Failed:
             pass  # the link went with it
+        job.root = False
         until = time.monotonic() + BACK_WAIT_S
         while time.monotonic() < until:
             await asyncio.sleep(POLL_S)
+            # Its app is back and adb still is not: closed and opened once more, as by hand on the panel.
+            if job.held.works and self.links(job) - links:
+                opened = opened or time.monotonic()
+                if time.monotonic() - opened > AGAIN_WAIT_S:
+                    await job.held.again()
+                    opened = time.monotonic()
             try:
                 await self.adb.run("connect", job.serial, timeout=10)
                 said = (await self._shell(job, ask, timeout=10)).split()
@@ -349,7 +386,7 @@ class BootLogo:
             if len(said) == 2 and len(said[0]) == 36 and said[:1] != before and said[1] == "1":
                 return
         # It may be up with its adb closed: its app came back to this hub.
-        raise Failed("back_no_adb" if set(self.links(job.panel_id)) - links else "not_back")
+        raise Failed("back_no_adb" if self.links(job) - links else "not_back")
 
     async def _check(self, job: Job, places: list[str], data: bytes) -> None:
         for place in places:
