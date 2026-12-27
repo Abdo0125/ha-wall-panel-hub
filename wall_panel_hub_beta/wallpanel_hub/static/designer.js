@@ -1835,23 +1835,174 @@ function ownerLine(p) {
 
 // Whether the panel's boot logo could be ours (boot_check.py): the hub only reads its Android, over adb.
 const bootBox = (p) => el("div", { class: "box" }, el("h3", {}, t("Boot logo")),
-  el("p", { class: "muted" }, t("Whether our logo can take Android's place as the panel starts. This only reads, and changes nothing on the panel.")),
+  el("p", { class: "muted" }, t("Your logo in Android's place as the panel starts. The hub checks first whether this panel allows it.")),
   el("button", { onclick: () => bootSheet(p) }, icon("mdi:magnify-scan"), " ", t("Check the panel")));
 
 async function bootSheet(p) {
-  const addr = el("input", { dir: "ltr", placeholder: "192.168.1.30", value: (await api(`api/panels/${enc(p.id)}/boot`)).body?.address || "" });
+  const path = `api/panels/${enc(p.id)}/boot`;
+  const [now, running] = await Promise.all([api(path), api(`${path}/logo`)]);
+  if (running.ok && running.body.state === "running") return bootWork(p, running.body);
+  const addr = el("input", { dir: "ltr", placeholder: "192.168.1.30", value: now.body?.address || "" });
   const result = el("div", { "aria-live": "polite" });
   const check = el("button", { class: "primary", onclick: async () => {
     check.disabled = true;
     result.replaceChildren(stateLine("var(--accent)", t("Reading… If the panel asks to allow debugging, tap Allow on it.")));
-    const r = await post(`api/panels/${enc(p.id)}/boot`, { address: addr.value });
+    const r = await post(path, { address: addr.value });
     check.disabled = false;
     result.replaceChildren(...(r.ok ? bootResult(p, r.body) : [stateLine("var(--danger)", r.body?.error || String(r.status))]));
+    const other = p.model && r.body?.model && p.model !== r.body.model;
+    const can = r.ok && r.body.build === "open" && !other;
+    check.className = can ? "" : "primary";
+    if (can) result.append(bootLogo(p, r.body, now.body.logo, addr.value));
   } }, t("Check the panel"));
   sheet(el("h3", {}, t("Boot logo of {0}", p.name)),
     el("p", { class: "muted" }, t("The hub reads the panel's Android over adb, and changes nothing. The panel must be on the hub's network, with adb open.")),
     field(t("Panel address"), addr), result,
     el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } }, el("button", { onclick: closeSheet }, t("Close")), check));
+}
+
+const loadPicture = (src) => new Promise((done, fail) => {
+  const img = new Image();
+  img.onload = () => done(img);
+  img.onerror = () => fail(new Error("picture"));
+  img.src = src;
+});
+
+// The logo to put there: Dar Panel's or the installer's own, drawn here for this panel's screen
+// (boot_logo.py). Kept on the hub for the next panel.
+function bootLogo(p, found, kept, address) {
+  const MAX = 1024;
+  const look = { ...kept };
+  const [w, h] = found.screen || [1280, 800];
+  const own = kept.picture;
+  const msg = el("div", { class: "msg", "aria-live": "polite" });
+  const preview = el("canvas", { width: w, height: h, role: "img", "aria-label": t("How it will look"),
+    style: { width: `min(100%, ${Math.round(260 * w / h)}px)`, aspectRatio: `${w} / ${h}`, display: "block", margin: "10px auto", borderRadius: "10px", border: "1px solid var(--line)" } });
+  let img = null;
+  // The picture alone, turned, on its background: no larger than the screen.
+  const drawn = () => {
+    const side = look.turn % 180 !== 0;
+    const [iw, ih] = side ? [img.naturalHeight, img.naturalWidth] : [img.naturalWidth, img.naturalHeight];
+    const k = Math.min(w / iw, h / ih) * look.size / 100;
+    const c = el("canvas", { width: Math.max(16, Math.round(iw * k)), height: Math.max(16, Math.round(ih * k)) });
+    const g = c.getContext("2d");
+    g.fillStyle = look.background;
+    g.fillRect(0, 0, c.width, c.height);
+    g.imageSmoothingQuality = "high";
+    g.translate(c.width / 2, c.height / 2);
+    g.rotate(look.turn * Math.PI / 180);
+    const [dw, dh] = side ? [c.height, c.width] : [c.width, c.height];
+    g.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+    return c;
+  };
+  const draw = () => {
+    if (!img) return;
+    const g = preview.getContext("2d"), c = drawn();
+    g.fillStyle = look.background;
+    g.fillRect(0, 0, w, h);
+    g.drawImage(c, Math.round((w - c.width) / 2), Math.round((h - c.height) / 2));
+  };
+  const show = async () => {
+    try { img = await loadPicture(look.picture || ASSETS + "boot-logo.png"); draw(); }
+    catch { msg.className = "msg error"; msg.textContent = t("This picture could not be opened."); }
+  };
+  const file = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp,image/svg+xml", hidden: true });
+  file.onchange = async () => {
+    const chosen = file.files[0];
+    file.value = "";
+    if (!chosen) return;
+    const url = URL.createObjectURL(chosen);
+    try {
+      const i = await loadPicture(url);
+      const k = Math.min(1, MAX / Math.max(i.naturalWidth, i.naturalHeight));
+      const c = el("canvas", { width: Math.max(16, Math.round(i.naturalWidth * k)), height: Math.max(16, Math.round(i.naturalHeight * k)) });
+      c.getContext("2d").drawImage(i, 0, 0, c.width, c.height);
+      look.picture = c.toDataURL("image/png");
+      msg.textContent = "";
+      which.value = "own";
+      await show();
+    } catch { msg.className = "msg error"; msg.textContent = t("This picture could not be opened."); }
+    finally { URL.revokeObjectURL(url); }
+  };
+  const which = el("select", { onchange: () => {
+    if (which.value === "dar") { look.picture = null; show(); } else if (own) { look.picture = own; show(); } else { which.value = "dar"; file.click(); }
+  } }, el("option", { value: "dar" }, t("Dar Panel's logo")), el("option", { value: "own" }, t("My own logo")));
+  which.value = own ? "own" : "dar";
+  const size = el("input", { type: "range", min: 10, max: 100, step: 5, value: look.size, style: { accentColor: "var(--accent)", padding: 0 }, oninput: () => { look.size = Number(size.value); draw(); } });
+  const back = el("input", { type: "color", value: look.background, style: { width: "72px", height: "40px", padding: "4px" }, oninput: () => { look.background = back.value; draw(); } });
+  const turn = el("select", { onchange: () => { look.turn = Number(turn.value); draw(); } },
+    ...[0, 90, 180, 270].map((d) => el("option", { value: d }, d ? `${d}°` : t("Not turned"))));
+  turn.value = look.turn;
+  const go = async (body) => {
+    const r = await post(`api/panels/${enc(p.id)}/boot/logo`, { address, ...body });
+    if (r.ok) return bootWork(p, r.body);
+    msg.className = "msg error"; msg.textContent = r.body?.error || String(r.status);
+  };
+  const put = el("button", { class: "primary", disabled: !!found.guarded, onclick: () => {
+    if (!img || !confirm(t("The panel restarts once or twice, for a few minutes. Do not cut its power. If it does not start again, only its maker's firmware brings it back. Put the logo on \"{0}\"?", p.name))) return;
+    go({ action: "put", drawn: drawn().toDataURL("image/png"), picture: look.picture, size: look.size, background: look.background, turn: look.turn });
+  } }, found.ours ? t("Change the logo") : t("Put the logo on the panel"));
+  const undo = found.ours ? el("button", { onclick: () => {
+    if (confirm(t("The panel restarts, and its first logo is back. Go on with \"{0}\"?", p.name))) go({ action: "undo" });
+  } }, icon("mdi:undo"), " ", t("Put the first logo back")) : null;
+  show();
+  return el("div", { style: { borderTop: "1px solid var(--line)", marginTop: "14px", paddingTop: "12px" } },
+    el("h4", {}, t("The logo")), preview,
+    field(t("Logo"), el("div", { class: "row", style: { gap: "8px" } }, which, el("button", { onclick: () => file.click() }, icon("mdi:upload"), " ", t("Choose a picture")), file)),
+    field(t("Size"), size), field(t("Background"), back), field(t("Turned"), turn),
+    el("p", { class: "muted" }, t("The maker's first picture, before Android's logo, stays as it is.")),
+    el("div", { class: "row", style: { gap: "8px", flexWrap: "wrap" } }, put, undo), msg);
+}
+
+const BOOT_STEPS = [["connect", () => t("Connect to the panel")], ["read", () => t("Read the panel")], ["open", () => t("Open its files for writing")],
+  ["write", () => t("Write")], ["restart", () => t("Restart the panel")], ["check", () => t("Check the result")]];
+function bootWhy(s) {
+  return {
+    closed: t("The panel is there, but adb is closed on it."),
+    unreachable: t("The hub does not reach this address. Is the panel on, and on the hub's network?"),
+    timeout: t("The panel did not answer in time."),
+    not_allowed: t("The panel did not allow this hub. Check again, and tap Allow on the panel."),
+    no_answer: t("The panel answered, but not as Android does."),
+    other_panel: t("This address is another panel's: {0}.", s.detail || "-"),
+    locked_build: t("It protects its files, so the hub cannot change the logo. The panel's maker can."),
+    guarded: t("Its start-up is locked, or it does not say so: with changed files it might not start again. The hub stopped, and changed nothing."),
+    no_root: t("The panel does not let adb change its files. Nothing was changed."),
+    other_place: t("Its maker keeps the logo in a place the hub does not change. Nothing was changed."),
+    nothing_there: t("The hub's logo is not on this panel."),
+    not_writable: t("Android did not open its files for writing. The logo was not changed."),
+    not_written: t("The logo did not fit, or was not written whole. The hub put back what was there."),
+    not_back: t("The panel did not come back in five minutes. Look at it: if it is on, check it again here."),
+    back_no_adb: t("The panel is up again, but its adb is closed. Look at its logo at the next start, or open adb and check again."),
+    not_kept: t("After the restart the panel does not hold what was written."),
+  }[s.code] || provisionWhy(s);
+}
+
+// The work on the panel, step by step. It goes on when the sheet is closed.
+function bootWork(p, job) {
+  const MARK = { done: ["mdi:check-circle", "var(--ok)"], failed: ["mdi:alert-circle", "var(--danger)"],
+    running: ["mdi:progress-clock", "var(--accent)"], pending: ["mdi:circle-outline", "var(--muted)"] };
+  const list = el("div", { "aria-live": "polite" });
+  const warn = el("p", { class: "muted" }, t("Do not cut the panel's power until this ends."));
+  const foot = el("div", { class: "row", style: { justifyContent: "flex-end", marginTop: "14px", gap: "8px" } });
+  const draw = (j) => {
+    warn.hidden = j.state !== "running";
+    list.replaceChildren(...BOOT_STEPS.map(([key, label]) => {
+      const s = j.steps[key];
+      return el("div", { class: "row", style: { gap: "8px", alignItems: "flex-start", marginTop: "8px", flexWrap: "nowrap" } },
+        icon(MARK[s.state][0], { style: { color: MARK[s.state][1] } }),
+        el("div", {}, label(), s.code ? el("div", { class: "muted" }, bootWhy(s)) : null));
+    }), j.state === "done" ? el("p", {}, el("b", {}, j.action === "put" ? t("The logo is on the panel. It shows each time the panel starts.") : t("The panel's first logo is back."))) : "");
+    foot.replaceChildren(el("button", { onclick: closeSheet }, j.state === "running" ? t("Hide (it goes on)") : t("Close")));
+  };
+  draw(job);
+  sheet(el("h3", {}, t("Boot logo of {0}", p.name)), warn, list, foot);
+  const timer = setInterval(async () => {
+    if (!list.isConnected) return clearInterval(timer);
+    const r = await api(`api/panels/${enc(p.id)}/boot/logo`);
+    if (!r.ok) return clearInterval(timer);
+    draw(r.body);
+    if (r.body.state !== "running") clearInterval(timer);
+  }, 1000);
 }
 
 // What the hub read, in plain words first, then what it rests on.
@@ -1872,6 +2023,7 @@ function bootResult(p, r) {
     [t("Model"), r.model], [t("Android"), r.android], [t("Firmware"), r.firmware], [t("Build type"), r.type],
     [t("Start-up lock"), r.guarded === null ? t("not said") : r.guarded ? t("locked") : t("open")],
     [t("Boot animation file"), r.files.join("\n") || t("not found")],
+    ...(r.ours ? [[t("Logo now"), t("The hub's")]] : []),
   ];
   const facts = el("div", { class: "form" }, ...rows.flatMap(([k, v]) => [el("label", {}, k), el("bdi", { style: { whiteSpace: "pre-line", overflowWrap: "anywhere" } }, v || "-")]));
   const other = p.model && r.model && p.model !== r.model
@@ -1879,7 +2031,7 @@ function bootResult(p, r) {
   if (r.build === "open") {
     return say("var(--ok)", t("This Android is open"), r.guarded
       ? t("Its files can be changed, but its start-up is locked. Unlocking it usually erases the panel.")
-      : t("Its files can be changed, so our logo has a good chance. Only a real try will prove it."), other, facts);
+      : t("Its files can be changed, so our logo has a good chance. Only a real try will prove it."), other, el("details", {}, el("summary", {}, t("Details")), facts));
   }
   if (r.build === "locked") return say("var(--danger)", t("This Android is locked"), t("It protects its files, so the hub cannot change the logo. The panel's maker can."), other, facts);
   return say("var(--muted)", t("Could not tell"), t("The panel did not say which kind of Android it has."), other, facts);

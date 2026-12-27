@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import backup, boot_check, install_link, packages, panel_app, provision, room_menu
+from . import backup, boot_check, boot_logo, install_link, packages, panel_app, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from . import device_setup
@@ -924,9 +924,14 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             raise web.HTTPNotFound()
         return web.json_response({"found": await provisioner.scan()})
 
-    # Whether a panel's boot logo could be ours (boot_check.py): asked by a button, and read only.
+    # A panel's boot logo: whether it could be ours, read only (boot_check.py); then ours put there, or
+    # Android's put back, each by its own button (boot_logo.py).
+    boot_choice = boot_logo.Choice(store.dir)
+    boot_logos = boot_logo.BootLogo(provisioner, lambda pid: gateway.connections.get(pid, ())) if provisioner else None
+
     async def boot_address(request: web.Request):
-        return web.json_response({"address": gateway.address(_panel(request))})
+        pid = _panel(request)
+        return web.json_response({"address": gateway.address(pid), "logo": boot_choice.view(pid)})
 
     async def boot_look(request: web.Request):
         panel = store.panels[_panel(request)]
@@ -941,6 +946,26 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             return web.json_response({"code": e.code, "detail": e.detail[:200]})
         log.info("boot logo check of %s: %s", panel.name, ", ".join(f"{k} {v}" for k, v in found.items()))
         return web.json_response(found)
+
+    async def boot_logo_start(request: web.Request):
+        pid = _panel(request)
+        if boot_logos is None:
+            raise web.HTTPNotFound()
+        body = await _body(request)
+        try:
+            if body.get("action") == "put":
+                boot_choice.keep(pid, body)
+            job = boot_logos.start(pid, store.panels[pid].model, body)
+        except provision.Invalid as e:
+            return _invalid(e)
+        log.info("boot logo of %s: %s, asked from the page", store.panels[pid].name, job.action)
+        return web.json_response(job.view())
+
+    async def boot_logo_job(request: web.Request):
+        job = boot_logos.jobs.get(_panel(request)) if boot_logos else None
+        if job is None:
+            raise web.HTTPNotFound()
+        return web.json_response(job.view())
 
     # App updates (D4): the installer asks, for a panel or for all that need it.
     async def update_panel(request: web.Request):
@@ -1119,6 +1144,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_delete("/api/app/link", close_link)
     app.router.add_get("/api/panels/{pid}/boot", boot_address)
     app.router.add_post("/api/panels/{pid}/boot", boot_look)
+    app.router.add_get("/api/panels/{pid}/boot/logo", boot_logo_job)
+    app.router.add_post("/api/panels/{pid}/boot/logo", boot_logo_start)
     app.router.add_get("/api/provision", provision_status)
     app.router.add_post("/api/provision", provision_start)
     app.router.add_post("/api/provision/scan", provision_scan)

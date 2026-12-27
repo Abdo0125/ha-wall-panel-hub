@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.109.0
+
+Only the add-on changed: it carries the same panel app, 0.115.1.
+
+- Your logo on the panel's boot screen, in Android's place. On a panel's page, Settings, Panel, Boot logo: check the
+  panel, choose Dar Panel's logo (the default) or your own picture, its size, background and turn, see how it will
+  look, then put it on the panel. The panel restarts once or twice. Put the first logo back undoes it.
+- It works on panels whose Android is a maker's open build, with adb open on the hub's network. Nothing is written
+  before you press the button, and never by an update. The maker's own file is kept on the panel. Where the start-up
+  is locked, or does not say, the hub stops before it changes anything.
+- The maker's first picture, shown before Android's logo, stays as it is.
+- Fixed: the check of 0.108.0 could say that the boot animation file was not found when it was there.
+
 ## 0.108.0
 
 Only the add-on changed: it carries the same panel app, 0.115.1.
