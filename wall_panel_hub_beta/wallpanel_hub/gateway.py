@@ -244,6 +244,8 @@ class PanelConnection:
         self.app_subs: set[int] = set()
         # wallpanel/packages/subscribe: the other apps it should have (packages.py).
         self.package_subs: set[int] = set()
+        # wallpanel/place3d/subscribe: the 3D place's file (place3d.py).
+        self.place_subs: set[int] = set()
         # Layout format the panel's app reads, until it says.
         self.schema = SCHEMA
         # Its app takes a device's look from the configuration (looks.py); an older one gets it on the cards.
@@ -992,6 +994,12 @@ class PanelConnection:
         for sub in list(self.package_subs):
             await self.send({"id": sub, "type": "event", "event": event})
 
+    async def push_place3d(self) -> None:
+        place = self.gateway.place3d
+        event = {"place": place.offer() if place else None}
+        for sub in list(self.place_subs):
+            await self.send({"id": sub, "type": "event", "event": event})
+
     async def push_layout(self) -> None:
         layout = self.layout_for_panel()
         for sub in list(self.layout_subs):
@@ -1189,6 +1197,16 @@ class PanelConnection:
                 packages.reported(self.panel_id, pkg, str(msg.get("state")), code if isinstance(code, int) else None,
                                   str(name)[:40] if name else None, str(detail)[:200] if detail else None)
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
+        elif kind == "wallpanel/place3d/subscribe":
+            # The 3D place's file, for a large panel (place3d.py): none where this hub has not the trial.
+            self.place_subs.add(mid)
+            await self.send({"id": mid, "type": "result", "success": True, "result": None})
+            await self.push_place3d()
+        elif kind == "wallpanel/place3d/report":
+            # What the panel measured there, sent by a tap on it.
+            place = self.gateway.place3d
+            kept = place is not None and place.report(self.panel_id, msg.get("text"))
+            await self.send({"id": mid, "type": "result", "success": True, "result": {"kept": kept}})
         elif kind == "wallpanel/config/subscribe":
             self.config_subs.add(mid)
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
@@ -1389,6 +1407,8 @@ class Gateway:
         self.updates = AppUpdates(store)
         # The other apps managed from the add-on (packages.Packages).
         self.packages = None
+        # The 3D place, on trial (place3d.Place3d); None where this hub has it not.
+        self.place3d = None
         # Where apps for the library come from: F-Droid, GitHub (repos.Repos).
         self.repos = None
         # HA's building (catalog.CatalogCache), for panels that add rooms and devices.
@@ -1625,6 +1645,11 @@ class Gateway:
             if panels is None or pid in panels:
                 for conn in list(conns):
                     await conn.push_packages()
+
+    async def notify_place3d(self) -> None:
+        for conns in list(self.connections.values()):
+            for conn in list(conns):
+                await conn.push_place3d()
 
     async def notify_config(self, panel_id: str | None = None) -> None:
         """New effective configuration for one panel, or for all (site change)."""

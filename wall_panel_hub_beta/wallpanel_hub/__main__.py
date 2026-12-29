@@ -5,7 +5,7 @@ import signal
 import aiohttp
 from aiohttp import web
 
-from . import companion, discovery, settings
+from . import companion, discovery, panel_app, settings
 from .airplay import AirPlay
 from .catalog import CatalogCache
 from .catalog import fetch as fetch_catalog
@@ -15,6 +15,7 @@ from .fetch_app import AppFile
 from .gateway import Gateway
 from .install_link import InstallLink
 from .packages import Packages
+from .place3d import Place3d
 from .repos import Repos
 from .provision import Adb, Provisioner
 from .intercom import Intercom
@@ -71,6 +72,10 @@ async def main() -> None:
         # Other apps on the panels (packages.py).
         gateway.packages = Packages(cfg.data_dir, store)
         gateway.packages.changed = gateway.notify_packages
+        # The 3D place, on trial in the Beta (place3d.py).
+        if panel_app.place3d():
+            gateway.place3d = Place3d(cfg.data_dir)
+            gateway.place3d.changed = gateway.notify_place3d
         # F-Droid and GitHub, for the library (repos.py).
         gateway.repos = Repos(cfg.data_dir, store, gateway.packages, session)
         repos_task = asyncio.create_task(gateway.repos.run())

@@ -3872,6 +3872,7 @@ const PROJECT_SECTIONS = () => [
     { id: "display", icon: "mdi:monitor", label: t("Display") },
     { id: "scenes", icon: "mdi:palette-outline", label: t("Scenes") },
     { id: "apps", icon: "mdi:apps", label: t("Apps") },
+    ...(S.overview?.place3d ? [{ id: "place3d", icon: "mdi:cube-outline", label: t("3D place") }] : []),
     { id: "lock", icon: "mdi:lock", label: t("Panel lock") },
     { id: "pins", icon: "mdi:key-variant", label: t("PINs and permissions") }]],
   ["Home Assistant", [
@@ -3904,6 +3905,7 @@ function renderProject(view) {
   if (current === "intercom") return renderIntercom(body);
   if (current === "airplay") return renderAirPlay(body);
   if (current === "apps") { body.append(projectSettingsBox("apps")); return managedApps(body); }
+  if (current === "place3d") return placePage(body);
   body.append(projectSettingsBox(current));
 }
 
@@ -4172,6 +4174,108 @@ function sceneSheet(saved) {
   $("veil").onclick = null;
   draw();
   read(false);
+}
+
+// ---------- the 3D place, on trial (place3d.py, docs/floor-3d-plan.md) ----------
+
+// What is wrong with a place's file, by the hub's code and its values.
+const PLACE_WRONG = {
+  not_zip: () => t("This is not a zip file, or it was cut short. Make the zip again and send it."),
+  locked: () => t("The zip has a password. Make it again without one."),
+  damaged: (f) => t("{0} is damaged inside the zip. Make the zip again.", f),
+  too_large: (n) => t("The file is too large: {0} MB at most.", n),
+  too_large_main: () => t("place.json is too large: 1 MB at most."),
+  too_many: (what, n, most) => t("Too many {0}: {1}, and {2} at most.", PLACE_LISTS()[what] || what, n, most),
+  empty: (what) => t("place.json lists no {0}.", PLACE_LISTS()[what] || what),
+  file_name: (f) => t("\"{0}\" cannot be in the zip: only .webp, .png and .json files, their names in English letters, digits, - and _.", f),
+  in_folder: (f) => t("place.json is inside the folder \"{0}\". Zip what is in the folder, not the folder itself.", f),
+  no_main: () => t("There is no place.json in the zip."),
+  not_json: () => t("place.json cannot be read: a comma or a bracket is missing or one too many."),
+  format: (given, known) => t("place.json is of format {0}, and this add-on reads format {1}.", given, known),
+  id: (where) => t("The id of {0} is missing or not allowed: small English letters, digits, - and _.", where),
+  twice: (what) => t("{0} is there twice.", what),
+  name: (where) => t("The name of {0} is missing or longer than 60 letters.", where),
+  tone: () => t("\"tone\" is not right: \"curve\" is aces or linear, or \"points\" is a list of [light, shown] going up, and \"exposure\" a number."),
+  color: (light) => t("The colour of the light {0} is not written as #ffd9a0.", light),
+  icon: (light) => t("The icon of the light {0} is not a file name.", light),
+  scale: (where) => t("The scale of {0} is not a number above 0.", where),
+  layer: (view, light) => t("In the view {0}, the light {1} has no picture written as it should be.", view, light),
+  point: (view, light) => t("In the view {0}, the point of the light {1} is not two numbers from 0 to 1.", view, light),
+  area: (view, to) => t("In the view {0}, the tap area of {1} is not left, top, right and bottom from 0 to 1.", view, to),
+  unknown_view: (where, view) => t("{0} names the view {1}, which is not in the list of views.", where, view),
+  unknown_light: (view, light) => t("The view {0} names the light {1}, which is not in the list of lights.", view, light),
+  strip: () => t("\"strip\" is not a list of views, each once."),
+  no_picture: (where, f) => t("The picture of {0} is not in the zip: {1}", where, f),
+  not_picture: (f) => t("{0} is not a WebP or a PNG picture.", f),
+  picture_size: (f, size, most) => t("{0} is {1}: a picture is from 16 to {2} pixels a side.", f, size, most),
+  sizes: (f, size, first) => t("{0} is {1}, and the others are {2}: every picture has the same size.", f, size, first),
+};
+const PLACE_LISTS = () => ({ files: t("files"), views: t("views"), lights: t("lights") });
+const placeWrong = (body, status) => {
+  const say = PLACE_WRONG[body?.code];
+  return say ? say(...(body.values || [])) : t("the hub answered {0}", body?.code || status);
+};
+const placeName = (name) => (typeof name === "string" ? name : name?.[LANG] || name?.en || Object.values(name || {})[0] || "");
+
+async function placePage(body) {
+  const r = await api("api/place3d");
+  if (!body.isConnected) return;
+  if (!r.ok) return body.append(el("p", { class: "msg error" }, t("the hub answered {0}", r.status)));
+  const { place, max_size: most, reports } = r.body;
+  const msg = el("div", { class: "msg", role: "status" });
+  const input = el("input", { type: "file", accept: ".zip", hidden: true });
+  const send = (file) => {
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const xhr = new XMLHttpRequest();
+    const fail = (why) => { msg.className = "msg error"; msg.textContent = t("Not added: ") + why; };
+    xhr.open("POST", "api/place3d");
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) { msg.className = "msg"; msg.textContent = t("Sending… {0}%", Math.round(100 * e.loaded / e.total)); }
+    };
+    xhr.upload.onload = () => { msg.textContent = t("Checking the file…"); };
+    xhr.onload = () => {
+      let res = null;
+      try { res = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
+      input.value = "";
+      if (xhr.status !== 200) return fail(placeWrong(res, xhr.status));
+      toast(t("{0} is here: the large panels get it.", placeName(res.name)));
+      render();
+    };
+    xhr.onerror = () => fail(t("the connection was cut"));
+    xhr.send(form);
+  };
+  input.onchange = () => send(input.files[0]);
+  const drop = el("div", {
+    class: "drop", style: { cursor: "pointer" },
+    onclick: (e) => { if (e.target !== input) input.click(); },
+    ondragover: (e) => { e.preventDefault(); drop.classList.add("over"); },
+    ondragleave: () => drop.classList.remove("over"),
+    ondrop: (e) => { e.preventDefault(); drop.classList.remove("over"); send(e.dataTransfer.files[0]); },
+  },
+  el("span", { class: "big" }, icon("mdi:cube-outline")),
+  el("div", { style: { flex: "1", minWidth: "200px" } },
+    el("div", {}, place ? t("Drop another place's file here, or click to choose one: it replaces this one.") : t("Drop the place's file here, or click to choose it: one .zip.")),
+    el("div", { class: "muted", style: { marginTop: "4px" } }, t("Up to {0}. A file with something wrong in it is refused, and the one here stays.", mb(most)))),
+  input);
+  body.append(el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("3D place")),
+    el("p", { class: "muted" }, t("On trial, in the Beta only. A 3D button shows on the Rooms page of 10 and 11 inch panels once a file is here. Its lights are for show: nothing in Home Assistant is switched.")),
+    ...(place ? [el("div", { class: "row", style: { margin: "10px 0" } }, el("b", {}, placeName(place.name)),
+      el("span", { class: "muted" }, t("{0} views, {1} lights, {2}", place.views, place.lights, mb(place.size))),
+      el("span", { class: "spacer" }),
+      el("button", { class: "danger", onclick: async () => {
+        if (!confirm(t("Remove \"{0}\" from the hub and the panels? The file is needed again to put it back.", placeName(place.name)))) return;
+        const gone = await api("api/place3d", { method: "DELETE" });
+        if (gone.ok) render(); else alert(t("the hub answered {0}", gone.status));
+      } }, t("Remove")))] : []),
+    ...(place?.icons_missing ? [el("p", { class: "muted" }, t("{0} lights have no icon in the file: a plain one shows.", place.icons_missing))] : []),
+    drop, msg, el("p", { class: "muted", style: { margin: "10px 0 0" } }, t("The file stays out of the project's backup."))));
+  if (reports.length) {
+    body.append(el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("Speed measured on the panels")),
+      ...reports.map((x) => el("div", {}, el("div", { class: "row" }, el("b", {}, x.panel), el("span", { class: "spacer" })),
+        el("pre", { dir: "ltr", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "13px" } }, x.text)))));
+  }
 }
 
 // ---------- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----------

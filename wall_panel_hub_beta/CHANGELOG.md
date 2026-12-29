@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.112.0
+
+It carries panel app 0.116.0. Update the add-on first, then the panels.
+
+- A trial, in Dar Hub Beta only: a place in 3D on 10 and 11 inch panels, made of ready pictures. Each view is one
+  night picture and one picture per light, which the panel adds up as light is, so brightness and colour change live.
+- Project > 3D place takes the place's file, one zip. It is checked whole first: what is wrong with it is said in plain
+  words, and the file already there stays. It is kept out of the project's backup, and no place comes with the add-on.
+- Once a file is there, a 3D button shows on the Rooms page of the large panels. A touch on a part of the picture goes
+  to the view that faces it, the arrow goes back, and the views are named at the bottom.
+- Each light has a button and a line to it: a touch turns it on or off, a hold opens its brightness and colour. These
+  lights are for show, in the panel's memory: nothing in Home Assistant is read or switched.
+- The panel measures how fast it opens a view, its frames, memory and heat, and sends them to that page at a touch.
+
 ## 0.111.0
 
 Only the add-on changed: it carries the same panel app, 0.115.2.

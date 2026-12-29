@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import adb_hold, backup, boot_check, boot_logo, install_link, packages, panel_app, provision, room_menu
+from . import adb_hold, backup, boot_check, boot_logo, install_link, packages, panel_app, place3d, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from . import device_setup
@@ -229,6 +229,19 @@ def panel_api(store: Store, gateway: Gateway, install: install_link.InstallLink 
 
     app.router.add_get(r"/api/packages/{package:[A-Za-z0-9_.]+}/{name:[A-Za-z0-9_.]+\.apk}", package_file)
 
+    # The 3D place's file (place3d.py): with the panel's key.
+    async def place_file(request: web.Request):
+        key = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        panel = store.authenticate(key) if key else None
+        if panel is None or refused_in_clear(panel, request):
+            raise web.HTTPUnauthorized()
+        found = gateway.place3d.file() if gateway.place3d is not None else None
+        if found is None:
+            raise web.HTTPNotFound()
+        return web.FileResponse(found, headers={"Content-Type": "application/zip", "Cache-Control": "no-store"})
+
+    app.router.add_get("/api/place3d/file", place_file)
+
     app.router.add_get(r"/get/{code:[0-9]{1,8}}", install_page)
     app.router.add_get(r"/get/{code:[0-9]{1,8}}/{name}", install_file)
     return app
@@ -406,6 +419,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             # Which add-on this is (panel_app.channel): the Beta one says so in its page's name.
             "channel": panel_app.channel(),
             "boot_logo": panel_app.boot_logo(),
+            "place3d": gateway.place3d is not None,
             "installer_pin_set": bool(store.get_site().get("installer_pin")),
             # Paired panels with no installer PIN, the project's or their own: anyone at them has every
             # permission, the full lock's release too (docs/audit-9-security.md, item 4).
@@ -986,6 +1000,59 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             await gateway.notify_app(pid)
         return web.json_response({"asked": len(asked)})
 
+    # ---- the 3D place, on trial in the Beta (place3d.py) ----
+
+    def _place() -> place3d.Place3d:
+        if gateway.place3d is None:
+            raise web.HTTPNotFound()
+        return gateway.place3d
+
+    async def get_place(_):
+        pl = _place()
+        return web.json_response({"place": pl.here(), "max_size": place3d.MAX_SIZE, "reports": [
+            {"panel": store.panels[pid].name, "text": text} for pid, text in pl.reports.items() if pid in store.panels]})
+
+    async def upload_place(request: web.Request):
+        """The place's file, streamed to disk; checked there before it takes the place of the one here."""
+        pl = _place()
+        try:
+            reader = await request.multipart()
+        except Exception:
+            raise web.HTTPBadRequest(text="a file is required")
+        work = pl.work_dir()
+        try:
+            part = await reader.next()
+            while part is not None and (part.name != "file" or not part.filename):
+                part = await reader.next()
+            if part is None:
+                raise place3d.Wrong("not_zip")
+            dest, total = work / "upload.zip", 0
+            with open(dest, "wb") as f:
+                while chunk := await part.read_chunk(1 << 20):
+                    total += len(chunk)
+                    if total > place3d.MAX_SIZE:
+                        raise place3d.Wrong("too_large", place3d.MAX_SIZE // 1_000_000)
+                    f.write(chunk)
+            async with place_lock:
+                found = await asyncio.to_thread(pl.take, dest)
+        except place3d.Wrong as e:
+            log.info("the 3D place's file refused: %s", e)
+            return web.json_response({"code": e.code, "values": e.values}, status=422)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, work, True)
+        log.info("the 3D place %s: %s views, %s lights", found["id"], found["views"], found["lights"])
+        await pl.changed()
+        return web.json_response(found)
+
+    async def remove_place(_):
+        pl = _place()
+        async with place_lock:
+            await asyncio.to_thread(pl.remove)
+        await pl.changed()
+        return web.json_response({"place": None})
+
+    place_lock = asyncio.Lock()
+
     # ---- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----
 
     def _packages() -> packages.Packages:
@@ -1149,6 +1216,9 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         app.router.add_post("/api/panels/{pid}/boot", boot_look)
         app.router.add_get("/api/panels/{pid}/boot/logo", boot_logo_job)
         app.router.add_post("/api/panels/{pid}/boot/logo", boot_logo_start)
+    app.router.add_get("/api/place3d", get_place)
+    app.router.add_post("/api/place3d", upload_place)
+    app.router.add_delete("/api/place3d", remove_place)
     app.router.add_get("/api/provision", provision_status)
     app.router.add_post("/api/provision", provision_start)
     app.router.add_post("/api/provision/scan", provision_scan)

@@ -52,6 +52,11 @@ def boot_logo() -> bool:
     return channel() == "beta"
 
 
+def place3d() -> bool:
+    """Whether this add-on has the 3D place (place3d.py): a trial, in the Beta only."""
+    return channel() == "beta"
+
+
 def tag(addon_version: str, name: str | None = None) -> str:
     """The release of [addon_version] in [name]'s channel (this add-on's by default)."""
     return f"{'beta-' if (name or channel()) == 'beta' else ''}v{addon_version}"
