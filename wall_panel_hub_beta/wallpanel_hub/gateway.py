@@ -40,7 +40,7 @@ import aiohttp
 from aiohttp import WSMsgType, web
 
 from .airplay import AirPlayInvalid
-from . import packages
+from . import packages, place3d_set
 from .packages import ABI as APK_ABI
 from .app_updates import AppUpdates
 from .intercom import DOMAIN, IntercomInvalid, cameras_of, networks
@@ -140,6 +140,8 @@ SLOW = {
     "wallpanel/scenes/run",
 }
 MAX_SLOW = 8
+# The app's kind on a screen of 600 dp and more: the panels that show the 3D place.
+LARGE = "android_11"
 
 # Targets that would reach entities beyond the ones listed.
 WIDE_TARGETS = ("area_id", "device_id", "floor_id", "label_id")
@@ -313,12 +315,18 @@ class PanelConnection:
         """The devices the panel commands: its own ([allowed]), and those of the Home Assistant groups
         of lights, covers or speakers among them, which the group's card shows one by one. Only while the group
         is on the panel; a group inside a group is one device of it. Nothing else opens with it: what
-        an edit or a camera may name stays [allowed]."""
-        allowed = self.allowed
-        read = allowed, self.groups
+        an edit or a camera may name stays [allowed]. With them, the lights of the 3D place."""
+        allowed, place = self.allowed, self.place_lights()
+        read = allowed, self.groups, place
         if self._controlled is None or self._controlled[0] != read:
-            self._controlled = read, allowed.union(*(m for g, m in self.groups.items() if g in allowed))
+            own = allowed | place
+            self._controlled = read, own.union(*(m for g, m in self.groups.items() if g in own))
         return self._controlled[1]
+
+    def place_lights(self) -> frozenset[str]:
+        """The lights the installer linked in the 3D place, once it is real: every large panel shows it."""
+        place, panel = self.gateway.place3d, self.gateway.store.panels.get(self.panel_id)
+        return place.lights() if place is not None and panel is not None and panel.type == LARGE else frozenset()
 
     def learn(self, event: dict) -> None:
         """Which devices each group has now, from a subscribe_entities event of Home Assistant's."""
@@ -448,6 +456,30 @@ class PanelConnection:
         await self.send({"id": mid, "type": "result", "success": True, "result": result})
         if kind != "wallpanel/project/get":
             await self.gateway.notify_config()
+
+    async def place_set(self, mid, msg: dict) -> None:
+        """The 3D place's icons and strip, set on a panel (project permission): the same for every panel. Which light
+        of Home Assistant's a drawn one is, and whether they are real, is set on the add-on's page only."""
+        try:
+            project_settings.allowed(self.gateway.store, self.panel_id, msg.get("pin"))
+            place = self.gateway.place3d
+            doc = place.doc() if place is not None else None
+            if doc is None:
+                await self.send(_error(mid, "not_found", "there is no 3D place"))
+                return
+            what = msg.get("changes")
+            if isinstance(what, dict) and not set(what) <= {"icons", "strip"}:
+                raise project_settings.Refused("the lights are linked on the add-on's page")
+            place.set.change(doc, what)
+        except project_settings.Refused as e:
+            log.warning("panel %s: the 3D place's settings refused: %s", self.panel_id, e)
+            await self.send(_error(mid, "forbidden", str(e)))
+            return
+        except place3d_set.Invalid as e:
+            await self.send(_error(mid, "invalid_config", str(e)))
+            return
+        await self.send({"id": mid, "type": "result", "success": True, "result": None})
+        await place.changed()
 
     async def panel_settings(self, mid, kind: str, msg: dict) -> None:
         store = self.gateway.store
@@ -996,7 +1028,8 @@ class PanelConnection:
 
     async def push_place3d(self) -> None:
         place = self.gateway.place3d
-        event = {"place": place.offer() if place else None}
+        offer = place.offer() if place else None
+        event = {"place": offer, **({"set": place.shown()} if offer else {})}
         for sub in list(self.place_subs):
             await self.send({"id": sub, "type": "event", "event": event})
 
@@ -1202,6 +1235,8 @@ class PanelConnection:
             self.place_subs.add(mid)
             await self.send({"id": mid, "type": "result", "success": True, "result": None})
             await self.push_place3d()
+        elif kind == "wallpanel/place3d/set":
+            await self.place_set(mid, msg)
         elif kind == "wallpanel/place3d/report":
             # What the panel measured there, sent by a tap on it.
             place = self.gateway.place3d

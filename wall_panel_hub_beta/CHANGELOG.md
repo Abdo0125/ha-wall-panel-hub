@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.113.0
+
+It carries panel app 0.117.0. Update the add-on first, then the panels.
+
+- A large file from the add-on's page arrives now: Home Assistant refuses a request over 16 MB, so the page sends it in
+  parts, and sends again a part whose connection was cut. For the 3D place's file, and for the apps of Project > Apps.
+- The 3D place, on trial in Dar Hub Beta only:
+  - Its lights can be real ones. On Project > 3D place you link each drawn light to a light of Home Assistant's, and one
+    switch turns the whole place from trial to real. Nothing is linked by itself, and only lights can be: no switch, lock,
+    door or cover. Several drawn lights linked to one real light become one icon with one state.
+  - Once real, every 10 and 11 inch panel shows the linked lights as Home Assistant says they are and controls them, with
+    or without a card of them. A light that does not answer is faint with a mark, never shown as off, and one not linked
+    says so. A touch and a hold do what they do on the light's card.
+  - The icons are yours: drag one to a free spot and its line still points at its light, and give it another name, another
+    3D picture or a Home Assistant icon, in one view or in all. One touch puts them back in their automatic places.
+  - You choose which places are in the bottom strip, and their order.
+  - Icons and strip are changed on the add-on's page, or on the panel itself (the pencil inside the place) by one with
+    the project permission. All of it is in the project's backup, and a newer file of the same place keeps it.
+  - The 3D button is on the dashboard too, beside its name.
+
 ## 0.112.0
 
 It carries panel app 0.116.0. Update the add-on first, then the panels.

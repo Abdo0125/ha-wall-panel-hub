@@ -49,6 +49,37 @@ async function putSettings(path, changes, had, reload) {
 const refused = (r) => r.status !== 409;
 const post = (path, body) => api(path, { method: "POST", body: JSON.stringify(body || {}) });
 
+// [files] to the hub in parts (uploads.py), as Home Assistant refuses a request over 16 MiB: the upload's id, to
+// say then what it is. [progress] hears the share sent. A part whose connection was cut is sent again.
+async function sendParts(files, progress) {
+  const begun = await post("api/uploads");
+  if (!begun.ok) throw new Error(t("the hub answered {0}", begun.status));
+  const { id, part } = begun.body;
+  const all = files.reduce((n, f) => n + f.size, 0) || 1;
+  let done = 0;
+  const send = (url, data) => new Promise((answer) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (e) => progress(Math.min(1, (done + e.loaded) / all));
+    xhr.onload = () => { let body = null; try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ } answer({ status: xhr.status, body }); };
+    xhr.onerror = () => answer({ status: 0 });
+    xhr.send(data);
+  });
+  for (const [n, file] of files.entries()) {
+    for (let at = 0; at === 0 || at < file.size; at += part) {
+      const data = file.slice(at, at + part);
+      let r = { status: 0 };
+      for (let tries = 0; tries < 4 && !r.status; tries++) {
+        if (tries) await new Promise((go) => setTimeout(go, tries * 1000));
+        r = await send(`api/uploads/${id}/${n}?at=${at}`, data);
+      }
+      if (r.status !== 200) throw new Error(r.status ? r.body?.error || t("the hub answered {0}", r.status) : t("the connection was cut"));
+      done += data.size;
+    }
+  }
+  return id;
+}
+
 let toastTimer;
 // [action]: a button in it, [name, what it does] (Undo); it stays longer then.
 function toast(text, action) {
@@ -3491,7 +3522,7 @@ function menuSection(body, p) {
           const to = i + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
           if (to === i || to < 0 || to >= ids.length) return;
           e.preventDefault();
-          setRooms(moved(ids, i, to));
+          setRooms(movedTo(ids, i, to));
           box.querySelectorAll(".mng")[to]?.focus();
         } }, icon("mdi:drag-vertical")),
       el("button", { class: "mnk", "aria-expanded": String(choosing === r.id), "aria-label": t("Icon of {0}", r.title), onclick: () => { choosing = choosing === r.id ? null : r.id; draw(); } },
@@ -3536,44 +3567,48 @@ function menuSection(body, p) {
         p.menu && p.screen ? el("div", { class: "box" }, el("div", { class: "mnh" }, el("h3", {}, t("As it looks on the panel"))), menuPreview(p, shown)) : null),
     ].filter(Boolean));
   };
-  const moved = (ids, from, to) => { const out = [...ids]; out.splice(to, 0, out.splice(from, 1)[0]); return out; };
-  // The row follows the finger, the others make room; the order is saved when it lifts.
   const drag = (e, from) => {
-    if (e.button) return;
-    e.preventDefault();
     if (choosing) { choosing = null; draw(); }
-    const rows = [...box.querySelectorAll(".mnr")];
-    const tops = rows.map((r) => r.offsetTop);
-    const held = rows[from], y0 = e.clientY;
-    let to = from;
-    held.classList.add("held");
-    box.dataset.busy = "1";
-    const move = (ev) => {
-      const dy = Math.max(tops[0] - tops[from], Math.min(tops.at(-1) - tops[from], ev.clientY - y0));
-      held.style.transform = `translateY(${dy}px)`;
-      const at = tops[from] + dy;
-      to = tops.reduce((best, top, i) => (Math.abs(top - at) < Math.abs(tops[best] - at) ? i : best), 0);
-      rows.forEach((r, i) => {
-        if (i === from) return;
-        const slot = i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i;
-        r.style.transform = `translateY(${tops[slot] - tops[i]}px)`;
-      });
-    };
-    const end = (ev) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      delete box.dataset.busy;
-      if (to !== from && ev.type === "pointerup") setRooms(moved(S.configs[pid].effective.menu_rooms, from, to));
-      else draw();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    dragRows(e, box, from, (to) => (to === from ? draw() : setRooms(movedTo(S.configs[pid].effective.menu_rooms, from, to))));
   };
   // A change on the panel shows here too.
   box.redraw = draw;
   draw();
+}
+
+const movedTo = (ids, from, to) => { const out = [...ids]; out.splice(to, 0, out.splice(from, 1)[0]); return out; };
+// A list's row (.mnr of [box]) follows the finger from [from], the others make room; [done] hears its new
+// place when it lifts, or its own when it was let go.
+function dragRows(e, box, from, done) {
+  if (e.button) return;
+  e.preventDefault();
+  const rows = [...box.querySelectorAll(".mnr")];
+  const tops = rows.map((r) => r.offsetTop);
+  const held = rows[from], y0 = e.clientY;
+  let to = from;
+  held.classList.add("held");
+  box.dataset.busy = "1";
+  const move = (ev) => {
+    const dy = Math.max(tops[0] - tops[from], Math.min(tops.at(-1) - tops[from], ev.clientY - y0));
+    held.style.transform = `translateY(${dy}px)`;
+    const at = tops[from] + dy;
+    to = tops.reduce((best, top, i) => (Math.abs(top - at) < Math.abs(tops[best] - at) ? i : best), 0);
+    rows.forEach((r, i) => {
+      if (i === from) return;
+      const slot = i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i;
+      r.style.transform = `translateY(${tops[slot] - tops[i]}px)`;
+    });
+  };
+  const end = (ev) => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+    delete box.dataset.busy;
+    done(ev.type === "pointerup" ? to : from);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", end);
+  window.addEventListener("pointercancel", end);
 }
 
 const roomCount = (n) => (n === 1 ? t("1 room") : t("{0} rooms", n));
@@ -4217,34 +4252,52 @@ const placeWrong = (body, status) => {
 };
 const placeName = (name) => (typeof name === "string" ? name : name?.[LANG] || name?.en || Object.values(name || {})[0] || "");
 
+// What is chosen on the page: the view, its icon, and whether a name or a picture goes to every view.
+let placeAt = { view: null, light: null, everywhere: false };
+
 async function placePage(body) {
-  const r = await api("api/place3d");
+  const [r] = await Promise.all([api("api/place3d"), S.catalog ? null : loadCatalog()]);
   if (!body.isConnected) return;
   if (!r.ok) return body.append(el("p", { class: "msg error" }, t("the hub answered {0}", r.status)));
-  const { place, max_size: most, reports } = r.body;
+  const { place, doc, reports } = r.body;
+  let set = r.body.set;
+  body.append(placeFileBox(r.body));
+  if (doc) {
+    const boxes = [placeLinks, placeIcons, placeStrip].map((draw) => [draw, el("div", { class: "box" })]);
+    const redraw = () => { for (const [draw, box] of boxes) if (!box.dataset.busy) box.replaceChildren(...draw({ place, doc, set, save, redraw, box }).filter(Boolean)); };
+    // Each change is saved as it is made, and goes to the panels at once.
+    const save = async (changes) => {
+      const saved = await put("api/place3d", changes);
+      if (saved.ok) set = saved.body.set; else alert(t("Not saved: ") + (saved.body?.error || saved.status));
+      redraw();
+    };
+    redraw();
+    body.append(...boxes.map(([, box]) => box));
+  }
+  if (reports.length) {
+    body.append(el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("Speed measured on the panels")),
+      ...reports.map((x) => el("div", {}, el("div", { class: "row" }, el("b", {}, x.panel), el("span", { class: "spacer" })),
+        el("pre", { dir: "ltr", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "13px" } }, x.text)))));
+  }
+}
+
+function placeFileBox({ place, max_size: most }) {
   const msg = el("div", { class: "msg", role: "status" });
   const input = el("input", { type: "file", accept: ".zip", hidden: true });
-  const send = (file) => {
+  const send = async (file) => {
     if (!file) return;
-    const form = new FormData();
-    form.append("file", file, file.name);
-    const xhr = new XMLHttpRequest();
-    const fail = (why) => { msg.className = "msg error"; msg.textContent = t("Not added: ") + why; };
-    xhr.open("POST", "api/place3d");
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) { msg.className = "msg"; msg.textContent = t("Sending… {0}%", Math.round(100 * e.loaded / e.total)); }
-    };
-    xhr.upload.onload = () => { msg.textContent = t("Checking the file…"); };
-    xhr.onload = () => {
-      let res = null;
-      try { res = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
-      input.value = "";
-      if (xhr.status !== 200) return fail(placeWrong(res, xhr.status));
-      toast(t("{0} is here: the large panels get it.", placeName(res.name)));
-      render();
-    };
-    xhr.onerror = () => fail(t("the connection was cut"));
-    xhr.send(form);
+    const fail = (why) => { input.value = ""; msg.className = "msg error"; msg.textContent = t("Not added: ") + why; };
+    if (file.size > most) return fail(PLACE_WRONG.too_large(Math.floor(most / 1e6)));
+    msg.className = "msg";
+    let upload;
+    try {
+      upload = await sendParts([file], (share) => { msg.textContent = t("Sending… {0}%", Math.round(100 * share)); });
+    } catch (e) { return fail(e.message); }
+    msg.textContent = t("Checking the file…");
+    const r = await post("api/place3d", { upload });
+    if (!r.ok) return fail(placeWrong(r.body, r.status));
+    toast(t("{0} is here: the large panels get it.", placeName(r.body.name)));
+    render();
   };
   input.onchange = () => send(input.files[0]);
   const drop = el("div", {
@@ -4259,8 +4312,8 @@ async function placePage(body) {
     el("div", {}, place ? t("Drop another place's file here, or click to choose one: it replaces this one.") : t("Drop the place's file here, or click to choose it: one .zip.")),
     el("div", { class: "muted", style: { marginTop: "4px" } }, t("Up to {0}. A file with something wrong in it is refused, and the one here stays.", mb(most)))),
   input);
-  body.append(el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("3D place")),
-    el("p", { class: "muted" }, t("On trial, in the Beta only. A 3D button shows on the Rooms page of 10 and 11 inch panels once a file is here. Its lights are for show: nothing in Home Assistant is switched.")),
+  return el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("3D place")),
+    el("p", { class: "muted" }, t("On trial, in the Beta only. A 3D button shows on the dashboard and on the Rooms page of 10 and 11 inch panels once a file is here.")),
     ...(place ? [el("div", { class: "row", style: { margin: "10px 0" } }, el("b", {}, placeName(place.name)),
       el("span", { class: "muted" }, t("{0} views, {1} lights, {2}", place.views, place.lights, mb(place.size))),
       el("span", { class: "spacer" }),
@@ -4270,12 +4323,220 @@ async function placePage(body) {
         if (gone.ok) render(); else alert(t("the hub answered {0}", gone.status));
       } }, t("Remove")))] : []),
     ...(place?.icons_missing ? [el("p", { class: "muted" }, t("{0} lights have no icon in the file: a plain one shows.", place.icons_missing))] : []),
-    drop, msg, el("p", { class: "muted", style: { margin: "10px 0 0" } }, t("The file stays out of the project's backup."))));
-  if (reports.length) {
-    body.append(el("div", { class: "box" }, el("h3", { style: { marginTop: "0" } }, t("Speed measured on the panels")),
-      ...reports.map((x) => el("div", {}, el("div", { class: "row" }, el("b", {}, x.panel), el("span", { class: "spacer" })),
-        el("pre", { dir: "ltr", style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: "13px" } }, x.text)))));
+    drop, msg, el("p", { class: "muted", style: { margin: "10px 0 0" } },
+      t("The file stays out of the project's backup. The links, the icons and the strip are in it, and a newer file of the same place keeps them.")));
+}
+
+const placePicture = (place, name) => `api/place3d/picture?sum=${place.sha256.slice(0, 16)}&name=${enc(name)}`;
+// A drawn light's icon: the one chosen for it in this view, else its own in the file, else a plain one.
+function placeArt(place, light, own, size) {
+  const fits = { width: size, height: size, objectFit: "contain", flex: "none" };
+  const mdi = (name) => icon(name, { style: { fontSize: `calc(${size} * .8)`, width: size, textAlign: "center", flex: "none" } });
+  if (own?.picture) return anyPicture(own.picture, size) || mdi("mdi:lightbulb");
+  if (own?.icon) return mdi(validIcon(own.icon) ? own.icon : "mdi:lightbulb");
+  if (!light.icon) return mdi("mdi:lightbulb");
+  const img = el("img", { src: placePicture(place, light.icon), alt: "", draggable: "false", style: fits });
+  img.onerror = () => img.replaceWith(mdi("mdi:lightbulb"));
+  return img;
+}
+// The lights that switch together, as they are linked to one: each group once, by its first light in the file.
+function placeGroups(doc, links) {
+  const groups = new Map();
+  for (const light of doc.lights) {
+    const key = links[light.id] || "#" + light.id;
+    groups.set(key, [...(groups.get(key) || []), light]);
   }
+  return [...groups.values()];
+}
+
+// ---- which light of Home Assistant's each drawn light is ----
+
+function placeLinks({ place, doc, set, save }) {
+  const groups = placeGroups(doc, set.links);
+  const linked = Object.keys(set.links).length;
+  const row = (light) => {
+    const entity = set.links[light.id];
+    const found = entity && S.catalog && entities()[entity];
+    const others = (groups.find((g) => g.includes(light)) || []).filter((x) => x !== light);
+    return el("div", { class: "scenerow" }, placeArt(place, light, null, "34px"),
+      el("div", { class: "grow" }, el("b", {}, placeName(light.name)), " ", el("code", { class: "muted", dir: "ltr" }, light.id),
+        entity && !S.catalog ? el("div", { class: "muted" }, el("bdi", { dir: "ltr" }, entity))
+          : entity ? el("div", { class: found ? "muted" : "bad" }, !found ? t("{0} is no longer in Home Assistant", entity) : [device(entity).name, ...(device(entity).area ? [" · ", areaNameOf(device(entity).area)] : [])]) : el("div", { class: "muted" }, t("Not linked")),
+        others.length ? el("div", { class: "muted" }, icon("mdi:link-variant"), " ", t("One icon with {0}", others.map((x) => placeName(x.name)).join(t(", ")))) : null),
+      el("button", { onclick: () => lightSheet(doc, set, light, (id) => save({ links: { [light.id]: id } })) }, entity ? t("Change") : t("Link a light")),
+      entity ? el("button", { class: "iconbtn", title: t("Unlink {0}", placeName(light.name)), "aria-label": t("Unlink {0}", placeName(light.name)), onclick: () => save({ links: { [light.id]: null } }) }, icon("mdi:link-variant-off")) : null);
+  };
+  return [
+    el("h3", { style: { marginTop: "0" } }, t("Real lights")),
+    optionRow(t("Switch the real lights"), set.real ? t("The place shows each linked light as Home Assistant says it is, and a touch switches it.") : t("On trial: the lights in the picture are for show, and nothing in Home Assistant is switched."),
+      toggle(set.real, (real) => {
+        if (real && !confirm(t("From now on the picture switches the real lights linked here ({0}), on every 10 and 11 inch panel. Turn it on?", linked))) return;
+        save({ real });
+      })),
+    el("div", { class: "alert" }, icon("mdi:information-outline"), el("div", { class: "tx" },
+      t("Every 10 and 11 inch panel shows the place, so each of them controls every light linked here, even with no card of it."))),
+    ...doc.lights.map(row),
+    el("p", { class: "muted" }, t("You make every link: none is guessed. Link several drawn lights to one real light and they become one icon with one state.")),
+    el("p", { class: "muted" }, t("Lights only. A light on a switch or a relay: first show it as a light in Home Assistant (the switch's settings > Show as > Light), then link that light.")),
+  ];
+}
+
+function lightSheet(doc, set, light, onPick) {
+  const search = el("input", { placeholder: t("Search by name or room"), oninput: () => draw() });
+  const list = el("ul", { class: "picklist" });
+  const drawnBy = (id) => doc.lights.filter((x) => x !== light && set.links[x.id] === id).map((x) => placeName(x.name));
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = (S.catalog?.entities || []).filter((e) => e.entity_id.startsWith("light.")).map((e) => ({ ...device(e.entity_id), room: areaNameOf(e.area_id) }))
+      .filter((d) => !q || [d.name, d.room, d.id].some((x) => x.toLowerCase().includes(q)))
+      .sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name));
+    list.replaceChildren(...(shown.length ? shown.slice(0, 300).map((d) => el("li", { class: set.links[light.id] === d.id ? "on" : "", onclick: () => { closeSheet(); onPick(d.id); } },
+      icon(d.icon || "mdi:lightbulb"), el("div", { class: "grow" }, d.name, el("div", { class: "muted small" }, el("bdi", { dir: "ltr" }, d.id)),
+        drawnBy(d.id).length ? el("div", { class: "muted small" }, icon("mdi:link-variant"), " ", t("One icon with {0}", drawnBy(d.id).join(t(", ")))) : null),
+      el("span", { class: "muted" }, d.room))) : [el("p", { class: "muted" }, S.catalog ? t("No light found.") : S.catalogError || t("Home Assistant does not answer."))]));
+  };
+  sheet(el("h3", {}, t("Which real light is \"{0}\"?", placeName(light.name))), search, list,
+    el("div", { class: "row", style: { marginTop: "12px" } }, el("span", { class: "spacer" }), el("button", { onclick: closeSheet }, t("Cancel"))));
+  draw();
+  search.focus();
+}
+
+// ---- the icons of each view ----
+
+// The buttons' places on a 1280 dp panel on its side, as the panel gives them (place3d/PlaceGeometry.kt): half at
+// each side by where the lights are seen, and one moved where it was put, the others as they were. Each: its middle, and its lights' points.
+function placeButtons(view, groups, icons, height) {
+  const bar = 64, strip = 72, width = 1280;
+  const all = groups.map((lights) => {
+    const points = lights.map((l) => view.points?.[l.id]).filter(Boolean);
+    return { light: lights[0], lights, points, at: icons[lights[0].id]?.at };
+  });
+  const seen = all.filter((b) => b.points.length).sort((a, b) => a.points[0][0] - b.points[0][0]);
+  const half = Math.ceil(seen.length / 2), along = (a, b) => a.points[0][1] - b.points[0][1];
+  const sides = [seen.slice(0, half).sort(along), seen.slice(half).sort(along)];
+  for (const b of all) if (!b.points.length) (sides[0].length <= sides[1].length ? sides[0] : sides[1]).push(b);
+  const cell = Math.min(88, (height - bar - strip) / Math.max(sides[0].length, sides[1].length, 1));
+  sides.forEach((side, s) => side.forEach((b, n) => { b.x = s ? width - 52 : 52; b.y = bar + (height - bar - strip - side.length * cell) / 2 + n * cell + 33; }));
+  for (const b of all) if (b.at) { b.x = Math.max(52, Math.min(width - 52, b.at[0] * width)); b.y = Math.max(bar + 27, Math.min(height - strip - 45, b.at[1] * height)); }
+  return all;
+}
+// The line from a button to its light, as the panel's: straight on, one bend, then on a slant.
+function placeLine(b, [px, py], height) {
+  const to = [px * 1280, py * height], edge = 31;
+  const across = Math.abs(to[0] - b.x) > edge;
+  const k = across ? 0 : 1, from = [b.x, b.y];
+  if (!across && Math.abs(to[1] - b.y) <= edge) return "";
+  const way = to[k] >= from[k] ? 1 : -1;
+  // Under the button is its name.
+  from[k] += way * (!across && way > 0 ? edge + 18 : edge);
+  const run = Math.max(0, way * (to[k] - from[k]));
+  const bend = [...from];
+  bend[k] = from[k] + way * Math.max(Math.min(26, run), run - Math.abs(to[1 - k] - from[1 - k]));
+  return [from, bend, to].map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ");
+}
+
+function placeIcons({ place, doc, set, save, redraw, box }) {
+  const view = doc.views.find((v) => v.id === placeAt.view) || doc.views.find((v) => v.id === doc.start) || doc.views[0];
+  const icons = set.icons[view.id] || {};
+  const height = 1280 * place.picture[1] / place.picture[0];
+  const buttons = placeButtons(view, placeGroups(doc, set.links), icons, height);
+  const chosen = buttons.find((b) => b.light.id === placeAt.light);
+  const name = (b) => icons[b.light.id]?.name || placeName(b.light.name);
+  const change = (fields, everywhere) => save({ icons: (everywhere ? doc.views : [view]).map((v) => ({ view: v.id, light: chosen.light.id, ...fields })) });
+  const lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  lines.setAttribute("viewBox", `0 0 1280 ${height}`);
+  const drawLines = () => {
+    lines.replaceChildren(...buttons.flatMap((b) => b.points.flatMap((p) => {
+      const line = document.createElementNS(lines.namespaceURI, "polyline"), dot = document.createElementNS(lines.namespaceURI, "circle");
+      line.setAttribute("points", placeLine(b, p, height));
+      dot.setAttribute("cx", p[0] * 1280); dot.setAttribute("cy", p[1] * height); dot.setAttribute("r", 5);
+      return [line, dot];
+    })));
+  };
+  const put = (node, b) => { node.style.left = b.x / 12.8 + "%"; node.style.top = 100 * b.y / height + "%"; };
+  const stage = el("div", { class: "p3s", dir: "ltr", style: { aspectRatio: `${place.picture[0]} / ${place.picture[1]}` } },
+    [view.night, ...Object.values(view.layers || {}).map((l) => l.file)].map((f, i) => el("img", { src: placePicture(place, f), alt: "", draggable: "false", class: i ? "lit" : "" })), lines);
+  // A finger or the mouse moves an icon; let go, it stays there. A touch alone chooses it.
+  const drag = (e, node, b) => {
+    if (e.button) return;
+    e.preventDefault();
+    const area = stage.getBoundingClientRect(), from = [e.clientX, e.clientY], was = [b.x, b.y];
+    let moved = false;
+    node.setPointerCapture(e.pointerId);
+    box.dataset.busy = "1";
+    node.onpointermove = (ev) => {
+      const dx = ev.clientX - from[0], dy = ev.clientY - from[1];
+      if (!moved && Math.hypot(dx, dy) < 6) return;
+      moved = true;
+      b.x = Math.max(52, Math.min(1280 - 52, was[0] + dx * 1280 / area.width));
+      b.y = Math.max(64 + 27, Math.min(height - 72 - 45, was[1] + dy * height / area.height));
+      put(node, b);
+      drawLines();
+    };
+    node.onpointerup = node.onpointercancel = (ev) => {
+      node.onpointermove = node.onpointerup = node.onpointercancel = null;
+      delete box.dataset.busy;
+      placeAt = { ...placeAt, view: view.id, light: b.light.id };
+      if (moved && ev.type === "pointerup") save({ icons: [{ view: view.id, light: b.light.id, at: [b.x / 1280, b.y / height] }] });
+      else redraw();
+    };
+  };
+  for (const b of buttons) {
+    const node = el("button", { type: "button", class: "p3b" + (b === chosen ? " on" : ""), title: name(b), "aria-label": t("Icon of {0}", name(b)), onpointerdown: (e) => drag(e, node, b),
+      onclick: (e) => { if (!e.detail) { placeAt = { ...placeAt, view: view.id, light: b.light.id }; redraw(); } } },
+    el("i", {}, placeArt(place, b.light, icons[b.light.id], "72%")), el("span", {}, name(b)));
+    put(node, b);
+    stage.append(node);
+  }
+  drawLines();
+  const own = chosen && icons[chosen.light.id];
+  const pictures = () => picturePicker("light", null, own?.picture, (picture) => change({ picture }, placeAt.everywhere), "", [t("Home Assistant icons"), "mdi:home-assistant", mdis]);
+  const mdis = () => iconPicker(own?.icon, (i) => change({ icon: i }, placeAt.everywhere), "", [t("3D"), "mdi:cube-outline", pictures]);
+  const named = chosen && el("input", { value: own?.name || "", maxlength: 60, placeholder: placeName(chosen.light.name),
+    onchange: () => change({ name: named.value.trim() || null }, placeAt.everywhere) });
+  const placed = buttons.filter((b) => b.at);
+  return [
+    el("div", { class: "row" }, el("h3", { style: { margin: "0" } }, t("Icons in each view")), el("span", { class: "spacer" }),
+      placed.length ? el("button", { onclick: () => save({ icons: placed.map((b) => ({ view: view.id, light: b.light.id, at: null })) }) }, icon("mdi:restore"), t("Automatic places in this view")) : null),
+    el("p", { class: "muted" }, t("Drag an icon to a free spot: its line still points at its light. Tap one for its name and picture.")),
+    chips(doc.views.map((v) => [v.id, placeName(v.name)]), view.id, (id) => { placeAt = { ...placeAt, view: id }; redraw(); }),
+    stage,
+    chosen ? el("div", { class: "p3e" },
+      el("div", { class: "row" }, placeArt(place, chosen.light, own, "44px"), el("b", {}, name(chosen)),
+        chosen.lights.length > 1 ? el("span", { class: "muted" }, t("One icon for {0}", chosen.lights.map((l) => placeName(l.name)).join(t(", ")))) : null),
+      field(t("Name on the panel"), named),
+      field(t("Icon"), el("div", { class: "chips" },
+        el("span", { class: "chip" + (own?.picture ? " on" : ""), onclick: pictures }, icon("mdi:cube-outline"), t("3D")),
+        el("span", { class: "chip" + (own?.icon ? " on" : ""), onclick: mdis }, icon("mdi:home-assistant"), t("Home Assistant icons")),
+        own?.picture || own?.icon ? el("span", { class: "chip", onclick: () => change({ picture: null, icon: null }, placeAt.everywhere) }, icon("mdi:restore"), t("As in the file")) : null)),
+      optionRow(t("Name and icon in every view"), t("Off: in this view alone. Its place is always this view's."), toggle(placeAt.everywhere, (on) => { placeAt = { ...placeAt, everywhere: on }; redraw(); })),
+      own?.at ? el("button", { onclick: () => change({ at: null }) }, icon("mdi:restore"), t("Automatic place")) : null) : null,
+  ];
+}
+
+// ---- the views named at the bottom ----
+
+function placeStrip({ doc, set, save, redraw, box }) {
+  const all = doc.views.map((v) => v.id);
+  const now = set.strip || (doc.strip?.length ? doc.strip : all);
+  const name = (id) => placeName(doc.views.find((v) => v.id === id).name);
+  const left = all.filter((id) => !now.includes(id));
+  return [
+    el("div", { class: "row" }, el("h3", { style: { margin: "0" } }, t("Places in the bottom strip")), el("span", { class: "spacer" }),
+      set.strip ? el("button", { onclick: () => save({ strip: null }) }, icon("mdi:restore"), t("As in the file")) : null),
+    el("p", { class: "muted" }, now.length ? t("Drag the dots to change the order.") : t("The strip is empty: the panel shows none. A touch on the picture still goes from place to place.")),
+    el("div", { class: "mnl" }, now.map((id, i) => el("div", { class: "mnr" },
+      el("button", { class: "mng", disabled: now.length < 2, "aria-label": t("Move {0}", name(id)), onpointerdown: (e) => dragRows(e, box, i, (to) => (to === i ? redraw() : save({ strip: movedTo(now, i, to) }))),
+        onkeydown: (e) => {
+          const to = i + (e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0);
+          if (to === i || to < 0 || to >= now.length) return;
+          e.preventDefault();
+          save({ strip: movedTo(now, i, to) }).then(() => box.querySelectorAll(".mng:first-child")[to]?.focus());
+        } }, icon("mdi:drag-vertical")),
+      el("span", { class: "muted", style: { textAlign: "center" } }, i + 1), el("b", {}, name(id)),
+      el("button", { class: "mng", "aria-label": t("Remove {0}", name(id)), onclick: () => save({ strip: now.filter((x) => x !== id) }) }, icon("mdi:close"))))),
+    left.length ? el("div", { class: "chips", style: { marginTop: "12px" } }, left.map((id) => el("span", { class: "chip", onclick: () => save({ strip: [...now, id] }) }, icon("mdi:plus"), name(id)))) : null,
+  ];
 }
 
 // ---------- other apps on the panels (packages.py, docs/kiosk-plan.md K6) ----------
@@ -4370,27 +4631,21 @@ function managedApps(body) {
 function addAppBox() {
   const msg = el("div", { class: "msg" });
   const input = el("input", { type: "file", id: "appFiles", multiple: true, accept: ".apk,.apks,.xapk", hidden: true });
-  const send = (files) => {
+  const send = async (files) => {
     if (!files.length) return;
-    const form = new FormData();
-    for (const f of files) form.append("file", f, f.name);
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "api/packages");
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) { msg.className = "msg"; msg.textContent = t("Sending… {0}%", Math.round(100 * e.loaded / e.total)); }
-    };
-    xhr.upload.onload = () => { msg.textContent = t("Reading the app…"); };
-    xhr.onload = async () => {
-      let res = null;
-      try { res = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
-      if (xhr.status !== 200) { msg.className = "msg error"; msg.textContent = t("Not added: ") + (res?.error || xhr.status); return; }
-      S.openPkg.add(res.package);
-      await loadPackages();
-      toast(t("{0} added: its panels get it.", res.package));
-      render();
-    };
-    xhr.onerror = () => { msg.className = "msg error"; msg.textContent = t("Not added: ") + t("the connection was cut"); };
-    xhr.send(form);
+    const fail = (why) => { msg.className = "msg error"; msg.textContent = t("Not added: ") + why; };
+    msg.className = "msg";
+    let upload;
+    try {
+      upload = await sendParts(files, (share) => { msg.textContent = t("Sending… {0}%", Math.round(100 * share)); });
+    } catch (e) { return fail(e.message); }
+    msg.textContent = t("Reading the app…");
+    const r = await post("api/packages", { upload, names: files.map((f) => f.name) });
+    if (!r.ok) return fail(r.body?.error || r.status);
+    S.openPkg.add(r.body.package);
+    await loadPackages();
+    toast(t("{0} added: its panels get it.", r.body.package));
+    render();
   };
   input.onchange = () => send([...input.files]);
   const drop = el("div", {

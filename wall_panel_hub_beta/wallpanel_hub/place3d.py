@@ -1,5 +1,6 @@
 """The 3D place, on trial (docs/floor-3d-plan.md): the installer uploads one file of a place's pictures here, and
-the large panels show it with lights that are only theirs, in memory. Nothing in Home Assistant is read or moved.
+the large panels show it. Its lights are for show, in the panel's memory, until the installer links them to Home
+Assistant's and turns them real (place3d_set.py).
 
 The file is a zip that is never unpacked, here or on a panel: its pictures are read inside it, so no path from it
 is ever written. It is checked whole before it takes the place of the one here (check); what is wrong with it comes
@@ -13,12 +14,12 @@ import logging
 import re
 import shutil
 import struct
-import uuid
 import zipfile
 import zlib
 from pathlib import Path
 
 from .files import read_json, write_json
+from .place3d_set import PlaceSet
 
 log = logging.getLogger(__name__)
 
@@ -177,6 +178,8 @@ def check_place(doc, picture) -> dict:
 
 def check(path: Path) -> dict:
     """The whole file, each of its bytes read: raises Wrong, or tells what it holds. Blocking."""
+    if path.stat().st_size > MAX_SIZE:
+        raise Wrong("too_large", MAX_SIZE // 1_000_000)
     try:
         with zipfile.ZipFile(path) as z:
             infos = [i for i in z.infolist() if not i.is_dir() and not JUNK.fullmatch(i.filename)]
@@ -245,7 +248,10 @@ class Place3d:
         self.meta = self.dir / "place3d.json"
         # What each panel measured, as it sent it: in memory only.
         self.reports: dict[str, str] = {}
-        # Told when the file changed (Gateway.notify_place3d).
+        # What is set on the place, apart from its file.
+        self.set = PlaceSet(data_dir)
+        self._doc: tuple[str, dict] | None = None
+        # Told when the file or what is set changed (Gateway.notify_place3d).
         self.changed = None
 
     def _file(self, sha256: str) -> Path:
@@ -265,17 +271,42 @@ class Place3d:
         doc = self.here()
         return {k: doc[k] for k in ("sha256", "size", "name")} if doc else None
 
-    def work_dir(self) -> Path:
-        """A folder for one upload, beside the file's so the move is a rename; gone after."""
-        d = self.dir / f".upload-{uuid.uuid4().hex}"
-        d.mkdir(parents=True)
-        return d
+    def doc(self) -> dict | None:
+        """The place.json of the file here, checked when it came; read from the file again only after a new one."""
+        here = self.here()
+        if here is None:
+            return None
+        if self._doc is None or self._doc[0] != here["sha256"]:
+            with zipfile.ZipFile(self._file(here["sha256"])) as z:
+                self._doc = here["sha256"], json.loads(z.read(MAIN).decode("utf-8-sig"))
+        return self._doc[1]
+
+    def shown(self) -> dict | None:
+        """What is set on the place here, for the panels and the page."""
+        doc = self.doc()
+        return self.set.shown(doc) if doc else None
+
+    def lights(self) -> frozenset[str]:
+        """The lights of Home Assistant's the place switches: none on trial, and none with no file."""
+        return self.set.lights(self.doc())
+
+    def picture(self, name: str) -> bytes | None:
+        """A picture inside the file, for the page. Blocking."""
+        path = self.file()
+        if path is None or not NAME.fullmatch(name) or name.endswith(".json"):
+            return None
+        try:
+            with zipfile.ZipFile(path) as z:
+                return z.read(name)
+        except (KeyError, OSError, zipfile.BadZipFile):
+            return None
 
     def take(self, upload: Path) -> dict:
         """[upload] checked, then in place of the file here; Wrong leaves that one. Blocking."""
         found = check(upload)
         found |= {"sha256": _sha256(upload), "size": upload.stat().st_size}
         # Each file under its own sum: whatever is cut short, what the panels are told fits the file.
+        self.dir.mkdir(parents=True, exist_ok=True)
         upload.replace(self._file(found["sha256"]))
         write_json(self.meta, found)
         for old in self.dir.glob("place-*.zip"):

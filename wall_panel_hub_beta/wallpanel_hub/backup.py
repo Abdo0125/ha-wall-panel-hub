@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as panel_config
-from . import scenes, tls
+from . import place3d_set, scenes, tls
 from .files import read_json, remove, write_bytes, write_json
 from .migrate import SCHEMA
 from .settings import VERSION
@@ -35,10 +35,11 @@ MAX_FILES = 5000
 # packages.json: the apps managed on the panels, not their files (packages.py).
 # tls.json: the hub's certificate, so a hub restored from it is the one its panels trust (tls.py).
 # scenes.json: the scenes made in the project (scenes.py).
+# place3d_set.json: what is set on the 3D place, not its file (place3d_set.py).
 # repos.json: the app repositories added (repos.py); not the GitHub token, nor the cache.
-TOP = ("panels.json", "site.json", "intercom.json", "airplay.json", "packages.json", "tls.json", "repos.json", "scenes.json")
+TOP = ("panels.json", "site.json", "intercom.json", "airplay.json", "packages.json", "tls.json", "repos.json", "scenes.json", place3d_set.FILE)
 FOLDERS = ("config", "layouts", "drafts")
-NAME = re.compile(r"^(?:(?:panels|site|intercom|airplay|packages|tls|repos|scenes)\.json|(?:config|layouts|drafts)/[A-Za-z0-9_-]+\.json)$")
+NAME = re.compile(r"^(?:(?:panels|site|intercom|airplay|packages|tls|repos|scenes|place3d_set)\.json|(?:config|layouts|drafts)/[A-Za-z0-9_-]+\.json)$")
 # The files only the hub's own user may read: they hold passwords.
 PRIVATE = {"intercom.json", "airplay.json", "tls.json"}
 # What was here before the last import, to go back to.
@@ -105,6 +106,8 @@ def _check(name: str, doc: Any) -> None:
                 raise BackupInvalid("repos.json is not a list of repositories")
         elif name == scenes.FILE:
             scenes.check(doc)
+        elif name == place3d_set.FILE:
+            place3d_set.check(doc)
         elif not isinstance(doc, dict):  # drafts (half done, checked when sent), intercom, AirPlay
             raise BackupInvalid(f"{name} is not what it should be")
     except BackupInvalid:

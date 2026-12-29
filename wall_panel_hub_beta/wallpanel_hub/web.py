@@ -18,7 +18,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import adb_hold, backup, boot_check, boot_logo, install_link, packages, panel_app, place3d, provision, room_menu
+from . import adb_hold, backup, boot_check, boot_logo, install_link, packages, panel_app, place3d, place3d_set, provision, room_menu
 from .airplay import AirPlayInvalid
 from .cards import REGISTRY, offered_options
 from . import device_setup
@@ -31,6 +31,7 @@ from .gateway import Gateway, public, refused_in_clear
 from .scenes import SceneFailed, SceneInvalid
 from .settings import VERSION
 from .store import SETTINGS, LayoutConflict, LayoutInvalid, NotRevealed, PairingBusy, Store, layout_summary
+from .uploads import PART, Refused, Uploads
 
 STATIC = Path(__file__).parent / "static"
 # Page files whose type the system may not know (aiohttp reads its own table once): the light
@@ -491,6 +492,9 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             gateway.airplay.load()
             await gateway.airplay.apply()
         gateway.scenes.load()
+        if gateway.place3d is not None:
+            gateway.place3d.set.load()
+            await gateway.place3d.changed()
         if gateway.packages is not None:
             gateway.packages.load()
         if getattr(gateway, "repos", None) is not None:
@@ -1000,6 +1004,23 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             await gateway.notify_app(pid)
         return web.json_response({"asked": len(asked)})
 
+    # ---- large files, in parts (uploads.py) ----
+
+    uploads = Uploads(store.dir, packages.MAX_SIZE)
+
+    async def start_upload(_):
+        return web.json_response({"id": uploads.start(), "part": PART})
+
+    async def upload_part(request: web.Request):
+        try:
+            n, at = int(request.match_info["n"]), int(request.query.get("at", "0"))
+        except ValueError:
+            raise web.HTTPBadRequest(text="which part?")
+        try:
+            return web.json_response({"size": await asyncio.to_thread(uploads.add, request.match_info["uid"], n, at, await request.read())})
+        except Refused as e:
+            return _invalid(e)
+
     # ---- the 3D place, on trial in the Beta (place3d.py) ----
 
     def _place() -> place3d.Place3d:
@@ -1009,40 +1030,48 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
 
     async def get_place(_):
         pl = _place()
-        return web.json_response({"place": pl.here(), "max_size": place3d.MAX_SIZE, "reports": [
+        return web.json_response({"place": pl.here(), "doc": pl.doc(), "set": pl.shown(), "max_size": place3d.MAX_SIZE, "reports": [
             {"panel": store.panels[pid].name, "text": text} for pid, text in pl.reports.items() if pid in store.panels]})
 
     async def upload_place(request: web.Request):
-        """The place's file, streamed to disk; checked there before it takes the place of the one here."""
+        """The place's file, sent in parts before (uploads.py); checked before it takes the place of the one here."""
         pl = _place()
+        uid = (await _body(request)).get("upload")
         try:
-            reader = await request.multipart()
-        except Exception:
-            raise web.HTTPBadRequest(text="a file is required")
-        work = pl.work_dir()
-        try:
-            part = await reader.next()
-            while part is not None and (part.name != "file" or not part.filename):
-                part = await reader.next()
-            if part is None:
-                raise place3d.Wrong("not_zip")
-            dest, total = work / "upload.zip", 0
-            with open(dest, "wb") as f:
-                while chunk := await part.read_chunk(1 << 20):
-                    total += len(chunk)
-                    if total > place3d.MAX_SIZE:
-                        raise place3d.Wrong("too_large", place3d.MAX_SIZE // 1_000_000)
-                    f.write(chunk)
             async with place_lock:
-                found = await asyncio.to_thread(pl.take, dest)
+                found = await asyncio.to_thread(pl.take, uploads.files(uid)[0])
+        except Refused as e:
+            return _invalid(e)
         except place3d.Wrong as e:
             log.info("the 3D place's file refused: %s", e)
             return web.json_response({"code": e.code, "values": e.values}, status=422)
         finally:
-            await asyncio.to_thread(shutil.rmtree, work, True)
+            await asyncio.to_thread(uploads.drop, uid)
         log.info("the 3D place %s: %s views, %s lights", found["id"], found["views"], found["lights"])
         await pl.changed()
         return web.json_response(found)
+
+    async def set_place(request: web.Request):
+        """Its links, icons and strip, and whether its lights are real (place3d_set.py)."""
+        pl = _place()
+        doc = pl.doc()
+        if doc is None:
+            raise web.HTTPNotFound()
+        try:
+            pl.set.change(doc, await _body(request))
+        except place3d_set.Invalid as e:
+            return _invalid(e)
+        await pl.changed()
+        return web.json_response({"set": pl.shown()})
+
+    async def place_picture(request: web.Request):
+        """One of its pictures: its address has the file's sum, so the browser keeps it."""
+        name = request.query.get("name", "")
+        data = await asyncio.to_thread(_place().picture, name)
+        if data is None:
+            raise web.HTTPNotFound()
+        return web.Response(body=data, content_type="image/png" if name.endswith(".png") else "image/webp",
+                            headers={"Cache-Control": "private, max-age=86400"})
 
     async def remove_place(_):
         pl = _place()
@@ -1070,37 +1099,27 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
                                   "jobs": rp.view()["jobs"] if rp else []})
 
     async def upload_package(request: web.Request):
-        """One app as files: an .apk, its splits, or an .apks / .xapk bundle. Streamed to disk:
-        larger than the page's other requests."""
+        """One app as files, sent in parts before (uploads.py): an .apk, its splits, or an .apks / .xapk bundle."""
         pk = _packages()
-        try:
-            reader = await request.multipart()
-        except Exception:
-            raise web.HTTPBadRequest(text="files required")
+        body = await _body(request)
+        uid, names = body.get("upload"), body.get("names")
         work = packages.work_dir(store.dir)
         try:
-            paths, total = [], 0
-            while (part := await reader.next()) is not None:
-                if part.name != "file" or not part.filename:
-                    continue
-                suffix = Path(part.filename).suffix.lower()
-                if suffix not in (".apk", ".apks", ".xapk"):
-                    return _invalid(packages.Refused(f"{part.filename}: not an .apk, .apks or .xapk file"))
-                dest = work / f"upload{len(paths)}{suffix}"
-                with open(dest, "wb") as f:
-                    while chunk := await part.read_chunk(1 << 20):
-                        total += len(chunk)
-                        if total > packages.MAX_SIZE:
-                            return _invalid(packages.Refused("the app is larger than allowed"))
-                        f.write(chunk)
-                paths.append(dest)
-            if not paths:
+            sent = uploads.files(uid)
+            if not isinstance(names, list) or len(names) != len(sent):
                 return _invalid(packages.Refused("no file"))
+            paths = []
+            for n, (path, name) in enumerate(zip(sent, names)):
+                suffix = Path(str(name)).suffix.lower()
+                if suffix not in (".apk", ".apks", ".xapk"):
+                    return _invalid(packages.Refused(f"{str(name)[:80]}: not an .apk, .apks or .xapk file"))
+                paths.append(path.replace(work / f"upload{n}{suffix}"))
             return web.json_response(await pk.upload(paths, work))
-        except packages.Refused as e:
+        except (packages.Refused, Refused) as e:
             return _invalid(e)
         finally:
             await asyncio.to_thread(shutil.rmtree, work, True)
+            await asyncio.to_thread(uploads.drop, uid)
 
     async def manage_package(request: web.Request):
         try:
@@ -1218,7 +1237,12 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         app.router.add_post("/api/panels/{pid}/boot/logo", boot_logo_start)
     app.router.add_get("/api/place3d", get_place)
     app.router.add_post("/api/place3d", upload_place)
+    app.router.add_put("/api/place3d", set_place)
     app.router.add_delete("/api/place3d", remove_place)
+    app.router.add_get("/api/place3d/picture", place_picture)
+    # A large file in parts, before what takes it (an app, a 3D place).
+    app.router.add_post("/api/uploads", start_upload)
+    app.router.add_post("/api/uploads/{uid}/{n}", upload_part)
     app.router.add_get("/api/provision", provision_status)
     app.router.add_post("/api/provision", provision_start)
     app.router.add_post("/api/provision/scan", provision_scan)

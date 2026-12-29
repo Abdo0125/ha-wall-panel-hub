@@ -641,6 +641,16 @@
   .mni button { height: 46px; border-radius: 12px; background: #ffffff0d; } .mni .mg { width: 27px; height: 27px; } .mni .on { background: #ffca4333; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
   .mne { border: 1.5px dashed #ffffff2b; border-radius: 16px; padding: 26px 18px; margin-top: 12px; text-align: center; display: grid; justify-items: center; gap: 6px; } .mne p { margin: 0; }
   .mne span { width: 60px; height: 60px; border-radius: 16px; background: #33363f; display: grid; place-items: center; margin-bottom: 6px; } .mne .mg { width: 32px; height: 32px; }
+  /* A view of the 3D place, its icons where a panel on its side shows them (placeIcons). */
+  .p3s { position: relative; overflow: hidden; border-radius: 14px; background: #000; margin: 12px auto; max-width: 1100px; container-type: inline-size; user-select: none; }
+  .p3s > img { position: absolute; inset: 0; width: 100%; height: 100%; } .p3s > .lit { mix-blend-mode: screen; opacity: .34; }
+  .p3s > svg { position: absolute; inset: 0; width: 100%; height: 100%; } .p3s polyline { fill: none; stroke: #f4f2ee; stroke-width: 2; filter: drop-shadow(0 0 2px #000); } .p3s circle { fill: #ffca43; stroke: #0009; stroke-width: 3; }
+  .p3b { position: absolute; width: max(30px, 4.2cqw); height: max(30px, 4.2cqw); margin: calc(max(30px, 4.2cqw) / -2); padding: 0; min-height: 0; border: 0; background: none; touch-action: none; cursor: grab; }
+  .p3b i { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 28%; background: #141518cc; border: 1.5px solid #fff6; color: #f4f2ee; font-size: 0; }
+  .p3b.on i { border: 2.5px solid var(--accent); } .p3b img { pointer-events: none; }
+  .p3b i .mdi { font-size: max(20px, 2.8cqw) !important; width: auto !important; }
+  .p3b span:last-child { position: absolute; top: 104%; left: 50%; transform: translateX(-50%); max-width: 8cqw; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: max(9px, .95cqw); color: #f4f2ee; text-shadow: 0 1px 5px #000; }
+  .p3e { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 12px; justify-items: start; } .p3e > * { max-width: 100%; } .p3e > .field, .p3e > .optrow { width: min(560px, 100%); } .p3e > .field { display: grid; gap: 7px; }
   .mngrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
   .mnt { position: relative; min-height: 100px; border-radius: 16px; background: #2a2b32; box-shadow: inset 0 1px #ffffff0d; flex-direction: column; gap: 7px; padding: 14px 6px 10px; color: #d5d7dc; white-space: normal; }
   .mnt .mg { width: 36px; height: 36px; } .mnt b { font-weight: 600; line-height: 1.2; text-wrap: balance; }
