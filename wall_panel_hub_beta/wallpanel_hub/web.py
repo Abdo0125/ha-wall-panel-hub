@@ -405,6 +405,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
             "version": VERSION,
             # Which add-on this is (panel_app.channel): the Beta one says so in its page's name.
             "channel": panel_app.channel(),
+            "boot_logo": panel_app.boot_logo(),
             "installer_pin_set": bool(store.get_site().get("installer_pin")),
             # Paired panels with no installer PIN, the project's or their own: anyone at them has every
             # permission, the full lock's release too (docs/audit-9-security.md, item 4).
@@ -500,8 +501,8 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
 
         def server(s: dict) -> dict:
             status = registrations.get(s["username"])
-            shown = {k: v for k, v in s.items() if k != "secret"}
-            return {**shown, "secret_set": bool(s.get("secret")), "registration": status, "talks": intercom.talks(s)}
+            shown = {k: v for k, v in s.items() if k not in ("secret", "talk")}
+            return {**shown, "secret_set": bool(s.get("secret")), "registration": status, "monitor": intercom.monitor(s)}
 
         def door(d: dict) -> dict:
             return {**shown(d), "registered": registered.get(d["username"])}
@@ -925,7 +926,7 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
         return web.json_response({"found": await provisioner.scan()})
 
     # A panel's boot logo: whether it could be ours, read only (boot_check.py); then ours put there, or
-    # Android's put back, each by its own button (boot_logo.py).
+    # Android's put back, each by its own button (boot_logo.py). In the Beta only (panel_app.boot_logo).
     boot_choice = boot_logo.Choice(store.dir)
     boot_logos = boot_logo.BootLogo(provisioner, gateway) if provisioner else None
 
@@ -1143,10 +1144,11 @@ def management_ui(store: Store, gateway: Gateway, allowed: tuple[str, ...],
     app.router.add_get("/api/app", app_status)
     app.router.add_post("/api/app/link", open_link)
     app.router.add_delete("/api/app/link", close_link)
-    app.router.add_get("/api/panels/{pid}/boot", boot_address)
-    app.router.add_post("/api/panels/{pid}/boot", boot_look)
-    app.router.add_get("/api/panels/{pid}/boot/logo", boot_logo_job)
-    app.router.add_post("/api/panels/{pid}/boot/logo", boot_logo_start)
+    if panel_app.boot_logo():
+        app.router.add_get("/api/panels/{pid}/boot", boot_address)
+        app.router.add_post("/api/panels/{pid}/boot", boot_look)
+        app.router.add_get("/api/panels/{pid}/boot/logo", boot_logo_job)
+        app.router.add_post("/api/panels/{pid}/boot/logo", boot_logo_start)
     app.router.add_get("/api/provision", provision_status)
     app.router.add_post("/api/provision", provision_start)
     app.router.add_post("/api/provision/scan", provision_scan)

@@ -3625,7 +3625,8 @@ function panelSection(body, p) {
         render();
       } }, t("Save"))), msg),
     appBox(p),
-    bootBox(p),
+    // The Beta add-on's only (panel_app.boot_logo).
+    ...(S.overview.boot_logo ? [bootBox(p)] : []),
     el("div", { class: "box" }, el("h3", {}, t("Unpair")),
       el("p", { class: "muted" }, t("The panel is cut off from Home Assistant at once and must be paired again.")),
       el("button", { class: "danger", onclick: async () => {
@@ -4942,7 +4943,7 @@ function serverSection(id) {
       s.id ? el("div", {}, el("span", { class: "muted" }, t("The hub's account there")), el("code", { dir: "ltr" }, s.user))
         : el("div", { class: "muted" }, t("Enter this address as the SIP server on a door, a monitor or a phone."))),
     s.why ? el("div", { class: "alert" }, icon("mdi:alert-outline"), el("div", { class: "tx" }, s.why)) : null,
-    s.id && main ? mainWarn(main, s.user) : null,
+    s.id && main && s.monitor === "main" ? mainWarn(main, s.user) : null,
     doors.length ? el("div", { class: "doors" }, doors.map(doorCard)) : null,
     rooms.length ? el("div", { class: "lst" }, rooms.map((d) => row(DEVICE_KINDS()[d.kind][1], d.name, intercomLine(d), devicePill(d),
       el("button", { class: "sm", onclick: () => deviceSheet(d) }, icon("mdi:pencil-outline"), " ", t("Edit"))))) : null,
@@ -4964,13 +4965,13 @@ function serverSheet(s) {
   // A PBX with outside lines: its devices only, so no panel calls out.
   const numbers = selectEl([["any", t("Allowed")], ["devices", t("Its devices only")]], s?.numbers || "any");
   const mine = s ? intercom.setup.devices.filter((d) => d.via === s.id) : [];
-  // A door that calls several monitors at once (Dahua) and does not hear the panels: what may be tried.
-  const several = !!s?.talks?.length;
-  const talkName = { usual: t("As usual"), late: t("Sound told at the answer"), pcma: t("Sound sent as PCMA") };
-  const talk = selectEl((s?.talks || []).map((k) => [k, talkName[k]]), s?.talk || "usual");
+  // The hub's place at a door that calls several monitors at once (Dahua): the hub sets the sound by it.
+  // "kept": a sound chosen before and offered no more, left as it is until one of the two is chosen.
+  const place = s?.monitor ? selectEl([["main", t("The main monitor")], ["secondary", t("A secondary monitor")],
+    ...(s.monitor === "kept" ? [["kept", t("As it was set before")]] : [])], s.monitor) : null;
   const list = () => intercom.servers.map((x) => ({ id: x.id, name: x.name, server: x.server, user: x.user }));
   const value = () => ({ ...(s ? { id: s.id } : {}), name: name.value.trim(), server: server.value.trim(), user: user.value.trim(), numbers: numbers.value,
-    ...(several ? { talk: talk.value } : {}), ...(secret.value ? { secret: secret.value } : {}) });
+    ...(place && place.value !== "kept" ? { monitor: place.value } : {}), ...(secret.value ? { secret: secret.value } : {}) });
   const save = async (servers) => { if (await icSave({ servers })) closeSheet(); };
   const now = s && serverOf(s.id);
   drawer(el("h3", {}, s ? s.name : t("Add a SIP server")),
@@ -4979,8 +4980,8 @@ function serverSheet(s) {
     s ? null : el("p", { class: "muted" }, t("A server of its own (Dahua VTO, Akuvox, a PBX…): in its pages, add an indoor monitor with a password (Dahua: a room number such as 9901#0), enter it here, then add its devices with their numbers (Add a device).")),
     el("div", { class: "form" }, el("label", {}, t("Name")), name, el("label", {}, t("Server's address")), server,
       el("label", {}, t("The hub's account there")), user, el("label", {}, t("Password")), secret, el("label", {}, t("Numbers typed on panels")), numbers,
-      several ? [el("label", {}, t("If the visitor does not hear you")), talk] : null),
-    several ? el("p", { class: "muted" }, t("To try when the hub is not the door's main monitor (#0). Neither choice is known to help: if the visitor still hears nothing, or the door rings on after you answer, go back to As usual.")) : null,
+      place ? [el("label", {}, t("At the door, this hub is")), place] : null),
+    place ? el("p", { class: "muted" }, t("Secondary: the door already has a main monitor, such as a screen of its own make. The hub sets the sound of the calls to suit.")) : null,
     el("div", { class: "actions" },
       el("button", { class: "primary", onclick: () => save(s ? list().map((x) => (x.id === s.id ? value() : x)) : [...list(), value()]) }, s ? t("Save") : t("Add server")),
       el("span", { class: "spacer" }),
@@ -5112,9 +5113,11 @@ const BRAND_TIPS = () => ({
 const JOIN_TIP = () => t("On the door's own page, add an indoor monitor with this account and password (Dahua: a room number such as 9901#0). The hub then rings as that monitor.");
 const DAHUA_TIP = () => t("On the door's own page, turn Group Call on and add an indoor monitor with this account and password. The hub is to be the main monitor: 9901#0. Other Dahua monitors take 9901#1, 9901#2…, each set as a sub (extension) monitor with the door's address as the main monitor's IP.");
 const joinTip = (brand) => (brand?.main_monitor ? DAHUA_TIP() : JOIN_TIP());
-// A make whose main monitor is to be the hub: said when [user], its account there, is not that one.
-const mainWarn = (brand, user) => (brand?.main_monitor && user && !user.trim().endsWith(brand.main_monitor)
-  ? el("div", { class: "said" }, el("span", { class: "pill w" }, icon("mdi:alert-outline")), el("span", {}, t("The hub is not {0} here. If this door has a Dahua monitor too, the door may hear nobody, whoever answers. Give the hub the account that ends in {0}, and the other monitors #1, #2…", brand.main_monitor))) : "");
+// Whether [user], the hub's account at a door of [brand], is one of a secondary monitor.
+const notMain = (brand, user) => !!(brand?.main_monitor && user && !user.trim().endsWith(brand.main_monitor));
+// The hub set as the main monitor, with an account that is not the main one's.
+const mainWarn = (brand, user) => (notMain(brand, user) ? el("div", { class: "said" }, el("span", { class: "pill w" }, icon("mdi:alert-outline")),
+  el("span", {}, t("This hub is set as the door's main monitor, but its account does not end in {0}. If the door has another monitor too, it may hear nobody: choose A secondary monitor in the server's settings, or give this hub the account that ends in {0}.", brand.main_monitor))) : "");
 
 // One device's form. [st] holds what is typed and lives while the sheet is open; [draw] shows it
 // again when a choice changes which fields are needed.
@@ -5180,7 +5183,12 @@ function deviceForm(st, draw) {
 
   // Where it registers: chosen once, when it is added.
   const warn = el("div", {});
-  const warned = () => warn.replaceChildren(mainWarn(door ? brand : null, st.where === "join" ? st.account : setup.servers.find((s) => s.id === st.where)?.user));
+  const warned = () => {
+    const joined = intercom.servers.find((s) => s.id === st.where);
+    // Joined now: the hub takes its place from the account (intercom.py, _server).
+    warn.replaceChildren(st.where === "join" ? (door && /#\d+$/.test(st.account.trim()) && notMain(brand, st.account) ? el("p", { class: "muted" }, t("With this account, this hub is a secondary monitor of the door. The server's settings change it.")) : "")
+      : door && joined?.monitor === "main" ? mainWarn(brand, joined.user) : "");
+  };
   warned();
   if (!st.id) {
     const join = door ? t("Its own server: the hub joins it as a monitor") : t("The door's own server");

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.111.0
+
+Only the add-on changed: it carries the same panel app, 0.115.2.
+
+- A Dahua door's SIP server asks one plain thing now: at the door, is this hub the main monitor or a secondary one? The
+  hub sets the sound of the calls by it. It takes the place of "If the visitor does not hear you" and its three choices.
+  A secondary monitor is what was "Sound told at the answer", with which a real door was heard and heard the panel.
+- What was chosen before works as it did. "As usual" shows as the main monitor, "Sound told at the answer" as a
+  secondary one. "Sound sent as PCMA" is offered no more, but stays where it was chosen, as "As it was set before",
+  until one of the two is chosen.
+- A new server takes its place from its account: 9901#0 is the main monitor, 9901#1 and up a secondary one. The warning
+  about the account shows only when the hub is set as the main monitor with an account that is not the main one's.
+- The boot logo is in Dar Hub Beta only, until it is tried on more panels.
+
 ## 0.110.0
 
 It carries panel app 0.115.2. Update the add-on first, then the panels.

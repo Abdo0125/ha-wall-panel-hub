@@ -96,12 +96,15 @@ CAMERA = re.compile(r"camera\.[a-z0-9_]{1,100}")
 OPENER = re.compile(r"(lock|switch|input_boolean|script|button|input_button|cover)\.[a-z0-9_]{1,100}")
 NUMBER = re.compile(r"[0-9*#+]{1,32}")
 KINDS = ("door", "panel", "phone")
-# How a door that calls several monitors at once is told of the call's sound (docs/audit-2-intercom.md): as
-# ever; only as a panel answers; as ever, the sound in PCMA. To be tried on a door that does not hear the
-# panels with the hub as its second monitor: none is known to help.
-TALKS = ("usual", "late", "pcma")
-# A Dahua door's own server, by the account it gives its monitors (a door set up before makes were asked for).
-DAHUA_ACCOUNT = re.compile(r"\d+#\d+")
+# The hub's place at a door that calls several monitors at once, as the page asks it, and how that door is told
+# of the call's sound (docs/audit-2-intercom.md): as ever by its main monitor; only as a panel answers by a
+# secondary one, which a real door then heard and was heard.
+MONITORS = {"main": "usual", "secondary": "late"}
+# "pcma", as ever with the sound in PCMA: a trial of 0.107.0, offered no more, kept where it was chosen.
+TALKS = (*MONITORS.values(), "pcma")
+# A Dahua door's own server, by the account it gives its monitors (a door set up before makes were asked for):
+# #0 is its main monitor, any other a secondary one.
+DAHUA_ACCOUNT = re.compile(r"\d+#(\d+)")
 
 
 class IntercomInvalid(ValueError):
@@ -563,11 +566,15 @@ class Intercom:
         """The devices on the external servers: door stations, doorbells, monitors, phones."""
         return self.settings["contacts"]
 
-    def talks(self, server: dict) -> tuple[str, ...]:
-        """What may be tried on [server] (TALKS): a Dahua door's own server only, no other's calls change."""
+    def monitor(self, server: dict) -> str | None:
+        """The hub's place at [server]'s door, "main" or "secondary" (MONITORS); "kept" with a sound chosen before
+        and offered no more. None where it is not asked: a Dahua door's own server only, no other's calls change."""
         dahua = DAHUA_ACCOUNT.fullmatch(server["user"]) or any(
             (c.get("station") or {}).get("brand") == "dahua" for c in self.extra if c.get("via") == server["id"])
-        return TALKS if dahua else ()
+        if not dahua:
+            return None
+        talk = server.get("talk", "usual")
+        return next((place for place, sound in MONITORS.items() if sound == talk), "kept")
 
     def devices(self) -> list[tuple[str, dict]]:
         """Every door, monitor and phone, by its target ("door:<id>" here, "contact:<id>" on a server)."""
@@ -859,10 +866,14 @@ class Intercom:
         if numbers not in ("any", "devices"):
             raise IntercomInvalid("numbers typed: any, or the server's devices only")
         server["numbers"] = numbers
-        talk = w.get("talk", server.get("talk", "usual"))
-        if talk not in TALKS:
-            raise IntercomInvalid(f"a door's sound: {', '.join(TALKS)}")
-        server["talk"] = talk
+        # Not said: a server saved before keeps its sound, whatever its account; a new one goes by the account.
+        place = w.get("monitor")
+        if place is not None and place not in MONITORS:
+            raise IntercomInvalid(f"the hub is the door's monitor: {', '.join(MONITORS)}")
+        account = DAHUA_ACCOUNT.fullmatch(user)
+        if place is None and not kept:
+            place = "secondary" if account and int(account[1]) else "main"
+        server["talk"] = MONITORS[place] if place else server.get("talk", "usual")
         if "secret" in w:
             secret = str(w["secret"] or "")
             if len(secret) > 64 or re.search(r"[\r\n]", secret):
@@ -1000,7 +1011,7 @@ class Intercom:
         names = self.panel_names()
         panels = [{**self.accounts[p], "name": names.get(p)} for p in sorted(self.accounts)]
         users = {p: a["username"] for p, a in self.accounts.items()}
-        servers = [s if self.talks(s) else {**s, "talk": "usual"} for s in self.servers]
+        servers = [s if self.monitor(s) else {**s, "talk": "usual"} for s in self.servers]
         files = {**STATIC_CONF, "asterisk.conf": asterisk_conf(self.root),
                  "pjsip.conf": pjsip_conf(self.doors, self.sip_port, panels, servers),
                  "extensions.conf": extensions_conf(self.doors, users, self.extra, servers, self.settings.get("numbers_via"),

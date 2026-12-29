@@ -46,6 +46,12 @@ def channel() -> dict:
     return "beta" if got.get("name") == "beta" else "stable"
 
 
+def boot_logo() -> bool:
+    """Whether this add-on has the panels' boot logo (boot_check.py, boot_logo.py): the Beta only, until it is
+    tried on enough panels. The stable one has neither its box on the page nor its addresses (web.py)."""
+    return channel() == "beta"
+
+
 def tag(addon_version: str, name: str | None = None) -> str:
     """The release of [addon_version] in [name]'s channel (this add-on's by default)."""
     return f"{'beta-' if (name or channel()) == 'beta' else ''}v{addon_version}"
