@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.113.1
+
+It carries panel app 0.117.1. Update the add-on first, then the panels.
+
+- The 3D place: the names under the icons are on a dark ground of their own, so they read over a lit wall too, where an
+  icon was moved.
+
 ## 0.113.0
 
 It carries panel app 0.117.0. Update the add-on first, then the panels.
